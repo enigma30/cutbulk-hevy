@@ -962,8 +962,8 @@ export default function CutBulkApp() {
           phaseLabel: `${appState.phaseConfig.phaseType.replace("_", " ").toUpperCase()} · AUTOPILOT`,
           tonnageText:
             unit === "lbs"
-              ? `${Math.round(kgToLbs(demand.tonnageKg)).toLocaleString()} LBS`
-              : `${Math.round(demand.tonnageKg).toLocaleString()} KG`,
+              ? `${Math.round(kgToLbs(demand.tonnageKg)).toLocaleString("en-US")} LBS`
+              : `${Math.round(demand.tonnageKg).toLocaleString("en-US")} KG`,
           setsCount,
           liftDayCarbBumpText: `${dailyFuel.liftDayDeltaKcal >= 0 ? "+" : ""}${dailyFuel.liftDayDeltaKcal} KCAL CARB SHIFT`,
           netTargetText: `${dailyFuel.netTargetKcal} KCAL · ${Math.round(dailyFuel.targets.proteinG)}G PROTEIN`,
@@ -1386,7 +1386,7 @@ export default function CutBulkApp() {
                   </span>
                   <span style={{ color: "var(--text-muted)" }}>
                     (Rest days: {dailyFuel.restDayTargetKcal} kcal · 7d sum locked at{" "}
-                    {dailyFuel.weeklyTotalKcalInvariant.toLocaleString()} kcal)
+                    {dailyFuel.weeklyTotalKcalInvariant.toLocaleString("en-US")} kcal)
                   </span>
                 </div>
 
@@ -1629,7 +1629,7 @@ export default function CutBulkApp() {
                         <span className="cb-badge cb-badge-cobalt">{d.tier.replace("_", " ")}</span>
                       </div>
                       <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                        Date: {toLocalDateKey(w.start_time)} · Tonnage:{" "}
+                        Date: {w.start_time.slice(0, 10)} · Tonnage:{" "}
                         <strong>{formatWeight(d.tonnageKg, unit, 0)}</strong> ·{" "}
                         {w.exercises.length} exercises
                       </div>
@@ -2051,7 +2051,7 @@ export default function CutBulkApp() {
                             <strong>{snap.routineTitle}</strong>{" "}
                             <span className="cb-badge">{snap.reason.replace(/_/g, " ")}</span>{" "}
                             <span style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>
-                              {new Date(snap.createdAt).toLocaleString()}
+                              {snap.createdAt.replace("T", " ").slice(0, 19)} UTC
                             </span>
                           </div>
                           <button

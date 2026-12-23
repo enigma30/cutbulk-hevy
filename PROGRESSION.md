@@ -55,3 +55,7 @@
 
 ### `2026-12-22` — Session 3: Standalone Product Documentation & Sandbox Naming Polish
 - Standardized all docs, identifiers (`sampleDemoDataset.ts`), UI strings (`30-Day Interactive Sample Athlete Demo`), and `pnpm lint:sanitize` guardrails for standalone open-source product presentation, and redeployed live to Cloud Run.
+
+### `2026-12-23` — Session 4: PWA Manifest/Icon Hardening & 7 Live Browser Critical User Journeys (CUJs)
+- Added raster `192x192` and `512x512` PNG icons, `180x180` `apple-touch-icon.png`, PWA manifest home-screen shortcuts (`/?tab=*`), Service Worker `v2`, and native `beforeinstallprompt` install UX.
+- Executed 7 end-to-end live browser CUJs against `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app`, resolving an SSR-vs-client timezone/locale hydration mismatch (React `#418`) and tightening single-food matching in `analyzeMealOfflineSmart`.

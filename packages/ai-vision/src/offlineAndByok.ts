@@ -73,17 +73,67 @@ function parseSegmentQtyAndUnit(segment: string): {
   return {};
 }
 
-function scoreNameMatch(segment: string, candidateName: string, boost = 0): number {
+const PREP_STOP_WORDS = new Set([
+  "cooked",
+  "raw",
+  "fresh",
+  "ripe",
+  "boiled",
+  "steamed",
+  "grilled",
+  "baked",
+  "plain",
+]);
+
+const COMBO_RECIPE_HINTS = /\b(bowl|shake|combo|tadka|curry|plate|sandwich|wrap|proats)\b/i;
+
+function stripQtyUnitAndPrep(segment: string): string {
+  return segment
+    .replace(
+      /\b\d+(?:\.\d+)?\s*(?:g|gm|grams?|ml|scoops?|cups?|pieces?|slices?|servings?|bowls?|x)\b/gi,
+      " "
+    )
+    .replace(/\b\d+(?:\.\d+)?\b/g, " ")
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length > 0 && !PREP_STOP_WORDS.has(w.toLowerCase()))
+    .join(" ")
+    .trim();
+}
+
+function scoreNameMatch(
+  segment: string,
+  candidateName: string,
+  boost = 0,
+  isMultiIngredientRecipe = false
+): number {
   const segLower = segment.toLowerCase();
   const candLower = candidateName.toLowerCase();
   let score = 0;
 
-  if (segLower.includes(candLower)) score += 14;
-  const candTokens = tokenize(candLower).filter((t) => t.length >= 3);
+  if (segLower.includes(candLower)) score += 18;
+  const candTokens = tokenize(candLower).filter(
+    (t) => t.length >= 3 && !PREP_STOP_WORDS.has(t)
+  );
   const segTokens = new Set(tokenize(segLower));
 
+  let matchedCandTokens = 0;
   for (const tok of candTokens) {
-    if (segTokens.has(tok)) score += 4;
+    if (segTokens.has(tok)) {
+      matchedCandTokens += 1;
+      score += 4;
+    }
+  }
+
+  // Prevent a single-ingredient mention like "1 banana" or "200g jasmine rice"
+  // from hijacking a 3-ingredient combo recipe ("Pre-Workout Whey Oats & Banana Bowl").
+  if (
+    isMultiIngredientRecipe &&
+    !segLower.includes(candLower) &&
+    candTokens.length >= 3 &&
+    matchedCandTokens < Math.min(2, Math.ceil(candTokens.length * 0.5))
+  ) {
+    return 0;
   }
 
   for (const group of Object.values(LIFTER_SYNONYMS)) {
@@ -117,7 +167,12 @@ export function analyzeMealOfflineSmart(input: MealAnalysisInput): MealAnalysisR
 
     let bestRecipe: { r: HouseholdRecipe; score: number } | undefined;
     for (const r of input.recipes) {
-      const s = scoreNameMatch(seg, r.name, r.cookedToday ? 2 : 0);
+      const s = scoreNameMatch(
+        seg,
+        r.name,
+        r.cookedToday ? 2 : 0,
+        r.ingredients.length >= 2
+      );
       if (s > 0 && (!bestRecipe || s > bestRecipe.score)) {
         bestRecipe = { r, score: s };
       }
@@ -131,32 +186,42 @@ export function analyzeMealOfflineSmart(input: MealAnalysisInput): MealAnalysisR
       }
     }
 
-    const topScore = Math.max(bestRecipe?.score ?? 0, bestBrand?.score ?? 0);
+    // Prefer exact single-food reference when user specifies raw gram weight ("200g cooked jasmine rice")
+    // or names a standalone ingredient without asking for a multi-item bowl/shake combo.
+    const coreQuery = stripQtyUnitAndPrep(seg);
+    const matchingRefs = coreQuery ? searchFoodReferences(coreQuery) : [];
+    const wantsComboRecipe = COMBO_RECIPE_HINTS.test(seg);
 
-    // Prefer exact reference food when user specifies raw gram weight like "200g jasmine rice" or "180g chicken"
-    const matchingRefs = searchFoodReferences(
-      seg.replace(/\b\d+(?:\.\d+)?\s*(?:g|gm|grams?|ml|scoops?|cups?|pieces?|x)\b/gi, "").trim()
-    );
-
-    if (unit === "g" && matchingRefs.length > 0 && topScore < 14) {
+    if (
+      matchingRefs.length > 0 &&
+      !wantsComboRecipe &&
+      (unit === "g" || (!bestBrand && (!bestRecipe || bestRecipe.r.ingredients.length >= 2)))
+    ) {
       const ref = matchingRefs[0];
       const key = `reference:${ref.id}`;
       if (usedKeys.has(key)) continue;
       usedKeys.add(key);
-      const q = round2(qty ?? 100);
+      const effUnit: MealLogItem["unit"] =
+        unit ??
+        (ref.unitWeightsG.scoop
+          ? "scoop"
+          : ref.unitWeightsG.piece
+            ? "piece"
+            : "cup");
+      const q = round2(qty ?? (effUnit === "g" ? 100 : 1));
       items.push({
         id: `offline_${Date.now()}_${items.length}`,
         sourceType: "reference",
         sourceId: ref.id,
         name: ref.name,
-        unit: "g",
+        unit: effUnit,
         aiEstimatedQty: q,
         confirmedQty: q,
         modifierApplied: false,
         confidence: "high",
         alternatives: [],
         userEdited: false,
-        nutrientsSnapshot: calculateReferenceServing({ foodRef: ref, quantity: q, unit: "g" }),
+        nutrientsSnapshot: calculateReferenceServing({ foodRef: ref, quantity: q, unit: effUnit }),
       });
       continue;
     }

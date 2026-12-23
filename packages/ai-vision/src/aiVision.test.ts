@@ -37,8 +37,13 @@ describe("@cutbulk/ai-vision", () => {
 
     expect(result.provider).toBe("offline_smart");
     expect(result.items.length).toBe(3);
-    expect(result.totalNutrients.proteinG).toBeGreaterThan(38);
-    expect(result.totalNutrients.carbsG).toBeGreaterThan(70);
+    // 1.5 scoops whey (~37g P) + 200g cooked jasmine rice (~5.4g P, ~56g C) + 1 banana (~1.3g P, ~27g C)
+    // Must match single foods rather than multi-ingredient chicken/oats bowls!
+    expect(result.totalNutrients.proteinG).toBeGreaterThan(40);
+    expect(result.totalNutrients.proteinG).toBeLessThan(55);
+    expect(result.totalNutrients.carbsG).toBeGreaterThan(78);
+    expect(result.totalNutrients.calories).toBeGreaterThan(480);
+    expect(result.totalNutrients.calories).toBeLessThan(620);
   });
 
   it("compiles 100% catalog-valid Cut vs Lean Bulk routines within session duration caps", () => {

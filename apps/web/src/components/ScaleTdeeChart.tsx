@@ -112,7 +112,7 @@ export function ScaleTdeeChart({
         <div style={{ display: "flex", gap: 8 }}>
           <span className="cb-badge cb-badge-cobalt">Velocity: {weeklyRateText}</span>
           <span className="cb-badge cb-badge-emerald">
-            True TDEE: {Math.round(estimatedTdeeKcal).toLocaleString()} kcal/d
+            True TDEE: {Math.round(estimatedTdeeKcal).toLocaleString("en-US")} kcal/d
           </span>
         </div>
       </div>
