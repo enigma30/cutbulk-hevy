@@ -14,7 +14,7 @@ Before writing code or running commands in a new session, read these files in or
    - **`FEATURES.md`** — Product requirements, physiological rules, and acceptance criteria (`F-01` .. `F-12`).
    - **`ARCHITECTURE.md`** — Monorepo package DAG, Zod domain schemas, deterministic math formulas, `CalorieTracker` sanitization map, and `cb_*` Firestore isolation.
    - **`docs/HEVY_API_CONTRACT.md`** — Ground-truth Hevy OpenAPI 3.0 schemas, OAuth 2.0 token rotation, `Hevy-Signature` HMAC webhooks, rate limits, and **6 critical Hevy API traps**.
-   - **`docs/UX_AND_PRODUCT_SPEC.md`** — 4-tab Athletic Telemetry UI (`Phase Hub`, `Routine AI`, `Fuel Log`, `Pantry & Sync`), design tokens, and 30-Day Sample Athlete Demo triggers.
+   - **`docs/UX_AND_PRODUCT_SPEC.md`** — 4-tab Clean Matte Utility UI (`Overview`, `Routines`, `Nutrition`, `Foods & Hevy`), MacroFactor/Hevy-inspired Light paper (`#F5F6F8`/`#FFFFFF`) & Matte Graphite Dark tokens, and 30-Day Sample Athlete Demo scenarios.
    - **`docs/IMPLEMENTATION_PLAN.md`** — File-by-file, phase-by-phase build blueprint (Phases 1–8).
 
 ---
@@ -47,6 +47,10 @@ Before writing code or running commands in a new session, read these files in or
    - Never commit `.env`, API keys, OAuth secrets, or tokens. Push verified commits to `origin/main` (`https://github.com/enigma30/cutbulk-hevy`).
 8. **Terminal & Disk Guardrails:**
    - Do not run persistent watch processes (`vitest` watch, `next dev`, `tail -f`) in agent terminals. Use single-shot `pnpm test`, `pnpm typecheck`, `pnpm build:web` with bounded output (`| tail -n 80` or redirected to `/tmp/cutbulk-cmd.log`).
+9. **Clean Non-AI UX, Global Cuisines & Standalone Copy:**
+   - Preserve the clean MacroFactor/Hevy editorial Light-default & Matte Graphite palette (zero teal/neon glows or AI buzzwords), American/Mediterranean/Israeli/Global USDA foods (`0` Indian dish fixtures), full Add/Edit/Delete CRUD across meals/foods/weigh-ins/workouts/routines, and keep `pnpm lint:sanitize` passing on every commit.
+10. **Expo (`eas-cli`) & Google Play Console Account Routing:**
+    - Git commits (`Mitali Agarwal <mitali.agarwal30@gmail.com>`) and GCP Cloud Run (`gen-lang-client-0724125144`) use Mitali's account, whereas **Expo / EAS (`@another-engineer/cutbulk-hevy`, `com.cutbulkai.hevy`)** and **Google Play Console (`App ID 4973700304622838547`)** use the Expo/Play developer owner's session — never open `expo.dev` or `play.google.com/console` in Mitali's Chrome `Profile 3`.
 
 ---
 

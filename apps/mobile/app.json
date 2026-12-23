@@ -21,7 +21,15 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#1C7ED6"
       },
-      "permissions": ["android.permission.INTERNET"]
-    }
+      "permissions": [
+        "android.permission.INTERNET"
+      ]
+    },
+    "extra": {
+      "eas": {
+        "projectId": "28fc295c-f32a-43a7-b5bc-63371c450682"
+      }
+    },
+    "owner": "another-engineer"
   }
 }
