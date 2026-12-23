@@ -196,6 +196,10 @@ export default function CutBulkApp() {
       setActiveTab(tabParam);
     }
 
+    if ("serviceWorker" in window.navigator) {
+      window.navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
     const standalone =
       window.matchMedia?.("(display-mode: standalone)").matches ||
       Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone);

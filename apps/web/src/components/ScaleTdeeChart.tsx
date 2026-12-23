@@ -131,7 +131,7 @@ export function ScaleTdeeChart({
         </defs>
 
         {[maxV, midV, minV].map((gv, gi) => {
-          const gy = yOf(gv);
+          const gy = Number(yOf(gv).toFixed(1));
           return (
             <g key={gi}>
               <line
@@ -166,21 +166,20 @@ export function ScaleTdeeChart({
           points={trendPolyline}
         />
 
-        {pts.map((p, i) => (
-          <circle
-            key={p.dateKey}
-            cx={xOf(i)}
-            cy={yOf(convert(p.rawWeightKg))}
-            r={3.2}
-            fill="#94A3B8"
-            fillOpacity={0.65}
-          >
-            <title>
-              {p.dateKey}: Raw {convert(p.rawWeightKg).toFixed(1)} {unit} · Trend{" "}
-              {convert(p.trendWeightKg).toFixed(1)} {unit}
-            </title>
-          </circle>
-        ))}
+        {pts.map((p, i) => {
+          const tip = `${p.dateKey}: Raw ${convert(p.rawWeightKg).toFixed(1)} ${unit} · Trend ${convert(p.trendWeightKg).toFixed(1)} ${unit}`;
+          return (
+            <circle
+              key={p.dateKey}
+              cx={xOf(i).toFixed(1)}
+              cy={yOf(convert(p.rawWeightKg)).toFixed(1)}
+              r={3.2}
+              fill="#94A3B8"
+              fillOpacity={0.65}
+              aria-label={tip}
+            />
+          );
+        })}
 
         <text x={padL} y={H - 8} fill="var(--text-muted)" fontSize={11}>
           {pts[0].dateKey}

@@ -202,6 +202,13 @@ body {
 }
 
 @media (max-width: 900px) {
+  .cb-topbar {
+    position: relative;
+  }
+  .cb-topbar-inner {
+    padding: 10px 14px;
+    gap: 8px;
+  }
   .cb-grid-2,
   .cb-grid-3 {
     grid-template-columns: 1fr;
