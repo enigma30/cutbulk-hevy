@@ -63,6 +63,11 @@ type MainTab = "phase_hub" | "routine_ai" | "fuel_log" | "pantry_sync";
 type RoutineSubMode = "convert" | "architect" | "snapshots";
 type ClientAiMode = "server_shield" | "offline_zero" | "byok_gemini" | "byok_openai";
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+}
+
 async function compressMealImageInBrowser(file: File, maxDim = 920): Promise<string> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -168,12 +173,51 @@ export default function CutBulkApp() {
   const [shareWorkoutId, setShareWorkoutId] = useState<string | undefined>(undefined);
   const [shareLoading, setShareLoading] = useState<boolean>(false);
   const [showInstallModal, setShowInstallModal] = useState<boolean>(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
+  const [isStandalonePwa, setIsStandalonePwa] = useState<boolean>(false);
 
   const cloudSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get("tab");
+    if (
+      tabParam === "phase_hub" ||
+      tabParam === "routine_ai" ||
+      tabParam === "fuel_log" ||
+      tabParam === "pantry_sync"
+    ) {
+      setActiveTab(tabParam);
+    }
+
+    const standalone =
+      window.matchMedia?.("(display-mode: standalone)").matches ||
+      Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone);
+    setIsStandalonePwa(standalone);
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => {
+      setIsStandalonePwa(true);
+      setDeferredInstallPrompt(null);
+      setShowInstallModal(false);
+    };
+
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, []);
 
   // Bootstrap: check if returning from Hevy OAuth or existing authenticated session
   useEffect(() => {
@@ -2615,6 +2659,31 @@ export default function CutBulkApp() {
               </button>
             </div>
             <div style={{ fontSize: "0.88rem", color: "var(--text-secondary)", lineHeight: 1.6 }}>
+              {isStandalonePwa ? (
+                <p style={{ color: "var(--shield-emerald)", fontWeight: 600 }}>
+                  CutBulk AI is running in installed standalone PWA mode.
+                </p>
+              ) : deferredInstallPrompt ? (
+                <div style={{ marginBottom: 12 }}>
+                  <button
+                    type="button"
+                    className="cb-btn cb-btn-primary"
+                    onClick={() => {
+                      void (async () => {
+                        await deferredInstallPrompt.prompt();
+                        await deferredInstallPrompt.userChoice.catch(() => null);
+                        setDeferredInstallPrompt(null);
+                      })();
+                    }}
+                  >
+                    Install Native PWA Now (1-Click)
+                  </button>
+                </div>
+              ) : null}
+              <p>
+                <strong>Desktop Chrome / Edge:</strong> Click the install icon in the address bar
+                (or ⋮ → <strong>Cast, save, and share → Install CutBulk AI</strong>).
+              </p>
               <p>
                 <strong>iPhone / iPad (Safari):</strong> Tap the <em>Share</em> icon at the bottom of
                 Safari → select <strong>Add to Home Screen</strong> for full-screen standalone launch.

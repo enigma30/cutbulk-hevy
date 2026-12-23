@@ -1,18 +1,62 @@
 {
+  "id": "/",
   "name": "CutBulk AI — Cut & Bulk Routine Coach for Hevy",
   "short_name": "CutBulk AI",
-  "description": "AI Cut & Bulk Routine Architect, Cut Shield Strength Guard, and Scale-Calibrated TDEE Autopilot for Hevy.",
+  "description": "Smart Cut & Bulk Routine Architect, Cut Shield Strength Guard, and Scale-Calibrated TDEE Autopilot for Hevy.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#0B0F17",
   "theme_color": "#0B0F17",
   "orientation": "portrait-primary",
+  "categories": ["fitness", "health", "lifestyle"],
   "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
     {
       "src": "/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Phase Hub",
+      "short_name": "Phase Hub",
+      "description": "Today's scale-calibrated fuel target & Cut Shield",
+      "url": "/?tab=phase_hub",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Routine AI",
+      "short_name": "Routine AI",
+      "description": "Convert or build Cut & Bulk Hevy routines",
+      "url": "/?tab=routine_ai",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "10s Fuel Log",
+      "short_name": "Fuel Log",
+      "description": "Log lifter combos or run Close My Macros",
+      "url": "/?tab=fuel_log",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }
