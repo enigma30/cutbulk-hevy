@@ -3,14 +3,14 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "CutBulk AI — Smart Cut & Bulk Routine Coach for Hevy",
+  title: "CutBulk — Hevy Routine & Nutrition Tracker",
   description:
-    "Create and maintain phase-calibrated Hevy workout routines for cutting and lean bulking, protect strength with Cut Shield, and auto-calibrate daily macros & lift-day carbs from your Hevy scale trend.",
+    "Plan cut and bulk Hevy routines, monitor multi-session strength and muscle retention, and track scale-calibrated calories and macros.",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
-    statusBarStyle: "black-translucent",
-    title: "CutBulk AI",
+    statusBarStyle: "default",
+    title: "CutBulk",
   },
   icons: {
     icon: [
@@ -23,7 +23,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0B0F17",
+  themeColor: "#F5F6F8",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -31,7 +31,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" data-theme="dark" suppressHydrationWarning>
+    <html lang="en" data-theme="light" suppressHydrationWarning>
       <body>{children}</body>
     </html>
   );

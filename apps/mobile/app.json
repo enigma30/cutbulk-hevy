@@ -1,18 +1,19 @@
 {
   "expo": {
-    "name": "CutBulk AI",
+    "name": "CutBulk",
     "slug": "cutbulk-hevy",
     "scheme": "cutbulk",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "orientation": "portrait",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.cutbulkai.hevy"
     },
     "android": {
       "package": "com.cutbulkai.hevy",
-      "versionCode": 1
+      "versionCode": 1,
+      "permissions": ["android.permission.INTERNET"]
     }
   }
 }

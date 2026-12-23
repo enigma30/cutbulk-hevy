@@ -32,6 +32,7 @@ export interface MealAnalysisInput {
   userId: string;
   mealSlot: MealSlot;
   imageBase64?: string;
+  imageFileName?: string;
   mimeType?: string;
   userHint?: string;
   utensils: HouseholdUtensil[];

@@ -48,12 +48,12 @@ export function getPantryPackBundle(
       {
         id: "ut_shaker_700",
         householdId: kitchenId,
-        name: "700ml Blender Shaker",
+        name: "700ml Protein Shaker",
         utensilType: "shaker",
         volumeMl: 700,
         defaultFillPct: 0.75,
         calibrationMode: "water_measured",
-        visualSummary: "Matte black 700ml protein shaker with 100ml markings",
+        visualSummary: "Matte 700ml shaker bottle with 100ml markings",
         createdAt: nowIso,
       },
       {
@@ -98,7 +98,7 @@ export function getPantryPackBundle(
       buildCalibratedRecipe({
         id: "rec_tofu_jasmine_bowl",
         householdId: kitchenId,
-        name: "Crispy Air-Fried Tofu & Edamame Rice Bowl",
+        name: "Crispy Tofu, Edamame & Jasmine Rice Bowl",
         category: "bowl",
         cookingMethod: "air_fry",
         yieldType: "weight_g",
@@ -109,24 +109,41 @@ export function getPantryPackBundle(
           { id: "i1", foodRefId: "usda_extra_firm_tofu", name: "Extra-Firm Tofu", quantity: 180, unit: "g", grams: 180 },
           { id: "i2", foodRefId: "usda_edamame_shelled", name: "Shelled Edamame", quantity: 80, unit: "g", grams: 80 },
           { id: "i3", foodRefId: "usda_jasmine_rice_cooked", name: "Cooked Jasmine Rice", quantity: 200, unit: "g", grams: 200 },
-          { id: "i4", foodRefId: "usda_olive_oil", name: "Olive Oil Spray", quantity: 1, unit: "tsp", grams: 4.5 },
+          { id: "i4", foodRefId: "usda_olive_oil", name: "Extra-Virgin Olive Oil", quantity: 1, unit: "tsp", grams: 4.5 },
         ],
         updatedAt: nowIso,
       }),
       buildCalibratedRecipe({
-        id: "rec_soya_chunk_masala",
+        id: "rec_tempeh_quinoa_bowl",
         householdId: kitchenId,
-        name: "High-Protein Soya Chunk Skillet",
-        category: "protein_main",
+        name: "Seared Tempeh, Quinoa & Avocado Bowl",
+        category: "bowl",
         cookingMethod: "saute",
         yieldType: "weight_g",
-        yieldAmount: 280,
+        yieldAmount: 410,
         yieldUtensilCount: 1,
         ingredients: [
-          { id: "i1", foodRefId: "ifct_soya_chunks_dry", name: "Dry Soya Chunks", quantity: 60, unit: "g", grams: 60 },
-          { id: "i2", foodRefId: "ifct_tomato", name: "Tomato", quantity: 100, unit: "g", grams: 100 },
-          { id: "i3", foodRefId: "ifct_onion", name: "Onion", quantity: 80, unit: "g", grams: 80 },
-          { id: "i4", foodRefId: "usda_olive_oil", name: "Olive Oil", quantity: 1, unit: "tsp", grams: 4.5 },
+          { id: "i1", foodRefId: "usda_tempeh", name: "Tempeh", quantity: 150, unit: "g", grams: 150 },
+          { id: "i2", foodRefId: "usda_quinoa_cooked", name: "Cooked Quinoa", quantity: 185, unit: "g", grams: 185 },
+          { id: "i3", foodRefId: "usda_avocado", name: "Hass Avocado", quantity: 60, unit: "g", grams: 60 },
+          { id: "i4", foodRefId: "usda_spinach_raw", name: "Baby Spinach", quantity: 40, unit: "g", grams: 40 },
+        ],
+        updatedAt: nowIso,
+      }),
+      buildCalibratedRecipe({
+        id: "rec_med_lentil_chickpea",
+        householdId: kitchenId,
+        name: "Mediterranean Lentil, Chickpea & Tahini Stew",
+        category: "stew",
+        cookingMethod: "boil",
+        yieldType: "weight_g",
+        yieldAmount: 420,
+        yieldUtensilCount: 1,
+        ingredients: [
+          { id: "i1", foodRefId: "usda_red_lentils_cooked", name: "Cooked Lentils", quantity: 180, unit: "g", grams: 180 },
+          { id: "i2", foodRefId: "usda_chickpeas_cooked", name: "Cooked Chickpeas", quantity: 120, unit: "g", grams: 120 },
+          { id: "i3", foodRefId: "usda_tomato_raw", name: "Ripe Tomatoes", quantity: 100, unit: "g", grams: 100 },
+          { id: "i4", foodRefId: "usda_tahini", name: "Sesame Tahini", quantity: 1, unit: "tbsp", grams: 15 },
         ],
         updatedAt: nowIso,
       }),
@@ -134,111 +151,132 @@ export function getPantryPackBundle(
 
     return {
       packId,
-      title: "Plant / Veg Lifter Pack",
-      description: "Extra-firm tofu, tempeh, edamame, soya chunks, and pea-rice isolate bowls.",
+      title: "Plant-Based Global Staples",
+      description: "Extra-firm tofu, seared tempeh, edamame, quinoa, lentil-chickpea bowls, and pea-rice isolate.",
       utensils,
       brands,
       recipes,
     };
   }
 
-  if (packId === "indian_kitchen") {
+  if (packId === "mediterranean_kitchen") {
     const utensils: HouseholdUtensil[] = [
       {
-        id: "ut_steel_katori_200",
+        id: "ut_med_plate_340",
         householdId: kitchenId,
-        name: "Standard Steel Katori (200ml)",
-        utensilType: "katori",
-        volumeMl: 200,
+        name: "Wide Ceramic Dinner Plate",
+        utensilType: "plate",
+        volumeMl: 500,
         defaultFillPct: 0.85,
         calibrationMode: "water_measured",
-        visualSummary: "200ml stainless steel katori for dal and curries",
+        visualSummary: "26cm matte ceramic plate for grilled proteins, rice, and chopped salad",
         createdAt: nowIso,
       },
       {
-        id: "ut_curry_bowl_320",
+        id: "ut_skillet_shakshuka",
         householdId: kitchenId,
-        name: "Medium Curry Bowl (320ml)",
-        utensilType: "bowl",
-        volumeMl: 320,
-        defaultFillPct: 0.8,
+        name: "Individual Cast-Iron Skillet (380ml)",
+        utensilType: "skillet",
+        volumeMl: 380,
+        defaultFillPct: 0.85,
         calibrationMode: "water_measured",
-        visualSummary: "320ml ceramic serving bowl",
+        visualSummary: "Single-serve skillet for poached egg shakshuka",
         createdAt: nowIso,
       },
     ];
 
     const brands: HouseholdBrand[] = [
       {
-        id: "br_whey_isolate_std",
+        id: "br_hummus_classic",
         householdId: kitchenId,
-        brandName: "Lifter Staples",
-        productName: "100% Whey Protein Isolate",
-        category: "supplement",
-        servingLabel: "1 scoop (30g)",
-        servingGrams: 30,
-        nutrientsPer100g: findFoodReferenceById("usda_whey_isolate")!.nutrientsPer100g,
+        brandName: "Mediterranean Deli",
+        productName: "Classic Chickpea & Tahini Hummus",
+        category: "protein",
+        servingLabel: "4 tbsp (60g)",
+        servingGrams: 60,
+        nutrientsPer100g: findFoodReferenceById("usda_hummus")!.nutrientsPer100g,
         updatedAt: nowIso,
       },
       {
-        id: "br_greek_yogurt_0",
+        id: "br_pita_whole_wheat",
         householdId: kitchenId,
-        brandName: "High-Protein Dairy",
-        productName: "0% Plain Greek Yogurt",
+        brandName: "Stone-Baked Bakery",
+        productName: "Whole-Wheat Pita Bread",
+        category: "bread",
+        servingLabel: "1 pita (64g)",
+        servingGrams: 64,
+        nutrientsPer100g: findFoodReferenceById("usda_whole_wheat_pita")!.nutrientsPer100g,
+        updatedAt: nowIso,
+      },
+      {
+        id: "br_labneh_feta",
+        householdId: kitchenId,
+        brandName: "Levantine Dairy",
+        productName: "Strained Labneh / Light Feta",
         category: "dairy",
-        servingLabel: "1 cup (200g)",
-        servingGrams: 200,
-        nutrientsPer100g: findFoodReferenceById("usda_greek_yogurt_0pct")!.nutrientsPer100g,
+        servingLabel: "1/2 cup (100g)",
+        servingGrams: 100,
+        nutrientsPer100g: findFoodReferenceById("usda_feta_labneh")!.nutrientsPer100g,
         updatedAt: nowIso,
       },
     ];
 
     const recipes: HouseholdRecipe[] = [
       buildCalibratedRecipe({
-        id: "rec_home_toor_dal",
+        id: "rec_shawarma_plate",
         householdId: kitchenId,
-        name: "Home-Cooked Toor Dal Tadka",
-        category: "dal",
-        cookingMethod: "pressure_cook",
-        yieldType: "volume_ml",
-        yieldAmount: 600,
-        defaultUtensilId: "ut_steel_katori_200",
-        yieldUtensilCount: 3,
+        name: "Grilled Chicken Shawarma, Herb Rice & Chopped Salad",
+        category: "protein_main",
+        cookingMethod: "grill",
+        yieldType: "weight_g",
+        yieldAmount: 510,
+        yieldUtensilCount: 1,
+        defaultUtensilId: "ut_med_plate_340",
+        cookedToday: true,
         ingredients: [
-          { id: "i1", foodRefId: "ifct_toor_dal", name: "Toor Dal (Raw)", quantity: 120, unit: "g", grams: 120 },
-          { id: "i2", foodRefId: "ifct_tomato", name: "Tomato", quantity: 80, unit: "g", grams: 80 },
-          { id: "i3", foodRefId: "ifct_onion", name: "Onion", quantity: 60, unit: "g", grams: 60 },
-          { id: "i4", foodRefId: "ifct_ghee", name: "Ghee Tadka", quantity: 1.5, unit: "tsp", grams: 7 },
+          { id: "i1", foodRefId: "usda_chicken_breast_cooked", name: "Grilled Shawarma Chicken Breast", quantity: 180, unit: "g", grams: 180 },
+          { id: "i2", foodRefId: "usda_jasmine_rice_cooked", name: "Cooked Herb Rice", quantity: 180, unit: "g", grams: 180 },
+          { id: "i3", foodRefId: "usda_cucumber_raw", name: "Diced Cucumber", quantity: 80, unit: "g", grams: 80 },
+          { id: "i4", foodRefId: "usda_tomato_raw", name: "Diced Tomato", quantity: 80, unit: "g", grams: 80 },
+          { id: "i5", foodRefId: "usda_tahini", name: "Tahini Drizzle", quantity: 1, unit: "tbsp", grams: 15 },
         ],
         updatedAt: nowIso,
       }),
       buildCalibratedRecipe({
-        id: "rec_paneer_bhurji_lean",
+        id: "rec_shakshuka_pita",
         householdId: kitchenId,
-        name: "High-Protein Paneer Bhurji",
-        category: "protein_main",
+        name: "Shakshuka (Poached Eggs & Pepper Sauce) with Whole-Wheat Pita",
+        category: "breakfast",
         cookingMethod: "saute",
         yieldType: "weight_g",
-        yieldAmount: 260,
+        yieldAmount: 440,
         yieldUtensilCount: 1,
+        defaultUtensilId: "ut_skillet_shakshuka",
         ingredients: [
-          { id: "i1", foodRefId: "ifct_paneer", name: "Paneer", quantity: 150, unit: "g", grams: 150 },
-          { id: "i2", foodRefId: "ifct_onion", name: "Onion", quantity: 70, unit: "g", grams: 70 },
-          { id: "i3", foodRefId: "ifct_tomato", name: "Tomato", quantity: 70, unit: "g", grams: 70 },
-          { id: "i4", foodRefId: "ifct_ghee", name: "Ghee", quantity: 1, unit: "tsp", grams: 4.7 },
+          { id: "i1", foodRefId: "usda_whole_egg", name: "Poached Whole Eggs", quantity: 2, unit: "large", grams: 110 },
+          { id: "i2", foodRefId: "usda_egg_whites", name: "Extra Egg Whites", quantity: 100, unit: "g", grams: 100 },
+          { id: "i3", foodRefId: "usda_tomato_raw", name: "Crushed Tomatoes", quantity: 140, unit: "g", grams: 140 },
+          { id: "i4", foodRefId: "usda_bell_pepper", name: "Roasted Red Pepper", quantity: 70, unit: "g", grams: 70 },
+          { id: "i5", foodRefId: "usda_whole_wheat_pita", name: "Whole-Wheat Pita", quantity: 1, unit: "piece", grams: 64 },
+          { id: "i6", foodRefId: "usda_olive_oil", name: "Extra-Virgin Olive Oil", quantity: 1, unit: "tsp", grams: 4.5 },
         ],
         updatedAt: nowIso,
       }),
       buildCalibratedRecipe({
-        id: "rec_whole_wheat_roti",
+        id: "rec_salmon_quinoa_med",
         householdId: kitchenId,
-        name: "Whole-Wheat Tawa Phulka / Roti",
-        category: "bread",
-        cookingMethod: "tawa_roast",
-        yieldType: "pieces",
-        yieldAmount: 4,
+        name: "Baked Salmon, Quinoa & Mediterranean Chopped Salad",
+        category: "bowl",
+        cookingMethod: "bake",
+        yieldType: "weight_g",
+        yieldAmount: 460,
+        yieldUtensilCount: 1,
         ingredients: [
-          { id: "i1", foodRefId: "ifct_whole_wheat_atta", name: "Chakki Atta", quantity: 120, unit: "g", grams: 120 },
+          { id: "i1", foodRefId: "usda_atlantic_salmon", name: "Baked Atlantic Salmon", quantity: 160, unit: "g", grams: 160 },
+          { id: "i2", foodRefId: "usda_quinoa_cooked", name: "Cooked Quinoa", quantity: 170, unit: "g", grams: 170 },
+          { id: "i3", foodRefId: "usda_cucumber_raw", name: "Diced Cucumber", quantity: 70, unit: "g", grams: 70 },
+          { id: "i4", foodRefId: "usda_tomato_raw", name: "Ripe Tomato", quantity: 70, unit: "g", grams: 70 },
+          { id: "i5", foodRefId: "usda_olive_oil", name: "Olive Oil & Lemon", quantity: 1, unit: "tsp", grams: 4.5 },
         ],
         updatedAt: nowIso,
       }),
@@ -246,15 +284,15 @@ export function getPantryPackBundle(
 
     return {
       packId,
-      title: "Indian Home Kitchen Pack",
-      description: "IFCT-calibrated Toor Dal, Paneer Bhurji, Tawa Rotis, and calibrated steel katoris.",
+      title: "Mediterranean & Israeli Kitchen",
+      description: "Chicken shawarma & chopped salad plates, egg shakshuka with whole-wheat pita, hummus, tahini, labneh, and salmon quinoa bowls.",
       utensils,
       brands,
       recipes,
     };
   }
 
-  // Default: global_lifter
+  // Default: global_lifter (American & Global Gym Staples)
   const utensils: HouseholdUtensil[] = [
     {
       id: "ut_shaker_700",
@@ -309,7 +347,7 @@ export function getPantryPackBundle(
       brandName: "High-Protein Dairy",
       productName: "0% Nonfat Greek Yogurt",
       category: "dairy",
-      servingLabel: "1 tub / cup (225g)",
+      servingLabel: "1 cup (225g)",
       servingGrams: 225,
       nutrientsPer100g: findFoodReferenceById("usda_greek_yogurt_0pct")!.nutrientsPer100g,
       updatedAt: nowIso,
@@ -342,7 +380,7 @@ export function getPantryPackBundle(
     buildCalibratedRecipe({
       id: "rec_chicken_rice_bowl",
       householdId: kitchenId,
-      name: "Grilled Chicken, Jasmine Rice & Broccoli Prep Bowl",
+      name: "Grilled Chicken, Jasmine Rice & Broccoli Bowl",
       category: "bowl",
       cookingMethod: "grill",
       yieldType: "weight_g",
@@ -355,6 +393,22 @@ export function getPantryPackBundle(
         { id: "i2", foodRefId: "usda_jasmine_rice_cooked", name: "Cooked Jasmine Rice", quantity: 200, unit: "g", grams: 200 },
         { id: "i3", foodRefId: "usda_broccoli_steamed", name: "Steamed Broccoli", quantity: 100, unit: "g", grams: 100 },
         { id: "i4", foodRefId: "usda_olive_oil", name: "Extra-Virgin Olive Oil", quantity: 1, unit: "tsp", grams: 4.5 },
+      ],
+      updatedAt: nowIso,
+    }),
+    buildCalibratedRecipe({
+      id: "rec_steak_sweet_potato",
+      householdId: kitchenId,
+      name: "Sirloin Steak, Baked Sweet Potato & Broccoli Plate",
+      category: "protein_main",
+      cookingMethod: "grill",
+      yieldType: "weight_g",
+      yieldAmount: 440,
+      yieldUtensilCount: 1,
+      ingredients: [
+        { id: "i1", foodRefId: "usda_sirloin_steak", name: "Grilled Top Sirloin Steak", quantity: 170, unit: "g", grams: 170 },
+        { id: "i2", foodRefId: "usda_sweet_potato_baked", name: "Baked Sweet Potato", quantity: 180, unit: "g", grams: 180 },
+        { id: "i3", foodRefId: "usda_broccoli_steamed", name: "Roasted Broccoli", quantity: 100, unit: "g", grams: 100 },
       ],
       updatedAt: nowIso,
     }),
@@ -379,7 +433,7 @@ export function getPantryPackBundle(
     buildCalibratedRecipe({
       id: "rec_eggs_whites_scramble",
       householdId: kitchenId,
-      name: "High-Protein Whole Egg + Egg White Scramble",
+      name: "Egg White, Whole Egg & Spinach Scramble",
       category: "breakfast",
       cookingMethod: "saute",
       yieldType: "weight_g",
@@ -388,7 +442,7 @@ export function getPantryPackBundle(
       ingredients: [
         { id: "i1", foodRefId: "usda_whole_egg", name: "Whole Eggs", quantity: 2, unit: "large", grams: 110 },
         { id: "i2", foodRefId: "usda_egg_whites", name: "Liquid Egg Whites", quantity: 180, unit: "g", grams: 180 },
-        { id: "i3", foodRefId: "ifct_palak", name: "Spinach", quantity: 40, unit: "g", grams: 40 },
+        { id: "i3", foodRefId: "usda_spinach_raw", name: "Baby Spinach", quantity: 40, unit: "g", grams: 40 },
       ],
       updatedAt: nowIso,
     }),
@@ -396,8 +450,8 @@ export function getPantryPackBundle(
 
   return {
     packId: "global_lifter",
-    title: "Global Lifter Staples",
-    description: "Whey isolate, chicken/rice meal-prep bowls, 0% Greek yogurt, proats, and egg-white scrambles.",
+    title: "American & Global Gym Staples",
+    description: "Whey isolate, grilled chicken & rice prep bowls, sirloin & sweet potato, 0% Greek yogurt, protein oats, and egg scrambles.",
     utensils,
     brands,
     recipes,
@@ -446,7 +500,7 @@ export function buildLifterQuickCombos(state: {
     combos.push({
       id: "combo_post_lift_shake",
       packId: "global_lifter",
-      title: "Post-Lift Recovery Shake",
+      title: "Post-Workout Whey Shake",
       subtitle: milk ? "1.5 scoops Isolate + 240ml Ultra-Filtered Milk" : "1.5 scoops Protein Isolate",
       defaultSlot: "post_workout",
       items,
@@ -454,7 +508,15 @@ export function buildLifterQuickCombos(state: {
     });
   }
 
-  for (const recId of ["rec_chicken_rice_bowl", "rec_proats_bowl", "rec_tofu_jasmine_bowl", "rec_home_toor_dal"]) {
+  for (const recId of [
+    "rec_chicken_rice_bowl",
+    "rec_steak_sweet_potato",
+    "rec_shawarma_plate",
+    "rec_shakshuka_pita",
+    "rec_salmon_quinoa_med",
+    "rec_proats_bowl",
+    "rec_tofu_jasmine_bowl",
+  ]) {
     const recipe = state.recipes.find((r) => r.id === recId);
     if (!recipe) continue;
     const items: MealLogItem[] = [
@@ -472,31 +534,17 @@ export function buildLifterQuickCombos(state: {
         nutrientsSnapshot: calculateRecipeServing({ recipe, quantity: 1, unit: "serving" }),
       },
     ];
-    if (recipe.id === "rec_home_toor_dal") {
-      const riceRef = findFoodReferenceById("usda_jasmine_rice_cooked")!;
-      items.push({
-        id: "combo_dal_rice",
-        sourceType: "reference",
-        sourceId: riceRef.id,
-        name: "Steamed Rice (180g)",
-        unit: "g",
-        confirmedQty: 180,
-        modifierApplied: false,
-        confidence: "high",
-        alternatives: [],
-        userEdited: false,
-        nutrientsSnapshot: calculateReferenceServing({ foodRef: riceRef, quantity: 180, unit: "g" }),
-      });
-    }
     combos.push({
       id: `combo_card_${recipe.id}`,
       packId: recipe.id.includes("tofu")
         ? "plant_lifter"
-        : recipe.id.includes("dal")
-          ? "indian_kitchen"
+        : recipe.id.includes("shawarma") ||
+            recipe.id.includes("shakshuka") ||
+            recipe.id.includes("salmon_quinoa")
+          ? "mediterranean_kitchen"
           : "global_lifter",
       title: recipe.name,
-      subtitle: "1 calibrated lifter portion",
+      subtitle: "1 calibrated portion",
       defaultSlot: recipe.category === "breakfast" ? "breakfast" : "lunch",
       items,
       totalNutrients: aggregateMealNutrients(items),
@@ -537,7 +585,7 @@ export function buildLifterQuickCombos(state: {
     combos.push({
       id: "combo_cut_yogurt_bowl",
       packId: "global_lifter",
-      title: "Cut Greek Yogurt & Berry Bowl",
+      title: "0% Greek Yogurt & Berry Bowl",
       subtitle: "225g 0% Greek Yogurt + 100g Berries",
       defaultSlot: "snack",
       items,
@@ -557,7 +605,9 @@ export function createCleanAppState(opts?: {
 }): CutBulkAppState {
   const userId = opts?.userId ?? CUTBULK_NAMESPACE.defaults.userId;
   const kitchenId = opts?.kitchenId ?? CUTBULK_NAMESPACE.defaults.kitchenId;
-  const packIds: PantryPackId[] = opts?.packIds?.length ? opts.packIds : ["global_lifter"];
+  const packIds: PantryPackId[] = opts?.packIds?.length
+    ? opts.packIds
+    : ["global_lifter", "mediterranean_kitchen"];
   const todayDateKey = opts?.todayDateKey ?? toLocalDateKey(new Date());
 
   const utensilMap = new Map<string, HouseholdUtensil>();
@@ -600,8 +650,8 @@ export function createCleanAppState(opts?: {
     brands: Array.from(brandMap.values()),
     mealLogs: [],
     habits: [],
-    hevyWorkouts: [],
     hevyRoutines: [],
+    hevyWorkouts: [],
     routineSnapshots: [],
   };
 }

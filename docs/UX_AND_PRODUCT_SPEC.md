@@ -135,7 +135,7 @@ Streamlined from `CalorieTracker` to remove friction for daily lifting adherence
      - *Post-Lift Shake (`1.5 scoops Whey + 250ml Fairlife/Skim Milk` — `48g P · 240 kcal`)*
      - *High-Carb Lift Bowl (`180g Chicken/Tofu + 220g Cooked Jasmine/Basmati Rice` — `52g P · 64g C`)*
      - *Cut Greek Yogurt Bowl (`250g 0% Greek Yogurt + Berries + 15g Whey` — `37g P · 215 kcal`)*
-     - *Oats & Egg Whites Pre-Lift* / *Home-Cooked Toor Dal + Rice + 2 Chapatis*
+     - *Oats & Egg Whites Pre-Lift* / *Grilled Chicken Shawarma, Herb Rice & Chopped Salad* / *Shakshuka & Whole-Wheat Pita*
 2. **"Close My Macros" AI Pantry Solver:**
    - Shows remaining daily macros (e.g., *`410 kcal · 44g P · 38g C left`*) and suggests 2 exact combinations from the user's active Pantry items that hit within `±5g` protein and `±40 kcal` in 1 tap.
 3. **AI Bowl Photo Vision & Label OCR (Collapsible / Modal):**
@@ -146,7 +146,7 @@ Streamlined from `CalorieTracker` to remove friction for daily lifting adherence
 ### Tab 4: `Pantry & Sync` *(Staples Packs, Hevy OAuth/Webhooks & Privacy)*
 
 1. **1-Click Lifter Pantry Packs:**
-   - Toggleable preset packs: **Global Lifter Staples** (default active), **Plant/Veg Lifter Pack**, **Indian Home-Cooked Kitchen** (preserved from `CalorieTracker`), plus custom recipes, calibrated bowls/shakers, and barcode brands.
+   - Toggleable preset packs: **American & Global Gym Staples**, **Mediterranean & Israeli Kitchen**, **Plant-Based Global Staples**, plus custom dishes/foods (Add/Edit/Delete), calibrated bowls/shakers, and barcode brands.
 2. **Hevy Integration & Developer Sandbox Panel:**
    - **OAuth Connection Card:** Connect/Disconnect Hevy OAuth (`https://hevy.com/oauth/authorize`), displays token status, connected Hevy username, and last webhook timestamp.
    - **Personal Hevy API Key Fallback:** Collapsible developer input so users/testers with a personal `api-key` can also test immediately in local/dev environments.
@@ -155,14 +155,13 @@ Streamlined from `CalorieTracker` to remove friction for daily lifting adherence
 
 ---
 
-## 5. Visual Design System ("Athletic Telemetry Dark/Light")
+## 5. Visual Design System ("Clean Athletic Utility — Paper & Graphite")
 
-- **Aesthetic Direction:** High-contrast precision athletic telemetry (inspired by Hevy's crisp cobalt-blue dark UI + MacroFactor's clean data density), avoiding generic purple-gradient AI clichés.
+- **Aesthetic Direction:** High-contrast, distraction-free athletic utility inspired by **MacroFactor** and **Hevy** (neutral paper white `#F5F6F8` / `#FFFFFF` and matte graphite `#121316` / `#1B1D22`, crisp `1px` borders, zero neon teal glows, zero gradients).
 - **Color Tokens:**
-  - Deep Slate Canvas `#0B0F17`, Elevated Card `#131A26`, Hairline Border `#222E42` (plus crisp Daylight mode toggle).
-  - **Hevy Cobalt Accent:** `#2563EB` / `#3B82F6` (Hevy sync actions & lift-day carb shifts)
-  - **Cut Shield Emerald:** `#10B981` (Strength retained / on-track rate)
-  - **Cut Shield Amber Warning:** `#F59E0B` (Fatigue drop-off / deficit too steep)
-  - **Hypertrophy Coral/Orange:** `#F97316` (Lean Bulk surplus & volume unlocks)
+  - Light Paper Canvas `#F5F6F8`, Card `#FFFFFF`, Border `#E2E5EC` (plus Matte Graphite `#121316` / `#1B1D22` dark mode toggle).
+  - **Hevy Royal Blue:** `#1C7ED6` / `#1864AB` (primary actions, Hevy sync, expenditure trend)
+  - **Macro Bars:** Protein Terracotta `#C94A38`, Carbs Ochre `#D4842A`, Fat Slate `#5C6B7D`
+  - **Status Accents:** Forest Green `#2E7D32` (on track), Rust Amber `#B45309` (fatigue watch), Crimson `#C92A2A` (muscle-loss risk)
 - **Typography:** Tabular numerals (`font-variant-numeric: tabular-nums`) on all kg, e1RM, set counts, and kcal rings so metrics align cleanly and scan in `<1 second`.
 - **Responsive Mobile-First Layout:** Sticky bottom tab bar on mobile (`<768px`) for thumb-friendly gym/kitchen use; clean top-nav + 12-column bento grid on desktop for multi-chart phase planning.

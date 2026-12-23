@@ -44,6 +44,20 @@ describe("@cutbulk/ai-vision", () => {
     expect(result.totalNutrients.carbsG).toBeGreaterThan(78);
     expect(result.totalNutrients.calories).toBeGreaterThan(480);
     expect(result.totalNutrients.calories).toBeLessThan(620);
+
+    const medPack = getPantryPackBundle("mediterranean_kitchen");
+    const photoResult = analyzeMealOfflineSmart({
+      userId: "athlete_test_01",
+      mealSlot: "breakfast",
+      imageFileName: "shakshuka_pita_breakfast.png",
+      userHint: "",
+      utensils: medPack.utensils,
+      recipes: medPack.recipes,
+      brands: medPack.brands,
+      habits: [],
+    });
+    expect(photoResult.items.length).toBeGreaterThanOrEqual(1);
+    expect(photoResult.items[0].name.toLowerCase()).toContain("shakshuka");
   });
 
   it("compiles 100% catalog-valid Cut vs Lean Bulk routines within session duration caps", () => {

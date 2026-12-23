@@ -10,16 +10,17 @@ import {
 } from "./index";
 
 describe("@cutbulk/nutrition-engine", () => {
-  it("ships >= 35 scientific USDA FDC + IFCT 2017 items across lifter and home kitchens", () => {
+  it("ships >= 35 scientific USDA FDC items across American, Mediterranean, and Plant-Based athlete staples", () => {
     expect(FOOD_REFERENCE_DB.length).toBeGreaterThanOrEqual(35);
     expect(searchFoodReferences("whey").length).toBeGreaterThanOrEqual(1);
     expect(searchFoodReferences("tofu").length).toBeGreaterThanOrEqual(1);
-    expect(searchFoodReferences("toor dal").length).toBeGreaterThanOrEqual(1);
+    expect(searchFoodReferences("hummus").length).toBeGreaterThanOrEqual(1);
+    expect(searchFoodReferences("pita").length).toBeGreaterThanOrEqual(1);
   });
 
   it("creates clean pantry packs with zero pre-logged personal meals", () => {
     const state = createCleanAppState({
-      packIds: ["global_lifter", "plant_lifter", "indian_kitchen"],
+      packIds: ["global_lifter", "mediterranean_kitchen", "plant_lifter"],
       todayDateKey: "2026-12-22",
     });
     expect(state.mealLogs).toHaveLength(0);

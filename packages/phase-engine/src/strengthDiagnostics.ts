@@ -524,3 +524,286 @@ export function evaluatePhaseHealth(params: {
     compoundDiagnostics,
   };
 }
+
+export interface LiftSessionDropInsight {
+  exerciseTemplateId: string;
+  exerciseTitle: string;
+  baselineE1rmKg: number;
+  latestE1rmKg: number;
+  e1rmDeltaPct: number;
+  firstSetReps: number;
+  lastSetReps: number;
+  topWeightKg: number;
+  dropOffPct: number;
+  severity: "stable" | "watch" | "muscle_loss_warning";
+  insightText: string;
+}
+
+export interface NextSessionExerciseSwap {
+  routineId: string;
+  routineTitle: string;
+  fromTemplateId: string;
+  fromTitle: string;
+  toTemplateId: string;
+  toTitle: string;
+  primaryMuscle: HevyMuscleGroup;
+  recommendedWorkingSets: number;
+  recommendedRepRange: { start: number; end: number };
+  recommendedRestSeconds: number;
+  rationale: string;
+}
+
+export interface FutureSessionMuscleForecast {
+  riskLevel: "low" | "moderate" | "high";
+  losingMuscleMassFlag: boolean;
+  headline: string;
+  summary: string;
+  nutritionFixSummary: string;
+  avgProteinGPerKg7d: number;
+  dropInsights: LiftSessionDropInsight[];
+  suggestedSwaps: NextSessionExerciseSwap[];
+}
+
+const LOW_FATIGUE_SWAP_MAP: Record<
+  string,
+  {
+    toTemplateId: string;
+    toTitle: string;
+    muscle: HevyMuscleGroup;
+    repRange: { start: number; end: number };
+    restSeconds: number;
+    rationale: string;
+  }
+> = {
+  "55E6546F": {
+    toTemplateId: "039A3B12",
+    toTitle: "Seated Cable Row (Machine)",
+    muscle: "upper_back",
+    repRange: { start: 6, end: 8 },
+    restSeconds: 150,
+    rationale:
+      "Removes lower-back isometric spinal fatigue while keeping full heavy mechanical tension on lats and rhomboids.",
+  },
+  "79D0BB3A": {
+    toTemplateId: "50DFDFAB",
+    toTitle: "Incline Bench Press (Dumbbell)",
+    muscle: "chest",
+    repRange: { start: 6, end: 8 },
+    restSeconds: 150,
+    rationale:
+      "Natural shoulder path and high fiber stretch preserve chest hypertrophy stimulus when flat barbell recovery dips.",
+  },
+  D04AC939: {
+    toTemplateId: "C7973E0E",
+    toTitle: "Leg Press (Machine)",
+    muscle: "quadriceps",
+    repRange: { start: 6, end: 9 },
+    restSeconds: 180,
+    rationale:
+      "Maintains heavy quadriceps tension close to failure while cutting systemic CNS and axial recovery cost in half.",
+  },
+  "2B4B7310": {
+    toTemplateId: "72CFFAD5",
+    toTitle: "Lying Leg Curl (Machine)",
+    muscle: "hamstrings",
+    repRange: { start: 8, end: 10 },
+    restSeconds: 120,
+    rationale:
+      "Isolates hamstring tension through full knee flexion without compounding lower-back deficit fatigue.",
+  },
+  "7B8D84E8": {
+    toTemplateId: "878CD1D0",
+    toTitle: "Seated Shoulder Press (Dumbbell)",
+    muscle: "shoulders",
+    repRange: { start: 6, end: 9 },
+    restSeconds: 150,
+    rationale:
+      "Back-supported pressing eliminates trunk stabilization drain so anterior delts maintain load.",
+  },
+};
+
+/**
+ * Analyzes multi-session strength drops, intra-workout rep decay, bodyweight velocity,
+ * and trailing protein intake (`g/kg`) to flag early muscle-mass loss and prescribe
+ * concrete next-session exercise swaps and set/macro adjustments.
+ */
+export function forecastMuscleRetentionAndSwaps(params: {
+  phaseConfig: PhaseConfig;
+  tdee: AdaptiveTdeeEstimate;
+  compoundDiagnostics: CompoundLiftDiagnostic[];
+  exerciseHistoryById: Record<string, HevyExerciseHistoryEntry[]>;
+  routines: HevyRoutine[];
+  avgDailyProteinG7d: number;
+  templatesById?: Record<string, HevyExerciseTemplate>;
+}): FutureSessionMuscleForecast {
+  const {
+    phaseConfig,
+    tdee,
+    compoundDiagnostics,
+    exerciseHistoryById,
+    routines,
+    avgDailyProteinG7d,
+    templatesById,
+  } = params;
+
+  const bwKg = Math.max(45, tdee.currentTrendWeightKg);
+  const avgProteinGPerKg7d = round2(avgDailyProteinG7d / bwKg);
+
+  const dropInsights: LiftSessionDropInsight[] = compoundDiagnostics
+    .filter((d) => d.exposuresAnalyzed > 0)
+    .map((d) => {
+      const entries = (exerciseHistoryById[d.exerciseTemplateId] ?? []).filter(
+        (e) => e.set_type !== "warmup" && e.set_type !== "dropset" && (e.weight_kg ?? 0) > 0
+      );
+      let lastWorkoutId = "";
+      let latestSets: HevyExerciseHistoryEntry[] = [];
+      for (const e of entries) {
+        if (e.workout_id !== lastWorkoutId) {
+          lastWorkoutId = e.workout_id;
+          latestSets = [e];
+        } else {
+          latestSets.push(e);
+        }
+      }
+      const firstSetReps = latestSets[0]?.reps ?? 8;
+      const lastSetReps = latestSets[latestSets.length - 1]?.reps ?? firstSetReps;
+      const topWeightKg = latestSets.reduce((m, s) => Math.max(m, s.weight_kg ?? 0), 0);
+      const dropOffPct = Math.round(d.latestFatigueDropOffRatio * 100);
+
+      let severity: LiftSessionDropInsight["severity"] = "stable";
+      if (d.e1rmDeltaPct <= -3.5 || (d.e1rmDeltaPct <= -2.0 && dropOffPct >= 30)) {
+        severity = "muscle_loss_warning";
+      } else if (d.e1rmDeltaPct <= -1.5 || dropOffPct >= 25) {
+        severity = "watch";
+      }
+
+      const insightText =
+        severity === "muscle_loss_warning"
+          ? `e1RM dropped ${d.e1rmDeltaPct.toFixed(1)}% (${d.baselineE1rmKg.toFixed(1)} → ${d.latestE1rmKg.toFixed(1)} kg) and reps faded ${firstSetReps} → ${lastSetReps} (-${dropOffPct}%) at ${topWeightKg} kg.`
+          : severity === "watch"
+            ? `Mild fatigue build-up: Set 1→${latestSets.length} reps ${firstSetReps} → ${lastSetReps} (-${dropOffPct}%), e1RM ${d.e1rmDeltaPct >= 0 ? "+" : ""}${d.e1rmDeltaPct.toFixed(1)}%.`
+            : `Holding full strength: ${topWeightKg} kg (${firstSetReps}→${lastSetReps} reps, e1RM ${d.e1rmDeltaPct >= 0 ? "+" : ""}${d.e1rmDeltaPct.toFixed(1)}%).`;
+
+      return {
+        exerciseTemplateId: d.exerciseTemplateId,
+        exerciseTitle: d.exerciseTitle,
+        baselineE1rmKg: d.baselineE1rmKg,
+        latestE1rmKg: d.latestE1rmKg,
+        e1rmDeltaPct: d.e1rmDeltaPct,
+        firstSetReps,
+        lastSetReps,
+        topWeightKg,
+        dropOffPct,
+        severity,
+        insightText,
+      };
+    });
+
+  const severeDrops = dropInsights.filter((i) => i.severity === "muscle_loss_warning");
+  const steepWeightLoss = phaseConfig.phaseType === "cut" && tdee.weeklyWeightChangePctBW < -0.8;
+  const lowProtein = avgDailyProteinG7d > 0 && avgProteinGPerKg7d < 1.75;
+
+  const losingMuscleMassFlag =
+    (severeDrops.length >= 1 && (steepWeightLoss || lowProtein)) || severeDrops.length >= 2;
+
+  const riskLevel: FutureSessionMuscleForecast["riskLevel"] = losingMuscleMassFlag
+    ? "high"
+    : severeDrops.length >= 1 || steepWeightLoss || lowProtein
+      ? "moderate"
+      : "low";
+
+  const suggestedSwaps: NextSessionExerciseSwap[] = [];
+  for (const routine of routines) {
+    for (const ex of routine.exercises) {
+      const insight = dropInsights.find((d) => d.exerciseTemplateId === ex.exercise_template_id);
+      const swapSpec = LOW_FATIGUE_SWAP_MAP[ex.exercise_template_id];
+      if (!swapSpec) continue;
+
+      // Recommend swap if lift has muscle-loss warning (or if high risk & compound has >=3 sets)
+      if (
+        insight?.severity === "muscle_loss_warning" ||
+        (losingMuscleMassFlag && ex.sets.filter((s) => s.type !== "warmup").length >= 4)
+      ) {
+        // Skip if target swap exercise already exists in the same routine
+        if (routine.exercises.some((other) => other.exercise_template_id === swapSpec.toTemplateId)) {
+          continue;
+        }
+        suggestedSwaps.push({
+          routineId: routine.id,
+          routineTitle: routine.title,
+          fromTemplateId: ex.exercise_template_id,
+          fromTitle: ex.title ?? templatesById?.[ex.exercise_template_id]?.title ?? ex.exercise_template_id,
+          toTemplateId: swapSpec.toTemplateId,
+          toTitle: templatesById?.[swapSpec.toTemplateId]?.title ?? swapSpec.toTitle,
+          primaryMuscle: swapSpec.muscle,
+          recommendedWorkingSets: 3,
+          recommendedRepRange: swapSpec.repRange,
+          recommendedRestSeconds: swapSpec.restSeconds,
+          rationale: swapSpec.rationale,
+        });
+      }
+    }
+  }
+
+  // In Lean Bulk when strength is progressing cleanly, suggest 1 targeted accessory option if priority muscle has <14 sets
+  if (!losingMuscleMassFlag && phaseConfig.phaseType === "lean_bulk" && routines.length > 0) {
+    const upperRoutine = routines[0];
+    if (
+      upperRoutine &&
+      !upperRoutine.exercises.some((e) => e.exercise_template_id === "91C3E4A2")
+    ) {
+      suggestedSwaps.push({
+        routineId: upperRoutine.id,
+        routineTitle: upperRoutine.title,
+        fromTemplateId: upperRoutine.exercises[upperRoutine.exercises.length - 1]?.exercise_template_id ?? "93A552C6",
+        fromTitle: "Optional Priority Accessory Addition",
+        toTemplateId: "91C3E4A2",
+        toTitle: templatesById?.["91C3E4A2"]?.title ?? "Cable Crossover Fly",
+        primaryMuscle: "chest",
+        recommendedWorkingSets: 3,
+        recommendedRepRange: { start: 10, end: 14 },
+        recommendedRestSeconds: 90,
+        rationale:
+          "Surplus recovery is strong — adding 3 controlled cable fly sets drives lengthened-position chest hypertrophy without joint strain.",
+      });
+    }
+  }
+
+  const targetProteinG = Math.round(bwKg * 2.2);
+  const nutritionFixSummary = losingMuscleMassFlag
+    ? `Raise daily intake by +200–250 kcal (softening loss rate from ${tdee.weeklyWeightChangePctBW.toFixed(2)}% toward -0.60% BW/wk) and keep protein >= ${targetProteinG}g/day (2.2 g/kg).`
+    : lowProtein
+      ? `Increase daily protein from ${Math.round(avgDailyProteinG7d)}g (${avgProteinGPerKg7d} g/kg) to ${targetProteinG}g/day to protect lean tissue.`
+      : `Current protein (${avgProteinGPerKg7d} g/kg) and calorie pacing match your ${phaseConfig.phaseType.replace("_", " ")} goal.`;
+
+  if (losingMuscleMassFlag) {
+    const names = severeDrops.map((d) => d.exerciseTitle.replace(/\s*\(.*\)/, "")).join(" & ");
+    return {
+      riskLevel,
+      losingMuscleMassFlag: true,
+      headline: `Muscle-Loss Risk Flagged: ${names || "Compound"} Strength Dropping Across Sessions`,
+      summary: `Your recent Hevy sessions show multi-set rep decay and e1RM loss alongside ${tdee.weeklyWeightChangePctBW.toFixed(2)}% BW/wk weight loss. Continuing high-fatigue 4-set axial compounds at this deficit increases lean-mass loss risk.`,
+      nutritionFixSummary,
+      avgProteinGPerKg7d,
+      dropInsights,
+      suggestedSwaps,
+    };
+  }
+
+  return {
+    riskLevel,
+    losingMuscleMassFlag: false,
+    headline:
+      riskLevel === "moderate"
+        ? "Next-Session Forecast: Watch Early Fatigue & Recovery Pace"
+        : "Next-Session Forecast: Lean Mass & Compound Strength On Track",
+    summary:
+      riskLevel === "moderate"
+        ? "Top-set loads are holding, though late-set reps or weekly rate warrant monitoring over the next 2 sessions."
+        : "Multi-session e1RM trend, intra-workout rep retention, and weekly bodyweight rate confirm muscle mass is well protected.",
+    nutritionFixSummary,
+    avgProteinGPerKg7d,
+    dropInsights,
+    suggestedSwaps,
+  };
+}

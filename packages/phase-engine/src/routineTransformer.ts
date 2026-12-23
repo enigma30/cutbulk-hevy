@@ -15,6 +15,7 @@ import type {
   RoutineExerciseDiff,
 } from "@cutbulk/shared";
 import { inferExercisePrimaryMuscle } from "./fuelAllocator";
+import type { NextSessionExerciseSwap } from "./strengthDiagnostics";
 
 interface MuscleBucketDefinition {
   bucketName: string;
@@ -789,6 +790,149 @@ export function applyCutShieldTrimToRoutine(
     sourceRoutineId: routine.id,
     title: routine.title,
     targetPhase: decision.phaseType,
+    estimatedDurationMinutes: estimateRoutineDurationMinutes(writeExercises),
+    exerciseDiffs,
+    hevyWritePayload: {
+      routine: {
+        title: routine.title,
+        folder_id: routine.folder_id ?? null,
+        notes: routine.notes ?? null,
+        exercises: writeExercises,
+      },
+    },
+  };
+}
+
+/**
+ * Applies a recommended next-session exercise swap (or accessory addition on Lean Bulk)
+ * to a routine to maintain mechanical stimulus while managing fatigue and muscle retention.
+ */
+export function applyExerciseSwapToRoutine(params: {
+  routine: HevyRoutine;
+  swap: NextSessionExerciseSwap;
+  targetPhase: PhaseType;
+}): RoutineConversionPlan {
+  const { routine, swap, targetPhase } = params;
+  const exerciseDiffs: RoutineExerciseDiff[] = [];
+  const writeExercises: HevyRoutineWriteExercise[] = [];
+  let swapped = false;
+
+  for (const ex of routine.exercises) {
+    const warmupSets = ex.sets.filter((s) => s.type === "warmup");
+    const workingSets = ex.sets.filter((s) => s.type !== "warmup");
+    const beforeWorkingSets = workingSets.length;
+    const beforeRepRange = formatRepRangeFromSets(workingSets);
+    const exerciseTitle = ex.title ?? ex.exercise_template_id;
+    const primaryMuscle = inferExercisePrimaryMuscle(ex.exercise_template_id, exerciseTitle);
+
+    if (
+      !swapped &&
+      ex.exercise_template_id === swap.fromTemplateId &&
+      swap.fromTitle !== "Optional Priority Accessory Addition"
+    ) {
+      swapped = true;
+      const newSets: HevyRoutineWriteSet[] = [];
+      for (const ws of warmupSets) {
+        newSets.push(toWriteSet(ws));
+      }
+      const refWeight = workingSets[0]?.weight_kg ? Math.round(workingSets[0].weight_kg * 0.85) : null;
+      for (let i = 0; i < swap.recommendedWorkingSets; i += 1) {
+        newSets.push({
+          type: "normal",
+          weight_kg: refWeight,
+          reps: swap.recommendedRepRange.end,
+          distance_meters: null,
+          duration_seconds: null,
+          custom_metric: null,
+          rep_range: swap.recommendedRepRange,
+        });
+      }
+      const note = `[CutBulk · Muscle Retention Swap] Replaced ${swap.fromTitle} with ${swap.toTitle}: ${swap.rationale}`;
+      writeExercises.push({
+        exercise_template_id: swap.toTemplateId,
+        superset_id: ex.superset_id ?? null,
+        rest_seconds: swap.recommendedRestSeconds,
+        pinned_notes: [{ content: note }],
+        sets: newSets,
+      });
+      exerciseDiffs.push({
+        exerciseTemplateId: swap.toTemplateId,
+        exerciseTitle: `${swap.fromTitle} → ${swap.toTitle}`,
+        primaryMuscle: swap.primaryMuscle,
+        beforeWorkingSets,
+        afterWorkingSets: swap.recommendedWorkingSets,
+        warmupSetsPreserved: warmupSets.length,
+        beforeRepRange,
+        afterRepRange: `${swap.recommendedRepRange.start}-${swap.recommendedRepRange.end}`,
+        restSeconds: swap.recommendedRestSeconds,
+        coachingNote: note,
+        changeReason: swap.rationale,
+      });
+    } else {
+      writeExercises.push({
+        exercise_template_id: ex.exercise_template_id,
+        superset_id: ex.superset_id ?? null,
+        rest_seconds: ex.rest_seconds ?? null,
+        pinned_notes: (ex.pinned_notes ?? []).map((n) => ({ content: n.content })),
+        sets: ex.sets.map((s) => toWriteSet(s)),
+      });
+      exerciseDiffs.push({
+        exerciseTemplateId: ex.exercise_template_id,
+        exerciseTitle,
+        primaryMuscle,
+        beforeWorkingSets,
+        afterWorkingSets: beforeWorkingSets,
+        warmupSetsPreserved: warmupSets.length,
+        beforeRepRange,
+        afterRepRange: beforeRepRange,
+        restSeconds: ex.rest_seconds ?? 120,
+        coachingNote: "",
+        changeReason: "Unchanged",
+      });
+    }
+  }
+
+  // If Lean Bulk accessory addition (rather than in-place replacement), append exercise
+  if (!swapped) {
+    const newSets: HevyRoutineWriteSet[] = [];
+    for (let i = 0; i < swap.recommendedWorkingSets; i += 1) {
+      newSets.push({
+        type: "normal",
+        weight_kg: null,
+        reps: swap.recommendedRepRange.end,
+        distance_meters: null,
+        duration_seconds: null,
+        custom_metric: null,
+        rep_range: swap.recommendedRepRange,
+      });
+    }
+    const note = `[CutBulk · Priority Hypertrophy] Added ${swap.toTitle}: ${swap.rationale}`;
+    writeExercises.push({
+      exercise_template_id: swap.toTemplateId,
+      superset_id: null,
+      rest_seconds: swap.recommendedRestSeconds,
+      pinned_notes: [{ content: note }],
+      sets: newSets,
+    });
+    exerciseDiffs.push({
+      exerciseTemplateId: swap.toTemplateId,
+      exerciseTitle: `+ ${swap.toTitle}`,
+      primaryMuscle: swap.primaryMuscle,
+      beforeWorkingSets: 0,
+      afterWorkingSets: swap.recommendedWorkingSets,
+      warmupSetsPreserved: 0,
+      beforeRepRange: "0",
+      afterRepRange: `${swap.recommendedRepRange.start}-${swap.recommendedRepRange.end}`,
+      restSeconds: swap.recommendedRestSeconds,
+      coachingNote: note,
+      changeReason: swap.rationale,
+    });
+  }
+
+  return {
+    sourceRoutineId: routine.id,
+    title: routine.title,
+    targetPhase,
     estimatedDurationMinutes: estimateRoutineDurationMinutes(writeExercises),
     exerciseDiffs,
     hevyWritePayload: {

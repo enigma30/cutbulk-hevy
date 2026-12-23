@@ -366,3 +366,100 @@ export function computeDailyFuelTarget(params: {
     explanation,
   };
 }
+
+export interface HevyWorkoutEnergyAnalysis {
+  workoutId: string;
+  title: string;
+  dateKey: string;
+  durationMinutes: number;
+  workingSets: number;
+  warmupSets: number;
+  compoundSets: number;
+  isolationSets: number;
+  tonnageKg: number;
+  demandTier: WorkoutDemandTier;
+  primaryMuscles: HevyMuscleGroup[];
+  /** Realistic net resistance-training energy expenditure above resting metabolic rate */
+  estimatedNetLiftBurnKcal: number;
+  /** Recommended peri/post-workout carbohydrate replenishment for glycogen recovery */
+  recommendedRecoveryCarbsG: number;
+}
+
+/**
+ * Analyzes a Hevy workout session's mechanical volume, active duration, compound/isolation split,
+ * realistic net resistance-training calorie burn (avoiding 40-60% smartwatch heart-rate inflation),
+ * and glycogen carbohydrate demand.
+ */
+export function analyzeHevyWorkoutEnergy(params: {
+  workout: HevyWorkout;
+  bodyWeightKg: number;
+  templatesById?: Record<string, HevyExerciseTemplate>;
+}): HevyWorkoutEnergyAnalysis {
+  const { workout, bodyWeightKg, templatesById } = params;
+  const demand = classifyHevyWorkoutDemand(workout, templatesById);
+
+  let workingSets = 0;
+  let warmupSets = 0;
+  let compoundSets = 0;
+  let isolationSets = 0;
+
+  for (const ex of workout.exercises) {
+    const title = (ex.title ?? templatesById?.[ex.exercise_template_id]?.title ?? "").toLowerCase();
+    const isCompound =
+      /squat|deadlift|rdl|romanian|bench|press|row|pull-up|pull up|chin-up|chin up|pulldown|dip|lunge|hip thrust/.test(
+        title
+      );
+    for (const s of ex.sets) {
+      if (s.type === "warmup") {
+        warmupSets += 1;
+      } else {
+        workingSets += 1;
+        if (isCompound) compoundSets += 1;
+        else isolationSets += 1;
+      }
+    }
+  }
+
+  const startMs = Date.parse(workout.start_time);
+  const endMs = Date.parse(workout.end_time);
+  const rawMinutes =
+    !Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs > startMs
+      ? Math.round((endMs - startMs) / 60_000)
+      : Math.max(25, workingSets * 3);
+  const durationMinutes = clamp(rawMinutes, 15, 150);
+
+  // Evidence-based resistance training net METs (above 1.0 resting MET):
+  // High-glycogen lower/full-body ~ 4.2 net METs; standard compound ~ 3.4 net METs; accessory ~ 2.5 net METs,
+  // modulated modestly by work density (tonnage per minute).
+  const baseNetMet =
+    demand.tier === "high_glycogen" ? 4.2 : demand.tier === "standard_compound" ? 3.4 : 2.5;
+  const densityKgPerMin = demand.tonnageKg / Math.max(20, durationMinutes);
+  const densityFactor = clamp(0.85 + densityKgPerMin / 900, 0.85, 1.22);
+  const safeWeightKg = clamp(bodyWeightKg || 78, 42, 160);
+  const rawBurn = baseNetMet * densityFactor * safeWeightKg * (durationMinutes / 60);
+  const estimatedNetLiftBurnKcal = Math.round(clamp(rawBurn, 95, 520));
+
+  const recommendedRecoveryCarbsG = Math.round(
+    clamp(
+      safeWeightKg * (demand.tier === "high_glycogen" ? 1.1 : demand.tier === "standard_compound" ? 0.85 : 0.55),
+      30,
+      140
+    )
+  );
+
+  return {
+    workoutId: workout.id,
+    title: workout.title,
+    dateKey: workout.start_time.slice(0, 10),
+    durationMinutes,
+    workingSets,
+    warmupSets,
+    compoundSets,
+    isolationSets,
+    tonnageKg: demand.tonnageKg,
+    demandTier: demand.tier,
+    primaryMuscles: demand.primaryMuscles,
+    estimatedNetLiftBurnKcal,
+    recommendedRecoveryCarbsG,
+  };
+}

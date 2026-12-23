@@ -145,6 +145,7 @@ export function scaleNutrients(profile: NutrientProfile, factor: number): Nutrie
 
 export const FoodSourceSchema = z.enum([
   "USDA_FDC",
+  "EUROFIR_MED",
   "IFCT_2017",
   "INDB_2024",
   "OPEN_FOOD_FACTS",
@@ -161,6 +162,7 @@ export const FoodReferenceItemSchema = z.object({
     "protein",
     "dairy",
     "grain_flour",
+    "legume_pulse",
     "dal_pulse",
     "vegetable",
     "fruit",
@@ -178,24 +180,26 @@ export const FoodReferenceItemSchema = z.object({
 });
 export type FoodReferenceItem = z.infer<typeof FoodReferenceItemSchema>;
 
-export const PantryPackIdSchema = z.enum([
-  "global_lifter",
-  "plant_lifter",
-  "indian_kitchen",
-]);
-export type PantryPackId = z.infer<typeof PantryPackIdSchema>;
+export const PantryPackIdSchema = z.preprocess(
+  (val) => (val === "indian_kitchen" ? "mediterranean_kitchen" : val),
+  z.enum(["global_lifter", "mediterranean_kitchen", "plant_lifter"])
+);
+export type PantryPackId = "global_lifter" | "mediterranean_kitchen" | "plant_lifter";
 
-export const UtensilTypeSchema = z.enum([
-  "shaker",
-  "scoop",
-  "meal_prep_box",
-  "bowl",
-  "plate",
-  "cup",
-  "glass",
-  "katori",
-  "ladle",
-]);
+export const UtensilTypeSchema = z.preprocess(
+  (val) => (val === "katori" ? "bowl" : val),
+  z.enum([
+    "shaker",
+    "scoop",
+    "meal_prep_box",
+    "bowl",
+    "plate",
+    "cup",
+    "glass",
+    "skillet",
+    "ladle",
+  ])
+);
 export type UtensilType = z.infer<typeof UtensilTypeSchema>;
 
 export const UtensilCalibrationPhotoSchema = z.object({
@@ -269,19 +273,22 @@ export const HouseholdRecipeSchema = z.object({
   id: z.string(),
   householdId: z.string(),
   name: z.string(),
-  category: z.enum([
-    "protein_main",
-    "bowl",
-    "shake",
-    "breakfast",
-    "rice",
-    "bread",
-    "dal",
-    "curry",
-    "sabzi",
-    "side",
-    "other",
-  ]),
+  category: z.preprocess(
+    (val) => (val === "dal" || val === "curry" || val === "sabzi" ? "stew" : val),
+    z.enum([
+      "protein_main",
+      "bowl",
+      "shake",
+      "breakfast",
+      "rice",
+      "bread",
+      "stew",
+      "salad",
+      "wrap",
+      "side",
+      "other",
+    ])
+  ),
   cookingMethod: CookingMethodSchema,
   ingredients: z.array(RecipeIngredientSchema),
   yieldType: YieldTypeSchema,

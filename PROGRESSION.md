@@ -21,7 +21,7 @@
 | Workspace Project | Typecheck | Unit / E2E Tests | Build / Bundle | Isolation / Sanitization |
 |---|---|---|---|---|
 | `@cutbulk/shared` | **PASS** | **PASS** (`6` tests) | Workspace TS | **PASS** (`cb_*`) |
-| `@cutbulk/nutrition-engine` | **PASS** | **PASS** (`4` tests) | Workspace TS | **PASS** (`42` USDA/IFCT foods) |
+| `@cutbulk/nutrition-engine` | **PASS** | **PASS** (`4` tests) | Workspace TS | **PASS** (`42` USDA foods) |
 | `@cutbulk/habit-engine` | **PASS** | **PASS** (`1` test) | Workspace TS | **PASS** |
 | `@cutbulk/storage` | **PASS** | **PASS** (`2` tests) | Workspace TS | **PASS** (`cutbulk_hevy_*`) |
 | `@cutbulk/phase-engine` | **PASS** | **PASS** (`13` tests) | Workspace TS | **PASS** |
@@ -59,3 +59,6 @@
 ### `2026-12-23` — Session 4: PWA Manifest/Icon Hardening & 7 Live Browser Critical User Journeys (CUJs)
 - Added raster `192x192` and `512x512` PNG icons, `180x180` `apple-touch-icon.png`, PWA manifest home-screen shortcuts (`/?tab=*`), Service Worker `v2`, and native `beforeinstallprompt` install UX.
 - Executed 7 end-to-end live browser CUJs against `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app`, resolving an SSR-vs-client timezone/locale hydration mismatch (React `#418`) and tightening single-food matching in `analyzeMealOfflineSmart`.
+
+### `2026-12-23` — Session 5: Clean MacroFactor/Hevy Utility Palette, Global/Mediterranean Cuisines, Muscle-Loss Swaps, Full CRUD & Google Play Store Package
+- Redesigned UI to a clean paper-and-graphite athletic utility palette (zero teal/neon glows), replaced all Indian examples with American, Mediterranean/Israeli, and global plant-based dishes, added full Add/Edit/Delete CRUD + workout energy analysis + next-session muscle-loss exercise swaps, prepared the Google Play Store listing bundle (`apps/mobile/store-listing/google-play/`), and verified live dish-upload CUJs on Cloud Run.

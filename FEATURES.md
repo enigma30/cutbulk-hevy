@@ -121,7 +121,7 @@
 ### `F-08` — 10-Second Lifter Fuel Log & "Close My Macros" Pantry Solver (`P0`)
 - **User Story:** Logging post-workout shakes, chicken/tofu rice bowls, Greek yogurt, or home-cooked dal takes 1 tap, and an evening "Close My Macros" solver suggests exact 1–2 item pantry pairings to nail remaining protein & calories.
 - **Rules & Edge Cases:**
-  1. Ships 3 toggleable Pantry Packs: **Global Lifter Staples** (default), **Plant/Veg Lifter**, and **Indian Home Kitchen** (scientific USDA FDC + IFCT 2017 data).
+  1. Ships 3 toggleable Pantry Packs: **American & Global Gym Staples** (default), **Mediterranean & Israeli Kitchen** (shawarma, shakshuka & pita, hummus, tahini, labneh, salmon & quinoa), and **Plant-Based Global Staples** (42 USDA FDC items).
   2. **Deterministic "Close My Macros" Solver:** Given remaining `(kcal_rem, protein_rem, carbs_rem)`, searches single items and 2-item combinations across active Pantry items, solving bounded non-negative serving multiples (`0.5x .. 2.5x` in `0.25x` steps) minimizing weighted L2 error $4 \cdot (\Delta P)^2 + 1.5 \cdot (\Delta C)^2 + 0.5 \cdot (\Delta \text{kcal}/10)^2$.
 - **Acceptance Criteria:**
   - Solver returns top 3 pantry combinations within `<15 ms` deterministically with exact `NutrientProfile` totals.

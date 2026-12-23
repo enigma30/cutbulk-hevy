@@ -21,14 +21,14 @@ export function ScaleTdeeChart({
     return (
       <div
         style={{
-          padding: "28px 16px",
+          padding: "24px 16px",
           textAlign: "center",
           color: "var(--text-muted)",
           border: "1px dashed var(--border-line)",
-          borderRadius: 12,
+          borderRadius: 10,
         }}
       >
-        Log or sync at least 2 morning weigh-ins to render your 7-day EWMA Scale Trend curve.
+        Add at least 2 weigh-ins to view your smoothed 7-day bodyweight trend.
       </div>
     );
   }
@@ -42,11 +42,11 @@ export function ScaleTdeeChart({
   const span = Math.max(0.5, maxV - minV);
 
   const W = 680;
-  const H = 210;
+  const H = 200;
   const padL = 48;
   const padR = 18;
-  const padT = 18;
-  const padB = 30;
+  const padT = 16;
+  const padB = 28;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
 
@@ -56,10 +56,6 @@ export function ScaleTdeeChart({
   const trendPolyline = pts
     .map((p, i) => `${xOf(i).toFixed(1)},${yOf(convert(p.trendWeightKg)).toFixed(1)}`)
     .join(" ");
-
-  const areaPath = `M ${xOf(0).toFixed(1)} ${(padT + plotH).toFixed(1)} L ${pts
-    .map((p, i) => `${xOf(i).toFixed(1)} ${yOf(convert(p.trendWeightKg)).toFixed(1)}`)
-    .join(" L ")} L ${xOf(pts.length - 1).toFixed(1)} ${(padT + plotH).toFixed(1)} Z`;
 
   const midV = (minV + maxV) / 2;
 
@@ -71,22 +67,22 @@ export function ScaleTdeeChart({
           flexWrap: "wrap",
           justifyContent: "space-between",
           gap: 8,
-          marginBottom: 10,
-          fontSize: "0.8rem",
+          marginBottom: 8,
+          fontSize: "0.79rem",
         }}
       >
         <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <span
               style={{
-                width: 12,
-                height: 3,
-                background: "#3B82F6",
+                width: 14,
+                height: 2.5,
+                background: "var(--hevy-cobalt)",
                 display: "inline-block",
                 borderRadius: 2,
               }}
             />
-            <strong>7-Day EWMA Trend</strong>
+            <strong>7-Day Trend Weight</strong>
           </span>
           <span
             style={{
@@ -98,21 +94,21 @@ export function ScaleTdeeChart({
           >
             <span
               style={{
-                width: 7,
-                height: 7,
+                width: 6,
+                height: 6,
                 borderRadius: "50%",
-                background: "#94A3B8",
-                opacity: 0.6,
+                background: "var(--text-muted)",
+                opacity: 0.55,
                 display: "inline-block",
               }}
             />
-            Raw Hevy Weigh-Ins
+            Scale Weigh-Ins
           </span>
         </div>
-        <div style={{ display: "flex", gap: 8 }}>
-          <span className="cb-badge cb-badge-cobalt">Velocity: {weeklyRateText}</span>
-          <span className="cb-badge cb-badge-emerald">
-            True TDEE: {Math.round(estimatedTdeeKcal).toLocaleString("en-US")} kcal/d
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <span className="cb-badge">Weekly Change: {weeklyRateText}</span>
+          <span className="cb-badge cb-badge-cobalt">
+            Expenditure (TDEE): {Math.round(estimatedTdeeKcal).toLocaleString("en-US")} kcal/d
           </span>
         </div>
       </div>
@@ -121,15 +117,8 @@ export function ScaleTdeeChart({
         viewBox={`0 0 ${W} ${H}`}
         style={{ width: "100%", height: "auto", display: "block" }}
         role="img"
-        aria-label="30-day scale weight and 7-day EWMA trend chart"
+        aria-label="30-day scale weight and 7-day trend chart"
       >
-        <defs>
-          <linearGradient id="cbTrendFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#3B82F6" stopOpacity="0.28" />
-            <stop offset="100%" stopColor="#3B82F6" stopOpacity="0.01" />
-          </linearGradient>
-        </defs>
-
         {[maxV, midV, minV].map((gv, gi) => {
           const gy = Number(yOf(gv).toFixed(1));
           return (
@@ -140,7 +129,7 @@ export function ScaleTdeeChart({
                 x2={W - padR}
                 y2={gy}
                 stroke="var(--border-line)"
-                strokeDasharray="4 4"
+                strokeDasharray="3 3"
                 strokeWidth={1}
               />
               <text
@@ -156,35 +145,34 @@ export function ScaleTdeeChart({
           );
         })}
 
-        <path d={areaPath} fill="url(#cbTrendFill)" />
         <polyline
           fill="none"
-          stroke="#3B82F6"
-          strokeWidth={3}
+          stroke="var(--hevy-cobalt)"
+          strokeWidth={2.5}
           strokeLinecap="round"
           strokeLinejoin="round"
           points={trendPolyline}
         />
 
         {pts.map((p, i) => {
-          const tip = `${p.dateKey}: Raw ${convert(p.rawWeightKg).toFixed(1)} ${unit} · Trend ${convert(p.trendWeightKg).toFixed(1)} ${unit}`;
+          const tip = `${p.dateKey}: Scale ${convert(p.rawWeightKg).toFixed(1)} ${unit} · Trend ${convert(p.trendWeightKg).toFixed(1)} ${unit}`;
           return (
             <circle
               key={p.dateKey}
               cx={xOf(i).toFixed(1)}
               cy={yOf(convert(p.rawWeightKg)).toFixed(1)}
-              r={3.2}
-              fill="#94A3B8"
-              fillOpacity={0.65}
+              r={3}
+              fill="var(--text-muted)"
+              fillOpacity={0.5}
               aria-label={tip}
             />
           );
         })}
 
-        <text x={padL} y={H - 8} fill="var(--text-muted)" fontSize={11}>
+        <text x={padL} y={H - 6} fill="var(--text-muted)" fontSize={11}>
           {pts[0].dateKey}
         </text>
-        <text x={W - padR} y={H - 8} textAnchor="end" fill="var(--text-muted)" fontSize={11}>
+        <text x={W - padR} y={H - 6} textAnchor="end" fill="var(--text-muted)" fontSize={11}>
           {pts[pts.length - 1].dateKey} ({unit})
         </text>
       </svg>

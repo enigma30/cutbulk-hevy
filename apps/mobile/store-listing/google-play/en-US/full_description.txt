@@ -1,0 +1,21 @@
+CutBulk pairs with your Hevy workout account to keep your gym routines and daily nutrition aligned during a fat-loss cut, lean bulk, or maintenance phase.
+
+Instead of treating lifting volume and calorie tracking as disconnected tools, CutBulk analyzes your Hevy workout history, smoothed bodyweight trend, and logged meals together so you lose fat without losing strength—or gain muscle without unnecessary fat gain.
+
+HEVY ROUTINE PLANNING & MUSCLE RETENTION
+• Adapt Existing Hevy Routines: Convert your saved Hevy routines for a Cut (heavy top-set tension, reduced systemic fatigue sets) or Lean Bulk (progressive hypertrophy volume on priority muscles), with instant backup snapshots to restore anytime.
+• Early Muscle-Loss Detection & Exercise Swaps: Tracks multi-session estimated 1-Rep Max (e1RM) and intra-workout rep drop-off alongside weekly bodyweight change. When strength dips during a steep deficit, CutBulk flags muscle-loss risk early and suggests lower-fatigue Hevy exercise swaps (such as chest-supported or cable rows and dumbbell presses) to preserve lean mass.
+• Build Custom Splits: Create 3- to 6-day routines using verified Hevy exercise templates tailored to your target session length and priority muscle groups.
+
+SCALE-CALIBRATED EXPENDITURE & WORKOUT ENERGY
+• True Daily Expenditure (TDEE): Calculates your real daily calorie burn from your 7-day smoothed bodyweight trend and logged nutrition—avoiding inflated smartwatch calorie estimates.
+• Training-Day Carbohydrate Shift: Automatically shifts recovery carbohydrates onto heavy lower-body and compound lifting days while keeping your 7-day calorie balance on target.
+• Workout Energy Breakdown: Reviews working sets, compound-to-isolation volume, mechanical tonnage, estimated net lifting burn, and workout notes (such as flatness or cramping) against your recent carbohydrate and electrolyte intake.
+
+FAST GLOBAL NUTRITION LOGGING
+• Dish Photo & Ingredient Logging: Upload a meal photo, scan a barcode, or enter foods with full edit and delete control over portions and meal slots.
+• American, Mediterranean & Plant-Based Staples: Includes USDA-calibrated staples—grilled chicken & rice bowls, sirloin & sweet potato, chicken shawarma & chopped salad plates, egg shakshuka with whole-wheat pita, hummus, labneh, baked salmon & quinoa, tofu bowls, and protein shakes—plus custom dish creation.
+
+BUILT AS A COMPLEMENTARY HEVY COMPANION
+• Log your live gym sets and rest timers inside the official Hevy app while CutBulk manages your between-session routine adjustments, bodyweight expenditure, and daily macros.
+• Supports both Free and Hevy Pro accounts via official Hevy OAuth 2.0, with 1-click data disconnect and deletion at any time.

@@ -154,52 +154,51 @@ export function renderWorkoutTelemetryPng800(input: WorkoutTelemetryCardInput): 
     }
   };
 
-  // 1. Background canvas (#0B0F17) + top cobalt glow bar
-  fillRect(0, 0, W, H, [11, 15, 23]);
-  fillRect(0, 0, W, 10, [37, 99, 235]);
+  // 1. Clean Matte Graphite canvas (#141619) + top Hevy Royal Blue accent bar
+  fillRect(0, 0, W, H, [20, 22, 25]);
+  fillRect(0, 0, W, 10, [28, 126, 214]);
 
-  // Outer telemetry frame
-  strokeRect(28, 28, 744, 744, 2, [34, 46, 66]);
+  // Outer card frame
+  strokeRect(28, 28, 744, 744, 2, [46, 50, 58]);
 
   // Header brand + phase pill
-  drawText("CUTBULK AI  ·  WORKS WITH HEVY", 56, 62, 3, [96, 165, 250]);
-  fillRect(56, 102, 360, 40, [19, 26, 38]);
-  strokeRect(56, 102, 360, 40, 2, [59, 130, 246]);
+  drawText("CUTBULK  ·  WORKS WITH HEVY", 56, 62, 3, [244, 245, 247]);
+  fillRect(56, 102, 360, 40, [30, 33, 39]);
+  strokeRect(56, 102, 360, 40, 2, [28, 126, 214]);
   drawText(input.phaseLabel, 72, 113, 2, [226, 232, 240]);
 
   // Workout Title
   drawText(input.workoutTitle.slice(0, 26), 56, 174, 4, [248, 250, 252]);
 
   // Card 1: Session Volume & Sets
-  fillRect(56, 232, 688, 148, [19, 26, 38]);
-  strokeRect(56, 232, 688, 148, 2, [34, 46, 66]);
-  drawText("SESSION MECHANICAL TONNAGE", 82, 256, 2, [148, 163, 184]);
-  drawText(input.tonnageText, 82, 294, 6, [59, 130, 246]);
-  drawText(`${input.setsCount} WORKING SETS SYNCED`, 460, 316, 2, [203, 213, 225]);
+  fillRect(56, 232, 688, 148, [27, 29, 34]);
+  strokeRect(56, 232, 688, 148, 2, [46, 50, 58]);
+  drawText("WORKOUT VOLUME & SETS", 82, 256, 2, [160, 168, 180]);
+  drawText(input.tonnageText, 82, 294, 6, [51, 154, 240]);
+  drawText(`${input.setsCount} WORKING SETS LOGGED`, 460, 316, 2, [203, 213, 225]);
 
   // Card 2: Lift-Day Recovery Carb Target
-  fillRect(56, 404, 688, 152, [19, 26, 38]);
-  strokeRect(56, 404, 688, 152, 2, [37, 99, 235]);
-  drawText("TODAY LIFT-DAY CARB SHIFT", 82, 428, 2, [96, 165, 250]);
+  fillRect(56, 404, 688, 152, [27, 29, 34]);
+  strokeRect(56, 404, 688, 152, 2, [46, 50, 58]);
+  drawText("TRAINING DAY NUTRITION TARGET", 82, 428, 2, [212, 132, 42]);
   drawText(input.liftDayCarbBumpText, 82, 464, 4, [248, 250, 252]);
-  drawText(`NET TARGET: ${input.netTargetText}`, 82, 514, 2, [148, 163, 184]);
+  drawText(`DAILY GOAL: ${input.netTargetText}`, 82, 514, 2, [160, 168, 180]);
 
-  // Card 3: Cut Shield / Strength Retention Bar
+  // Card 3: Strength & Muscle Retention Bar
   const isProtected = input.strengthRetentionPct >= 97;
-  const accent: RGB = isProtected ? [16, 185, 129] : [245, 158, 11];
-  fillRect(56, 580, 688, 142, [19, 26, 38]);
+  const accent: RGB = isProtected ? [76, 175, 80] : [212, 132, 42];
+  fillRect(56, 580, 688, 142, [27, 29, 34]);
   strokeRect(56, 580, 688, 142, 2, accent);
   drawText(input.shieldStatusText, 82, 604, 3, accent);
-  drawText(`${input.strengthRetentionPct.toFixed(1)}% E1RM STRENGTH RETAINED`, 82, 646, 2, [241, 245, 249]);
+  drawText(`${input.strengthRetentionPct.toFixed(1)}% COMPOUND STRENGTH RETAINED`, 82, 646, 2, [241, 245, 249]);
 
   // Retention progress bar
-  fillRect(82, 682, 636, 18, [30, 41, 59]);
+  fillRect(82, 682, 636, 18, [40, 44, 52]);
   const barW = Math.round((Math.max(0, Math.min(100, input.strengthRetentionPct)) / 100) * 636);
   fillRect(82, 682, barW, 18, accent);
 
-  // Subtle corner telemetry ticks
-  setPixel(32, 32, [59, 130, 246]);
-  drawText("SCALE-CALIBRATED TDEE  ·  ZERO SMARTWATCH NOISE", 56, 744, 2, [100, 116, 139]);
+  setPixel(32, 32, [28, 126, 214]);
+  drawText("SCALE-CALIBRATED EXPENDITURE  ·  MUSCLE RETENTION", 56, 744, 2, [125, 132, 145]);
 
   // Assemble PNG binary
   const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);

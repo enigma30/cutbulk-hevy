@@ -5,7 +5,7 @@
 ```mermaid
 flowchart TD
     Shared["@cutbulk/shared\nZod Schemas, CUTBULK_NAMESPACE,\nNutrientProfile, Phase & Hevy Types"]
-    Nutrition["@cutbulk/nutrition-engine\nUSDA + IFCT Food DB, 3 Lifter Pantry Packs,\nCooking Yield Math, 'Close My Macros' Solver"]
+    Nutrition["@cutbulk/nutrition-engine\n42 USDA Global/Med Food DB, 3 Cuisine Packs,\nCooking Yield Math, 'Close My Macros' Solver"]
     Habit["@cutbulk/habit-engine\nEMA Portion Priors, Vision Bias,\nCo-Occurrence Companion Suggestions"]
     Phase["@cutbulk/phase-engine\n7d EWMA Weight, Expenditure-V3 TDEE,\nIso-Weekly Carb Shift, Cut Shield, Routine Diffs"]
     Hevy["@cutbulk/hevy-client\nHevy OAuth 2.0 + Auto-Refresh, HMAC Webhook,\nNon-Destructive Measurements, Routines & Images SDK"]
@@ -170,7 +170,7 @@ $$v_{\text{kg/wk}} = \frac{S_t - S_{t-\Delta}}{\Delta} \times 7, \qquad v_{\%\te
 | Source in `CalorieTracker` | Target in `cutbulk-hevy` | Required Sanitization / Upgrade |
 |---|---|---|
 | `packages/shared/src/index.ts` | `packages/shared/src/index.ts` | Add `CUTBULK_NAMESPACE`, phase/Hevy schemas, `"shaker"\|"scoop"\|"meal_prep_box"`, `"grill"\|"air_fry"`, `"protein_main"\|"bowl"\|"shake"`, `"supplement"`. Replace `"calorie_tracker"` prefix with `"cb"`. |
-| `packages/nutrition-engine/src/foodDatabase.ts` | `packages/nutrition-engine/src/foodDatabase.ts` | Keep 20 scientific IFCT/USDA items + add 22 USDA FDC lifter staples (chicken breast, extra-firm tofu, whey isolate, 0% Greek yogurt, egg whites, lean beef, salmon, cottage cheese, tempeh, soya chunks, jasmine/brown rice, sweet potato, pasta, banana, berries, olive oil, peanut butter, avocado). |
+| `packages/nutrition-engine/src/foodDatabase.ts` | `packages/nutrition-engine/src/foodDatabase.ts` | Curated 42 USDA FDC items covering American, Mediterranean/Israeli, and Plant-Based athlete staples (chicken breast, sirloin steak, ground turkey, salmon, tuna, whey isolate, 0% Greek yogurt, labneh/feta, hummus, tahini, chickpeas, lentils, whole-wheat pita, quinoa, extra-firm tofu, tempeh, jasmine/brown rice, sweet potato, pasta, banana, berries, olive oil, peanut butter, avocado). |
 | `packages/nutrition-engine/src/calculator.ts` | `packages/nutrition-engine/src/calculator.ts` | Keep pure deterministic cooking/serving math. **Delete** personal `createStarterAppState` (`2026-11-23`, personal household utensils/meals); replace with clean `createLifterStarterState(packId)` + add `"Close My Macros"` solver (`solveMacroGapFromPantry`). |
 | `packages/habit-engine/src/index.ts` | `packages/habit-engine/src/index.ts` | Update import `@calorie-tracker/shared` -> `@cutbulk/shared`. Zero personal data inside. |
 | `packages/ai-vision/src/*` | `packages/ai-vision/src/*` | Default Gemini model to `gemini-2.5-flash` (env-overridable); replace `analyzeMealDemoHousehold` hardcoded sourdough/rajma fallback with `analyzeMealOfflineSmart`; extend `DISH_SYNONYMS` with lifter foods; change OpenFoodFacts `User-Agent` to `CutBulkAI/0.1`; **rewrite unit tests from scratch using generic `athlete@example.com`** (DO NOT copy personal test fixtures). |

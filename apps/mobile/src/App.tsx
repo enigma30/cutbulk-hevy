@@ -15,7 +15,7 @@ import {
   computeAdaptiveTdee,
   computeDailyFuelTarget,
   createSampleDemoState,
-  evaluatePhaseHealth,
+  forecastMuscleRetentionAndSwaps,
   SAMPLE_DEMO_REFERENCE_DATE_KEY,
   type SampleDemoScenario,
 } from "@cutbulk/phase-engine";
@@ -69,13 +69,15 @@ export default function App() {
     [demo]
   );
 
-  const shield = useMemo(
+  const forecast = useMemo(
     () =>
-      evaluatePhaseHealth({
+      forecastMuscleRetentionAndSwaps({
         phaseConfig: demo.phaseConfig,
         tdee,
         compoundDiagnostics,
+        exerciseHistoryById: demo.demoExerciseHistory,
         routines: demo.hevyRoutines,
+        avgDailyProteinG7d: 165,
         templatesById: CURATED_HEVY_TEMPLATES_BY_ID,
       }),
     [demo, tdee, compoundDiagnostics]
@@ -106,7 +108,7 @@ export default function App() {
     <SafeAreaView style={styles.safe}>
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.headerRow}>
-          <Text style={styles.brand}>CutBulk AI · Native Companion</Text>
+          <Text style={styles.brand}>CutBulk · Hevy Companion</Text>
           <TouchableOpacity
             style={styles.oauthBtn}
             onPress={() => void Linking.openURL(`${PRODUCTION_WEB_ORIGIN}/api/hevy/oauth/start`)}
@@ -118,9 +120,9 @@ export default function App() {
         <View style={styles.scenarioRow}>
           {(
             [
-              ["baseline_cut", "Wk4 Cut"],
-              ["heavy_leg_webhook", "Leg Webhook"],
-              ["cut_shield_alert", "Cut Shield"],
+              ["baseline_cut", "Wk 4 Cut"],
+              ["heavy_leg_webhook", "Leg Day"],
+              ["cut_shield_alert", "Muscle-Loss Drop"],
               ["lean_bulk_unlock", "Lean Bulk"],
             ] as const
           ).map(([id, label]) => (
@@ -129,23 +131,23 @@ export default function App() {
               style={[styles.pill, scenario === id && styles.pillActive]}
               onPress={() => setScenario(id)}
             >
-              <Text style={styles.pillText}>{label}</Text>
+              <Text style={[styles.pillText, scenario === id && styles.pillTextActive]}>{label}</Text>
             </TouchableOpacity>
           ))}
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.eyebrow}>TODAY NET FUEL TARGET</Text>
+          <Text style={styles.eyebrow}>DAILY CALORIES & MACROS</Text>
           <Text style={styles.heroKcal}>
             {Math.round(todayConsumed.calories)} / {fuel.netTargetKcal} kcal
           </Text>
           <Text style={styles.subText}>
-            Base {fuel.basePhaseKcal} + Hevy Shift {fuel.liftDayDeltaKcal >= 0 ? "+" : ""}
+            Base {fuel.basePhaseKcal} + Training Shift {fuel.liftDayDeltaKcal >= 0 ? "+" : ""}
             {fuel.liftDayDeltaKcal} kcal · {Math.round(fuel.targets.proteinG)}g P /{" "}
             {Math.round(fuel.targets.carbsG)}g C / {Math.round(fuel.targets.fatG)}g F
           </Text>
           <Text style={styles.subText}>
-            7d Trend: {formatWeight(tdee.currentTrendWeightKg, "kg")} · True TDEE:{" "}
+            7d Trend: {formatWeight(tdee.currentTrendWeightKg, "kg")} · Expenditure:{" "}
             {Math.round(tdee.estimatedTdeeKcal)} kcal/d
           </Text>
         </View>
@@ -153,18 +155,22 @@ export default function App() {
         <View
           style={[
             styles.card,
-            shield.status === "cut_shield_alert" ? styles.cardAmber : styles.cardEmerald,
+            forecast.losingMuscleMassFlag ? styles.cardAlert : styles.cardClean,
           ]}
         >
-          <Text style={styles.eyebrow}>
-            STRENGTH RETENTION ({shield.strengthRetentionPct.toFixed(1)}%)
-          </Text>
-          <Text style={styles.cardTitle}>{shield.headline}</Text>
-          <Text style={styles.subText}>{shield.rationale}</Text>
+          <Text style={styles.eyebrow}>MUSCLE RETENTION & NEXT SESSION</Text>
+          <Text style={styles.cardTitle}>{forecast.headline}</Text>
+          <Text style={styles.subText}>{forecast.summary}</Text>
+          {forecast.suggestedSwaps.slice(0, 2).map((sw) => (
+            <Text key={`${sw.fromTemplateId}_${sw.toTemplateId}`} style={styles.swapText}>
+              Suggested Swap: {sw.fromTitle} → {sw.toTitle} ({sw.recommendedWorkingSets}×
+              {sw.recommendedRepRange.start}–{sw.recommendedRepRange.end})
+            </Text>
+          ))}
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.eyebrow}>CLOSE MY MACROS (DETERMINISTIC SOLVER)</Text>
+          <Text style={styles.eyebrow}>SUGGESTED MEALS FROM SAVED FOODS</Text>
           {solver.map((s) => (
             <View key={s.id} style={styles.solverItem}>
               <Text style={styles.solverLabel}>{s.label}</Text>
@@ -182,37 +188,39 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#0B0F17" },
-  container: { padding: 18, gap: 14 },
+  safe: { flex: 1, backgroundColor: "#F5F6F8" },
+  container: { padding: 18, gap: 12 },
   headerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  brand: { color: "#F8FAFC", fontSize: 19, fontWeight: "800" },
-  oauthBtn: { backgroundColor: "#2563EB", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8 },
-  oauthBtnText: { color: "#FFFFFF", fontWeight: "700", fontSize: 13 },
-  scenarioRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  brand: { color: "#141619", fontSize: 18, fontWeight: "700" },
+  oauthBtn: { backgroundColor: "#1864AB", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8 },
+  oauthBtnText: { color: "#FFFFFF", fontWeight: "600", fontSize: 13 },
+  scenarioRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   pill: {
     paddingHorizontal: 11,
     paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: "#161F2F",
+    borderRadius: 6,
+    backgroundColor: "#FFFFFF",
     borderWidth: 1,
-    borderColor: "#25344D",
+    borderColor: "#E2E5EC",
   },
-  pillActive: { borderColor: "#3B82F6", backgroundColor: "#1E3A8A" },
-  pillText: { color: "#E2E8F0", fontSize: 12, fontWeight: "700" },
+  pillActive: { borderColor: "#1C7ED6", backgroundColor: "#E7F5FF" },
+  pillText: { color: "#49505B", fontSize: 12, fontWeight: "600" },
+  pillTextActive: { color: "#1864AB" },
   card: {
-    backgroundColor: "#161F2F",
-    borderRadius: 14,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
     padding: 16,
     borderWidth: 1,
-    borderColor: "#25344D",
+    borderColor: "#E2E5EC",
     gap: 6,
   },
-  cardAmber: { borderColor: "#F59E0B" },
-  cardEmerald: { borderColor: "#10B981" },
-  eyebrow: { color: "#8B9BB4", fontSize: 11, fontWeight: "800", letterSpacing: 0.8 },
-  heroKcal: { color: "#F8FAFC", fontSize: 28, fontWeight: "800" },
-  cardTitle: { color: "#F8FAFC", fontSize: 16, fontWeight: "700" },
-  subText: { color: "#CBD5E1", fontSize: 13, lineHeight: 19 },
-  solverItem: { paddingTop: 6, borderTopWidth: 1, borderTopColor: "#25344D" },
-  solverLabel: { color: "#F8FAFC", fontSize: 14, fontWeight: "700" },
+  cardAlert: { borderColor: "#B45309" },
+  cardClean: { borderColor: "#E2E5EC" },
+  eyebrow: { color: "#747C89", fontSize: 11, fontWeight: "600", letterSpacing: 0.4 },
+  heroKcal: { color: "#141619", fontSize: 26, fontWeight: "700" },
+  cardTitle: { color: "#141619", fontSize: 15, fontWeight: "700" },
+  subText: { color: "#49505B", fontSize: 13, lineHeight: 19 },
+  swapText: { color: "#B45309", fontSize: 12, fontWeight: "600", marginTop: 2 },
+  solverItem: { paddingTop: 6, borderTopWidth: 1, borderTopColor: "#EEF0F4" },
+  solverLabel: { color: "#141619", fontSize: 14, fontWeight: "600" },
 });

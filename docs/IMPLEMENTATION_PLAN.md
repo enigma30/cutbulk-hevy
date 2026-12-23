@@ -30,9 +30,9 @@
    - `src/phaseTypes.ts`: `PhaseConfigSchema`, `ScaleEntrySchema`, `DailyLogCompletenessSchema`, `DailyFuelTargetSchema`, `CutShieldAlertSchema`, `RoutineDiffSchema`, `RoutineSnapshotRecordSchema`, `CutBulkAppStateSchema`.
    - `src/index.ts` & `src/index.test.ts`.
 3. **`packages/nutrition-engine/` (`@cutbulk/nutrition-engine`):**
-   - `src/foodDatabase.ts`: 42 scientific USDA FDC + IFCT 2017 items (chicken breast, extra-firm tofu, whey isolate, 0% Greek yogurt, egg whites, whole eggs, lean beef, salmon, cottage cheese, tempeh, soya chunks, rolled oats, jasmine rice, basmati rice, brown rice, sweet potato, whole-wheat pasta, sourdough, banana, mixed berries, peanut butter, olive oil, avocado + Indian home-cooked staples).
-   - `src/calculator.ts`: Deterministic cooking retention/yield math (` grill` & `air_fry` added), recipe/brand serving hydration, daily aggregation.
-   - `src/starterPacks.ts`: Clean, zero-personal-data `createStarterPack("global_lifter" | "plant_lifter" | "indian_kitchen")` + 1-tap Lifter Combos.
+   - `src/foodDatabase.ts`: 42 scientific USDA FDC items covering American, Mediterranean/Israeli, and Plant-Based athlete staples (chicken breast, sirloin steak, ground turkey, salmon, tuna, whey isolate, 0% Greek yogurt, labneh/feta, hummus, tahini, chickpeas, lentils, whole-wheat pita, quinoa, extra-firm tofu, tempeh, rolled oats, jasmine rice, brown rice, sweet potato, whole-wheat pasta, sourdough, banana, mixed berries, peanut butter, olive oil, avocado).
+   - `src/calculator.ts`: Deterministic cooking retention/yield math (`grill` & `air_fry` added), recipe/brand serving hydration, daily aggregation.
+   - `src/starterPacks.ts`: Clean, zero-personal-data `getPantryPackBundle("global_lifter" | "mediterranean_kitchen" | "plant_lifter")` + Quick Meal Staples.
    - `src/macroSolver.ts`: Deterministic `"Close My Macros"` 1–2 item pantry solver (`solveMacroGapFromPantry`).
    - `src/calculator.test.ts` & `src/macroSolver.test.ts`.
 4. **`packages/habit-engine/` & `packages/storage/`:**
@@ -144,7 +144,7 @@
    - **Mode B (`Build New Cut/Bulk Split`):** 4-pill configurator (Phase, Days/Wk, Duration Cap, Priority Muscles) + free-text preferences -> live Routine Diff & Hevy API JSON payload preview -> 1-tap sync.
    - **Mode C (`Snapshots & 1-Tap Undo`):** Audit history with instant `Restore in Hevy`.
 5. `FuelLogTab.tsx`: 1-Tap Lifter Combos, `"Close My Macros"` instant pantry pairings, quick gram/scoop logger, and AI Plate Vision / Label OCR / BYOK / \$0 Offline modal.
-6. `PantryAndSyncTab.tsx`: 1-click Pantry Pack switcher (`Global Lifter`, `Plant Lifter`, `Indian Home Kitchen`), custom recipes/brands/shakers, Hevy OAuth + Dev API Key panel, Opt-in Share Card toggle (off by default), AI Provider Disclosure, and `Disconnect & Purge Hevy Data`.
+6. `PantryAndSyncTab.tsx`: Food Pack switcher (`American & Global Gym Staples`, `Mediterranean & Israeli Kitchen`, `Plant-Based Global Staples`), custom dishes/foods Add/Edit/Delete, Hevy OAuth + Dev API Key panel, Opt-in Share Card toggle (off by default), AI Provider Disclosure, and `Disconnect & Delete Synced Data`.
 
 ---
 

@@ -1025,7 +1025,7 @@ export function createSampleDemoState(
     userId: "demo_lifter_alex",
     kitchenId: CUTBULK_NAMESPACE.defaults.kitchenId,
     displayName: "Alex Rivera",
-    packIds: ["global_lifter"],
+    packIds: ["global_lifter", "mediterranean_kitchen"],
     todayDateKey: SAMPLE_DEMO_START_DATE_KEY,
   });
 

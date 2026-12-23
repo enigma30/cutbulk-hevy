@@ -19,8 +19,10 @@ import {
 import {
   addDaysToDateKey,
   analyzeCompoundExerciseHistory,
+  analyzeHevyWorkoutEnergy,
   analyzeWorkoutNotesAgainst36hNutrients,
   applyCutShieldTrimToRoutine,
+  applyExerciseSwapToRoutine,
   auditWeeklyMuscleVolume,
   classifyHevyWorkoutDemand,
   computeAdaptiveTdee,
@@ -32,6 +34,7 @@ import {
   createSampleDemoState,
   detectRecompDivergence,
   evaluatePhaseHealth,
+  forecastMuscleRetentionAndSwaps,
   SAMPLE_DEMO_PARTIAL_LOG_DATE_KEY,
   SAMPLE_DEMO_REFERENCE_DATE_KEY,
 } from "./index";
@@ -778,5 +781,37 @@ describe("@cutbulk/phase-engine — CB-016 36h Note-to-Nutrition & 4-Scenario Sa
     expect(bulkDecision.affectedExercises.length).toBeGreaterThanOrEqual(1);
     expect(bulkDecision.affectedExercises[0].fromWorkingSets).toBe(3);
     expect(bulkDecision.affectedExercises[0].toWorkingSets).toBe(4);
+
+    // 5. Workout energy & future-session muscle-loss forecast + exercise swaps
+    const legEnergy = analyzeHevyWorkoutEnergy({
+      workout: todayLegWorkout,
+      bodyWeightKg: 79,
+    });
+    expect(legEnergy.workingSets).toBeGreaterThan(8);
+    expect(legEnergy.estimatedNetLiftBurnKcal).toBeGreaterThan(150);
+    expect(legEnergy.estimatedNetLiftBurnKcal).toBeLessThan(520);
+
+    const forecast = forecastMuscleRetentionAndSwaps({
+      phaseConfig: alertState.phaseConfig,
+      tdee: alertTdee,
+      compoundDiagnostics: alertDiags,
+      exerciseHistoryById: alertState.demoExerciseHistory,
+      routines: alertState.hevyRoutines,
+      avgDailyProteinG7d: 165,
+    });
+    expect(forecast.losingMuscleMassFlag).toBe(true);
+    expect(forecast.riskLevel).toBe("high");
+    expect(forecast.suggestedSwaps.length).toBeGreaterThanOrEqual(1);
+
+    const swapPlan = applyExerciseSwapToRoutine({
+      routine: alertState.hevyRoutines[0],
+      swap: forecast.suggestedSwaps[0],
+      targetPhase: "cut",
+    });
+    expect(
+      swapPlan.hevyWritePayload.routine.exercises.some(
+        (e) => e.exercise_template_id === forecast.suggestedSwaps[0].toTemplateId
+      )
+    ).toBe(true);
   });
 });

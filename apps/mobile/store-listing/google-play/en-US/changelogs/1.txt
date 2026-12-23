@@ -1,0 +1,5 @@
+Initial release of CutBulk for Android:
+• Official Hevy OAuth 2.0 sync for workouts, routines, and body measurements
+• Multi-session strength drop & muscle-loss detection with next-session exercise swaps
+• Scale-calibrated TDEE and training-day carbohydrate shifting
+• Dish photo logging plus American, Mediterranean, and plant-based USDA food packs

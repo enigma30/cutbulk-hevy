@@ -16,7 +16,7 @@
 ## Phase 1: Monorepo Toolchain & Sanitized Nutrition/Storage Core
 - [x] `CB-005` Scaffold root monorepo toolchain (`package.json`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `vitest.config.ts`, `.env.example`) and run `pnpm install`.
 - [x] `CB-006` Implement `@cutbulk/shared` (`CUTBULK_NAMESPACE`, `NutrientProfile`, `kg`/`lbs` unit helpers, official Hevy OpenAPI Zod schemas, Phase/CutShield/Snapshot schemas) + `packages/shared/src/index.test.ts`.
-- [x] `CB-007` Implement `@cutbulk/nutrition-engine` (`foodDatabase.ts` with 42 USDA + IFCT items, `calculator.ts` with grill/air_fry & deterministic yield math, `starterPacks.ts` for `global_lifter`, `plant_lifter`, `indian_kitchen`) + unit tests.
+- [x] `CB-007` Implement `@cutbulk/nutrition-engine` (`foodDatabase.ts` with 42 USDA items, `calculator.ts` with grill/air_fry & deterministic yield math, `starterPacks.ts` for `global_lifter`, `mediterranean_kitchen`, `plant_lifter`) + unit tests.
 - [x] `CB-008` Implement deterministic `"Close My Macros"` pantry solver (`packages/nutrition-engine/src/macroSolver.ts` + tests).
 - [x] `CB-009` Port sanitized `@cutbulk/habit-engine` and `@cutbulk/storage` (`cutbulk_hevy_*` keys + `stripPhotosForCloudSync`) + unit tests.
 - [x] `CB-010` Run Phase 1 sanitization & test gate (`pnpm typecheck && pnpm test && pnpm lint:sanitize`).

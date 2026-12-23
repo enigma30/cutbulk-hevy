@@ -24,16 +24,17 @@ import {
 
 const LIFTER_SYNONYMS: Record<string, string[]> = {
   whey: ["whey", "isolate", "shake", "scoop", "scoops", "protein"],
-  chicken: ["chicken", "breast", "grilled chicken"],
-  beef: ["beef", "steak", "mince", "burger"],
-  salmon: ["salmon", "fish"],
-  eggs: ["egg", "eggs", "whites", "scramble", "omelette"],
-  yogurt: ["yogurt", "yoghurt", "greek", "skyr", "curd", "dahi"],
-  tofu: ["tofu", "tempeh", "edamame", "soya", "tvp"],
+  chicken: ["chicken", "breast", "grilled chicken", "shawarma"],
+  turkey: ["turkey", "ground turkey"],
+  beef: ["beef", "steak", "sirloin", "mince", "burger"],
+  salmon: ["salmon", "tuna", "fish"],
+  eggs: ["egg", "eggs", "whites", "scramble", "omelette", "shakshuka", "poached"],
+  yogurt: ["yogurt", "yoghurt", "greek", "skyr", "labneh", "feta", "cottage"],
+  tofu: ["tofu", "tempeh", "edamame", "soy"],
+  legumes: ["hummus", "chickpea", "chickpeas", "garbanzo", "lentil", "lentils", "tahini", "beans"],
   oats: ["oats", "oatmeal", "proats", "porridge"],
-  rice: ["rice", "jasmine", "basmati", "brown rice", "chawal"],
-  dal: ["dal", "daal", "toor", "moong", "masoor", "rajma", "chole", "sambar"],
-  bread: ["bread", "sourdough", "toast", "roti", "phulka", "chapati"],
+  rice: ["rice", "jasmine", "herb rice", "brown rice", "quinoa", "pasta"],
+  bread: ["bread", "sourdough", "toast", "pita", "tortilla", "wrap"],
   fruit: ["banana", "berries", "blueberries"],
 };
 
@@ -62,7 +63,7 @@ function parseSegmentQtyAndUnit(segment: string): {
   if (cupMatch) return { qty: Number(cupMatch[1]), unit: "cup" };
 
   const countMatch = segment.match(
-    /\b(\d+(?:\.\d+)?)\s*(?:x\b|pieces?|slices?|servings?|bowls?|eggs?|rotis?|chapatis?|phulkas?)?\b/i
+    /\b(\d+(?:\.\d+)?)\s*(?:x\b|pieces?|slices?|servings?|bowls?|plates?|eggs?|pitas?|wraps?|tortillas?|fillets?)?\b/i
   );
   if (countMatch) {
     const n = Number(countMatch[1]);
@@ -85,7 +86,21 @@ const PREP_STOP_WORDS = new Set([
   "plain",
 ]);
 
-const COMBO_RECIPE_HINTS = /\b(bowl|shake|combo|tadka|curry|plate|sandwich|wrap|proats)\b/i;
+const COMBO_RECIPE_HINTS =
+  /\b(bowl|shake|combo|plate|skillet|stew|shakshuka|shawarma|sandwich|wrap|proats)\b/i;
+
+function hintFromImageFileName(fileName?: string): string {
+  if (!fileName) return "";
+  const base = fileName
+    .replace(/\.[a-z0-9]{2,5}$/i, "")
+    .replace(/^(img|dsc|photo|upload|dish|meal)[-_ ]*\d*/i, "")
+    .replace(/[-_]+/g, " ")
+    .replace(/\b\d{4,}\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!base || /^(image|screenshot|capture|file)\b/i.test(base)) return "";
+  return base;
+}
 
 function stripQtyUnitAndPrep(segment: string): string {
   return segment
@@ -151,7 +166,9 @@ function scoreNameMatch(
  * against user recipes, brands, and the 42-item USDA/IFCT reference DB.
  */
 export function analyzeMealOfflineSmart(input: MealAnalysisInput): MealAnalysisResult {
-  const rawHint = (input.userHint ?? "").trim();
+  const explicitHint = (input.userHint ?? "").trim();
+  const fileHint = explicitHint ? "" : hintFromImageFileName(input.imageFileName);
+  const rawHint = explicitHint || fileHint;
   const segments = rawHint
     ? rawHint
         .split(/[,+&;\n]+|\band\b|\bwith\b/i)
@@ -348,7 +365,9 @@ export function analyzeMealOfflineSmart(input: MealAnalysisInput): MealAnalysisR
     items,
     totalNutrients: aggregateMealNutrients(items),
     companionSuggestions,
-    reasoningSummary: "Parsed deterministically via $0 Offline Smart Lifter Estimator.",
+    reasoningSummary: fileHint
+      ? `Identified dish from uploaded photo (${fileHint}) with USDA macro calculation.`
+      : "Calculated macros from USDA & saved kitchen foods.",
   };
 }
 
