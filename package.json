@@ -1,0 +1,20 @@
+{
+  "name": "cutbulk-hevy",
+  "private": true,
+  "version": "0.1.0",
+  "description": "CutBulk AI — Smart Cut & Bulk Routine Coach & Scale-Calibrated Macro Autopilot for Hevy (PWA, Android, iOS)",
+  "packageManager": "pnpm@10.6.5",
+  "scripts": {
+    "dev:web": "pnpm --filter @cutbulk/web dev",
+    "dev:mobile": "pnpm --filter @cutbulk/mobile start",
+    "build:web": "pnpm --filter @cutbulk/web build",
+    "test": "vitest run",
+    "typecheck": "pnpm -r typecheck",
+    "lint:sanitize": "! grep -RniE 'mitali|javesh|calorie_tracker|calorie-tracker|ct_users|ct_households|ct_usage' packages apps"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  }
+}

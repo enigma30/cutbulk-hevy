@@ -14,32 +14,32 @@
 ---
 
 ## Phase 1: Monorepo Toolchain & Sanitized Nutrition/Storage Core
-- [ ] `CB-005` *(deps: CB-004)* Scaffold root monorepo toolchain (`package.json`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `vitest.config.ts`, `.env.example`) and run `pnpm install`.
-- [ ] `CB-006` *(deps: CB-005)* Implement `@cutbulk/shared` (`CUTBULK_NAMESPACE`, `NutrientProfile`, `kg`/`lbs` unit helpers, official Hevy OpenAPI Zod schemas, Phase/CutShield/Snapshot schemas) + `packages/shared/src/index.test.ts`.
-- [ ] `CB-007` *(deps: CB-006)* Implement `@cutbulk/nutrition-engine` (`foodDatabase.ts` with 42 USDA + IFCT items, `calculator.ts` with grill/air_fry & deterministic yield math, `starterPacks.ts` for `global_lifter`, `plant_lifter`, `indian_kitchen`) + unit tests.
-- [ ] `CB-008` *(deps: CB-007)* Implement deterministic `"Close My Macros"` pantry solver (`packages/nutrition-engine/src/macroSolver.ts` + `macroSolver.test.ts`).
-- [ ] `CB-009` *(deps: CB-006)* Port sanitized `@cutbulk/habit-engine` and `@cutbulk/storage` (`cutbulk_hevy_*` keys only) + unit tests.
-- [ ] `CB-010` *(deps: CB-007, CB-008, CB-009)* Run Phase 1 sanitization & test gate (`pnpm typecheck && pnpm test` + zero-match personal-string `grep -RniE` check).
+- [x] `CB-005` *(deps: CB-004)* Scaffold root monorepo toolchain (`package.json`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `vitest.config.ts`, `.env.example`) and run `pnpm install`.
+- [x] `CB-006` *(deps: CB-005)* Implement `@cutbulk/shared` (`CUTBULK_NAMESPACE`, `NutrientProfile`, `kg`/`lbs` unit helpers, official Hevy OpenAPI Zod schemas, Phase/CutShield/Snapshot schemas) + `packages/shared/src/index.test.ts`.
+- [x] `CB-007` *(deps: CB-006)* Implement `@cutbulk/nutrition-engine` (`foodDatabase.ts` with 42 USDA + IFCT items, `calculator.ts` with grill/air_fry & deterministic yield math, `starterPacks.ts` for `global_lifter`, `plant_lifter`, `indian_kitchen`) + unit tests.
+- [x] `CB-008` *(deps: CB-007)* Implement deterministic `"Close My Macros"` pantry solver (`packages/nutrition-engine/src/macroSolver.ts` + `macroSolver.test.ts`).
+- [x] `CB-009` *(deps: CB-006)* Port sanitized `@cutbulk/habit-engine` and `@cutbulk/storage` (`cutbulk_hevy_*` keys only) + unit tests.
+- [x] `CB-010` *(deps: CB-007, CB-008, CB-009)* Run Phase 1 sanitization & test gate (`pnpm typecheck && pnpm test` + zero-match personal-string `grep -RniE` check).
 
 ---
 
 ## Phase 2: Deterministic `@cutbulk/phase-engine` (TDEE, Carb Shift, Cut Shield, Routine Diffs)
-- [ ] `CB-011` *(deps: CB-006)* Implement gap-aware 7-day EWMA weight smoother & recomp waist-divergence metrics (`packages/phase-engine/src/ewmaWeight.ts` + tests).
-- [ ] `CB-012` *(deps: CB-011)* Implement Katch-McArdle / Mifflin-St Jeor cold-start prior, Partial-Log Anomaly Guard, and rolling 14-day credibility-blended Adaptive TDEE (`src/adaptiveTdee.ts` + tests).
-- [ ] `CB-013` *(deps: CB-012)* Implement Hevy workout muscle-demand classifier & exact zero-sum Iso-Weekly Lift-Day Carb/Calorie Allocator (`src/fuelAllocator.ts` + tests proving 7-day invariance).
-- [ ] `CB-014` *(deps: CB-011)* Implement RPE-aware Epley e1RM, Set 1 -> Set $k$ fatigue drop-off ratio, `CutShieldDecision`, and `BulkGovernorDecision` (`src/strengthDiagnostics.ts` + tests).
-- [ ] `CB-015` *(deps: CB-014)* Implement weekly muscle-volume auditor, Cut/Bulk Hevy Routine Converter (warmup + user `pinned_notes` preserving), and Cut Shield 1-set trimmer (`src/routineTransformer.ts` + tests).
-- [ ] `CB-016` *(deps: CB-013, CB-015)* Implement 36-hour Note-to-Nutrition diagnostic (`src/noteDiagnostics.ts`) and 30-day realistic Judge Demo dataset + 3 live scenario mutators (`src/judgeDemoDataset.ts` + tests).
+- [-] `CB-011` *(deps: CB-006)* Implement gap-aware 7-day EWMA weight smoother & recomp waist-divergence metrics (`packages/phase-engine/src/ewmaWeight.ts` + tests).
+- [-] `CB-012` *(deps: CB-011)* Implement Katch-McArdle / Mifflin-St Jeor cold-start prior, Partial-Log Anomaly Guard, and rolling 14-day credibility-blended Adaptive TDEE (`src/adaptiveTdee.ts` + tests).
+- [-] `CB-013` *(deps: CB-012)* Implement Hevy workout muscle-demand classifier & exact zero-sum Iso-Weekly Lift-Day Carb/Calorie Allocator (`src/fuelAllocator.ts` + tests proving 7-day invariance).
+- [-] `CB-014` *(deps: CB-011)* Implement RPE-aware Epley e1RM, Set 1 -> Set $k$ fatigue drop-off ratio, `CutShieldDecision`, and `BulkGovernorDecision` (`src/strengthDiagnostics.ts` + tests).
+- [-] `CB-015` *(deps: CB-014)* Implement weekly muscle-volume auditor, Cut/Bulk Hevy Routine Converter (warmup + user `pinned_notes` preserving), and Cut Shield 1-set trimmer (`src/routineTransformer.ts` + tests).
+- [-] `CB-016` *(deps: CB-013, CB-015)* Implement 36-hour Note-to-Nutrition diagnostic (`src/noteDiagnostics.ts`) and 30-day realistic Judge Demo dataset + 3 live scenario mutators (`src/judgeDemoDataset.ts` + tests).
 
 ---
 
 ## Phase 3: `@cutbulk/hevy-client` SDK (OAuth, HMAC Webhooks, Safe Upserts)
-- [ ] `CB-017` *(deps: CB-006)* Implement Hevy OAuth 2.0 helper (`authorize` URL, code exchange, 5-min-buffer `refresh_token` rotation) in `packages/hevy-client/src/oauth.ts` + tests.
-- [ ] `CB-018` *(deps: CB-006)* Implement `verifyHevyWebhookSignature` (`timingSafeEqual` HMAC-SHA256) in `packages/hevy-client/src/webhook.ts` + tests.
-- [ ] `CB-019` *(deps: CB-017)* Implement typed `HevyApiClient` (`user/info`, paginated `workouts`/`routines`/`routine_folders`/`exercise_templates`, `exercise_history`) with `Bearer` + dev `api-key` support.
-- [ ] `CB-020` *(deps: CB-019)* Implement safe non-destructive `upsertBodyWeightSafe(date, weightKg)` (`GET` -> `404 POST` or `200` merge all 16 measurement fields -> `PUT`) + raw binary `uploadWorkoutImageRaw` (`<3` media guard, `Content-Type: image/png`) + pitfall unit tests.
-- [ ] `CB-021` *(deps: CB-006)* Bundle verified 65+ movement static Hevy `ExerciseTemplate` catalog (`packages/hevy-client/src/curatedCatalog.ts`) for instant offline/Demo split compilation.
-- [ ] `CB-022` *(deps: CB-020, CB-021)* Pass full `@cutbulk/hevy-client` Vitest & typecheck gate.
+- [-] `CB-017` *(deps: CB-006)* Implement Hevy OAuth 2.0 helper (`authorize` URL, code exchange, 5-min-buffer `refresh_token` rotation) in `packages/hevy-client/src/oauth.ts` + tests.
+- [-] `CB-018` *(deps: CB-006)* Implement `verifyHevyWebhookSignature` (`timingSafeEqual` HMAC-SHA256) in `packages/hevy-client/src/webhook.ts` + tests.
+- [-] `CB-019` *(deps: CB-017)* Implement typed `HevyApiClient` (`user/info`, paginated `workouts`/`routines`/`routine_folders`/`exercise_templates`, `exercise_history`) with `Bearer` + dev `api-key` support.
+- [-] `CB-020` *(deps: CB-019)* Implement safe non-destructive `upsertBodyWeightSafe(date, weightKg)` (`GET` -> `404 POST` or `200` merge all 16 measurement fields -> `PUT`) + raw binary `uploadWorkoutImageRaw` (`<3` media guard, `Content-Type: image/png`) + pitfall unit tests.
+- [-] `CB-021` *(deps: CB-006)* Bundle verified 65+ movement static Hevy `ExerciseTemplate` catalog (`packages/hevy-client/src/curatedCatalog.ts`) for instant offline/Demo split compilation.
+- [-] `CB-022` *(deps: CB-020, CB-021)* Pass full `@cutbulk/hevy-client` Vitest & typecheck gate.
 
 ---
 
@@ -77,6 +77,6 @@
 ---
 
 ## Phase 8: Isolated Cloud Run Deploy, OAuth Cap-Lift Request & Submission Assets
-- [ ] `CB-040` *(deps: CB-039)* Author multi-stage `Dockerfile` (`node:22-alpine`) and `scripts/deploy-cloudrun.sh` targeting `gen-lang-client-0724125144` -> service `cutbulk-hevy`.
+- [ ] `CB-040` *(deps: CB-039)* Scaffold `apps/mobile` (`@cutbulk/mobile` Expo SDK 52 React Native companion sharing `@cutbulk/*` packages + Android APK build helper), multi-stage `Dockerfile` (`node:22-alpine`), `.github/workflows/ci.yml`, and `scripts/deploy-cloudrun.sh` (`--max-instances=2 --cpu-throttling --timeout=25`, auto-loading external `/Users/Javeshg/Documents/Antigravity/secrets/cutbulk-hevy/cutbulk-hevy.env`).
 - [ ] `CB-041` *(deps: CB-040)* Deploy `cutbulk-hevy` to Cloud Run Always-Free, verify `/api/health`, `/`, `/privacy`, `/terms` return HTTP `200`, and confirm `calorie-tracker` + `ct_*` are completely untouched.
 - [ ] `CB-042` *(deps: CB-041)* Configure Hevy OAuth App #1 redirect/webhook URLs on `developers.hevy.com/apps`, submit OAuth review (`isInLabs: true`) to lift 10-user cap, verify live Hevy OAuth + webhook E2E, and capture 3 crisp hackathon screenshots.

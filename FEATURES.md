@@ -21,6 +21,7 @@
 | `F-10` | **P0** | 30-Day Interactive Judge Demo Mode & Live Scenario Triggers | `[PLANNED]` | `@cutbulk/phase-engine`, `apps/web` | Zero-auth sandbox + real API payload inspector |
 | `F-11` | **P1** | Opt-In `800x800` Workout Feed Telemetry Card | `[PLANNED]` | `apps/web`, `/api/hevy/share-card` | `modify-workout`, `POST /v1/workouts/{id}/images` |
 | `F-12` | **P1/P2** | 36h Note-to-Nutrition Link + Hevy Terms Compliance (`/privacy`, `/terms`, Purge) | `[PLANNED]` | `@cutbulk/phase-engine`, `/api/hevy/disconnect` | Webhook `Workout` notes + `cb_*` purge |
+| `F-13` | **P0** | 3-Platform Delivery (Installable PWA + Expo Android/iOS) & 5-Layer Reddit Cost Shield | `[PLANNED]` | `apps/web`, `apps/mobile`, `geminiQuota.ts` | Auth-gated AI (`5/day`), `0`-DB Demo, `--max-instances=2` |
 
 ---
 

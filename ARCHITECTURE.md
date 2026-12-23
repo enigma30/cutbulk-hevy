@@ -11,7 +11,8 @@ flowchart TD
     Hevy["@cutbulk/hevy-client\nHevy OAuth 2.0 + Auto-Refresh, HMAC Webhook,\nNon-Destructive Measurements, Routines & Images SDK"]
     Vision["@cutbulk/ai-vision\nGemini 2.5 Flash Meal Vision, Label OCR,\nBarcode, BYOK, $0 Offline + Catalog Routine AI"]
     Storage["@cutbulk/storage\ncutbulk_hevy_* Browser Store +\ncb_* Isolated Firestore / File Adapter"]
-    Web["apps/web (@cutbulk/web)\nNext.js 15 App Router (Standalone),\n4-Tab Telemetry UI, SVG Charts, /api/hevy/*, /privacy, /terms"]
+    Web["apps/web (@cutbulk/web)\nNext.js 15 Installable PWA (Standalone),\n4-Tab Telemetry UI, 5-Layer Billing Shield, /api/hevy/*"]
+    Mobile["apps/mobile (@cutbulk/mobile)\nExpo SDK 52 React Native (Android APK + iOS Expo Go)\nSharing 100% of @cutbulk/* TypeScript Packages"]
 
     Shared --> Nutrition
     Shared --> Habit
@@ -28,12 +29,25 @@ flowchart TD
     Hevy --> Web
     Vision --> Web
     Storage --> Web
+    Shared --> Mobile
+    Nutrition --> Mobile
+    Phase --> Mobile
+    Hevy --> Mobile
+    Storage --> Mobile
 ```
 
-### Toolchain Baseline
+### Toolchain & 3-Platform Strategy (100% TypeScript)
 - **Node / Package Manager:** `node:22-alpine`, `pnpm@12.21.0` (`corepack enable`)
-- **Web Runtime:** Next.js `^15.2.4` (`output: "standalone"`, `outputFileTracingRoot: "../../"`), React `^19.0.0`, TypeScript `^5.7.3`, Zod `^3.24.2`, Vitest `^3.0.5`
+- **Primary Web & Installable PWA (`apps/web`):** Next.js `^15.2.4` (`output: "standalone"`, `outputFileTracingRoot: "../../"`), `manifest.webmanifest`, Service Worker (`public/sw.js`), iOS standalone meta tags, safe-area thumb bottom navigation, and camera capture (`accept="image/*" capture="environment"`).
+- **Native Mobile Companion (`apps/mobile`):** Expo SDK `^52.0.38` + React Native `0.77.1` consuming `@cutbulk/*` workspace packages directly for signed Android `.apk` releases and iOS/Android Expo Go live previews.
 - **Zero-Build Internal Packages:** Each `packages/*/package.json` exports `"./src/index.ts"` directly (`transpilePackages` in `next.config.ts`), allowing instant `vitest run` and `tsc --noEmit` without stale `dist/` artifacts.
+
+### 5-Layer Viral Reddit Billing & Abuse Shield (`$0.00` Risk)
+1. **Unbilled Free-Tier AI Studio Key + `<50 ms` Deterministic Fallback:** Server `GEMINI_API_KEY` defaults to a Free-Tier AI Studio project (zero credit card attached); on `429` or missing key, Routine AI and Meal Vision fall back automatically to `compileDeterministicSplit` and `analyzeMealOfflineSmart` + browser BYOK.
+2. **Authenticated-Only Server AI + Dual Token Bucket:** Anonymous/Judge Demo users consume `0` server Gemini calls; authenticated `cb_session` users are capped at `5` calls/user/day (`2/min`), `150` global calls/day, `<600 KB` request payload, and `maxOutputTokens: 900`.
+3. **Cloud Run Hard Scaling Ceiling:** `--min-instances=0 --max-instances=2 --cpu=1 --memory=512Mi --cpu-throttling --concurrency=80 --timeout=25`.
+4. **Firestore (`cb_*`) Zero-Amplification:** Judge Demo runs 100% client-side (`0` reads/writes); authenticated `/api/state` strips photo `data:` URLs, caps payload `<256 KB`, debounces `>= 15s`, and limits `<= 60` writes/user/day; `/api/hevy/webhook` verifies `Hevy-Signature` HMAC in memory before touching Firestore.
+5. **Secrets Outside Git:** Local dev/deploy loads `/Users/Javeshg/Documents/Antigravity/secrets/cutbulk-hevy/cutbulk-hevy.env` (or GitHub Actions secrets in CI) without ever writing secrets into tracked files.
 
 ---
 

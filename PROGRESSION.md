@@ -5,10 +5,10 @@
 | Phase | Milestone | Tasks | Status | Completion |
 |---|---|---|---|---|
 | **Phase 0** | Deep Research, Brand Lock (`CutBulk AI`) & AI-Native Repo Harness | `CB-001`..`CB-004` | **DONE** | `100%` |
-| **Phase 1** | Monorepo Toolchain & Sanitized Nutrition/Storage Core (`@cutbulk/*`) | `CB-005`..`CB-010` | **NEXT** | `0%` |
-| **Phase 2** | Deterministic `@cutbulk/phase-engine` (EWMA, TDEE, Carb Shift, Cut Shield) | `CB-011`..`CB-016` | Pending | `0%` |
-| **Phase 3** | `@cutbulk/hevy-client` SDK (OAuth, HMAC Webhooks, Safe Upserts) | `CB-017`..`CB-022` | Pending | `0%` |
-| **Phase 4** | `@cutbulk/ai-vision` & Catalog-Grounded Routine AI Split Architect | `CB-023`..`CB-026` | Pending | `0%` |
+| **Phase 1** | Monorepo Toolchain & Sanitized Nutrition/Storage Core (`@cutbulk/*`) | `CB-005`..`CB-010` | **DONE** | `100%` |
+| **Phase 2** | Deterministic `@cutbulk/phase-engine` (EWMA, TDEE, Carb Shift, Cut Shield) | `CB-011`..`CB-016` | **IN_PROGRESS** | `0%` |
+| **Phase 3** | `@cutbulk/hevy-client` SDK (OAuth, HMAC Webhooks, Safe Upserts) | `CB-017`..`CB-022` | **IN_PROGRESS** | `0%` |
+| **Phase 4** | `@cutbulk/ai-vision` & Catalog-Grounded Routine AI Split Architect | `CB-023`..`CB-026` | **IN_PROGRESS** | `0%` |
 | **Phase 5** | Next.js 15 API Routes, `cb_*` Persistence & `/privacy` + `/terms` | `CB-027`..`CB-031` | Pending | `0%` |
 | **Phase 6** | 4-Tab Athletic Telemetry UI & 30-Day Interactive Judge Demo | `CB-032`..`CB-036` | Pending | `0%` |
 | **Phase 7** | Opt-In `800x800` Workout Card, Responsive QA & Production Build | `CB-037`..`CB-039` | Pending | `0%` |
@@ -21,10 +21,10 @@
 | Workspace Package | Typecheck | Unit Tests | Isolation / Sanitization Verified |
 |---|---|---|---|
 | `docs/*` + AI-Native Harness | N/A | N/A | **PASS** (`0` personal touches to `CalorieTracker`) |
-| `@cutbulk/shared` | Pending (`CB-006`) | Pending | Pending |
-| `@cutbulk/nutrition-engine` | Pending (`CB-007`) | Pending | Pending |
-| `@cutbulk/habit-engine` | Pending (`CB-009`) | Pending | Pending |
-| `@cutbulk/storage` | Pending (`CB-009`) | Pending | Pending |
+| `@cutbulk/shared` | **PASS** | **PASS** (`6` tests) | **PASS** |
+| `@cutbulk/nutrition-engine` | **PASS** | **PASS** (`4` tests) | **PASS** |
+| `@cutbulk/habit-engine` | **PASS** | **PASS** (`1` test) | **PASS** |
+| `@cutbulk/storage` | **PASS** | **PASS** (`2` tests) | **PASS** |
 | `@cutbulk/phase-engine` | Pending (`CB-011`) | Pending | Pending |
 | `@cutbulk/hevy-client` | Pending (`CB-017`) | Pending | Pending |
 | `@cutbulk/ai-vision` | Pending (`CB-023`) | Pending | Pending |
