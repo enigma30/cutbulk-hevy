@@ -40,13 +40,13 @@ importers:
         version: link:../../packages/storage
       expo:
         specifier: ^52.0.38
-        version: 52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)
+        version: 52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)
       react:
         specifier: 18.3.1
         version: 18.3.1
       react-native:
-        specifier: 0.77.1
-        version: 0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1)
+        specifier: 0.76.9
+        version: 0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1)
     devDependencies:
       '@types/react':
         specifier: ~18.3.12
@@ -1424,26 +1424,16 @@ packages:
     resolution: {integrity: sha512-+1VkjdD0QBLPodGrJUeqarH8VAIvQODIbwh9XpP5Syisf7YoQgsJKPNFoqqLQlu+VQ/tVSshMR6loPMn8U+dPg==}
     engines: {node: '>=14'}
 
-  '@react-native/assets-registry@0.77.1':
-    resolution: {integrity: sha512-bAQHOgqGZnF6xdYE9sJrbZ7F65Z25yLi9yWps8vOByKtj0b+f3FJhsU3Mcfy1uWvelpNEGebOLQf+WEPiwGrkw==}
+  '@react-native/assets-registry@0.76.9':
+    resolution: {integrity: sha512-pN0Ws5xsjWOZ8P37efh0jqHHQmq+oNGKT4AyAoKRpxBDDDmlAmpaYjer9Qz7PpDKF+IUyRjF/+rBsM50a8JcUg==}
     engines: {node: '>=18'}
 
   '@react-native/babel-plugin-codegen@0.76.9':
     resolution: {integrity: sha512-vxL/vtDEIYHfWKm5oTaEmwcnNGsua/i9OjIxBDBFiJDu5i5RU3bpmDiXQm/bJxrJNPRp5lW0I0kpGihVhnMAIQ==}
     engines: {node: '>=18'}
 
-  '@react-native/babel-plugin-codegen@0.77.1':
-    resolution: {integrity: sha512-NmmAJHMTtA6gjHRE1FvO+Jvbp0ekonANcK2IYOyqK6nLj7hhtdiMlZaUDsRi17SGHYY4X4hj6UH2nm6LfD1RLg==}
-    engines: {node: '>=18'}
-
   '@react-native/babel-preset@0.76.9':
     resolution: {integrity: sha512-TbSeCplCM6WhL3hR2MjC/E1a9cRnMLz7i767T7mP90oWkklEjyPxWl+0GGoVGnJ8FC/jLUupg/HvREKjjif6lw==}
-    engines: {node: '>=18'}
-    peerDependencies:
-      '@babel/core': '*'
-
-  '@react-native/babel-preset@0.77.1':
-    resolution: {integrity: sha512-7eTOcMaZwvPllzZhT5fjcDNysjP54GtEbdXVxO2u5sPXWYriPL3UKuDIzIdhjxil8GtZs6+UvLNoKTateFt19Q==}
     engines: {node: '>=18'}
     peerDependencies:
       '@babel/core': '*'
@@ -1454,47 +1444,33 @@ packages:
     peerDependencies:
       '@babel/preset-env': ^7.1.6
 
-  '@react-native/codegen@0.77.1':
-    resolution: {integrity: sha512-cCUbkUewMjiK94Z2+Smh+qHkZrBSoXelOMruZGZe7TTCD6ygl6ho7fkfNuKrB2yFzSAjlUfUyLfaumVJGKslWw==}
+  '@react-native/community-cli-plugin@0.76.9':
+    resolution: {integrity: sha512-08jx8ixCjjd4jNQwNpP8yqrjrDctN2qvPPlf6ebz1OJQk8e1sbUl3wVn1zhhMvWrYcaraDnatPb5uCPq+dn3NQ==}
     engines: {node: '>=18'}
     peerDependencies:
-      '@babel/preset-env': ^7.1.6
-
-  '@react-native/community-cli-plugin@0.77.1':
-    resolution: {integrity: sha512-w2H9ePpUq7eqqtzSUSaYqbNNZoU6pbBONjTIWdztp0lFdnUaLoLUMddt9XhtKFUlnNaSmfetjJSSrsi3JVbO6w==}
-    engines: {node: '>=18'}
-    peerDependencies:
-      '@react-native-community/cli-server-api': '*'
+      '@react-native-community/cli': '*'
     peerDependenciesMeta:
-      '@react-native-community/cli-server-api':
+      '@react-native-community/cli':
         optional: true
 
   '@react-native/debugger-frontend@0.76.9':
     resolution: {integrity: sha512-0Ru72Bm066xmxFuOXhhvrryxvb57uI79yDSFf+hxRpktkC98NMuRenlJhslMrbJ6WjCu1vOe/9UjWNYyxXTRTA==}
     engines: {node: '>=18'}
 
-  '@react-native/debugger-frontend@0.77.1':
-    resolution: {integrity: sha512-wX/f4JRyAc0PqcW3OBQAAw35k4KaTmDKe+/AJuSQLbqDH746awkFprmXRRTAfRc88q++4e6Db4gyK0GVdWNIpQ==}
-    engines: {node: '>=18'}
-
   '@react-native/dev-middleware@0.76.9':
     resolution: {integrity: sha512-xkd3C3dRcmZLjFTEAOvC14q3apMLouIvJViCZY/p1EfCMrNND31dgE1dYrLTiI045WAWMt5bD15i6f7dE2/QWA==}
     engines: {node: '>=18'}
 
-  '@react-native/dev-middleware@0.77.1':
-    resolution: {integrity: sha512-DU6EEac57ch5XKflUB6eXepelHZFaKMJvmaZ24kt28AnvBp8rVrdaORe09pThuZdIF2m+j2BXsipU5zCd8BbZw==}
+  '@react-native/gradle-plugin@0.76.9':
+    resolution: {integrity: sha512-uGzp3dL4GfNDz+jOb8Nik1Vrfq1LHm0zESizrGhHACFiFlUSflVAnWuUAjlZlz5XfLhzGVvunG4Vdrpw8CD2ng==}
     engines: {node: '>=18'}
 
-  '@react-native/gradle-plugin@0.77.1':
-    resolution: {integrity: sha512-QNuNMWH0CeC+PYrAXiuUIBbwdeGJ3fZpQM03vdG3tKdk66cVSFvxLh60P0w5kRHN7UFBg2FAcYx5eQ/IdcAntg==}
+  '@react-native/js-polyfills@0.76.9':
+    resolution: {integrity: sha512-s6z6m8cK4SMjIX1hm8LT187aQ6//ujLrjzDBogqDCYXRbfjbAYovw5as/v2a2rhUIyJbS3UjokZm3W0H+Oh/RQ==}
     engines: {node: '>=18'}
 
-  '@react-native/js-polyfills@0.77.1':
-    resolution: {integrity: sha512-6qd3kNr5R+JF+HzgM/fNSLEM1kw4RoOoaJV6XichvlOaCRmWS22X5TehVqiZOP95AAxtULRIifRs1cK5t9+JSg==}
-    engines: {node: '>=18'}
-
-  '@react-native/metro-babel-transformer@0.77.1':
-    resolution: {integrity: sha512-M4EzWDmUpIZhwJojEekbK7DzK2fYukU/TRIVZEmnbxVyWVwt/A1urbE2iV+s9E4E99pN+JdVpnBgu4LRCyPzJQ==}
+  '@react-native/metro-babel-transformer@0.76.9':
+    resolution: {integrity: sha512-HGq11347UHNiO/NvVbAO35hQCmH8YZRs7in7nVq7SL99pnpZK4WXwLdAXmSuwz5uYqOuwnKYDlpadz8fkE94Mg==}
     engines: {node: '>=18'}
     peerDependencies:
       '@babel/core': '*'
@@ -1502,11 +1478,8 @@ packages:
   '@react-native/normalize-colors@0.76.9':
     resolution: {integrity: sha512-TUdMG2JGk72M9d8DYbubdOlrzTYjw+YMe/xOnLU4viDgWRHsCbtRS9x0IAxRjs3amj/7zmK3Atm8jUPvdAc8qw==}
 
-  '@react-native/normalize-colors@0.77.1':
-    resolution: {integrity: sha512-sCmEs/Vpi14CtFYhmKXpPFZntKYGezFGgT9cJANRS2aFseAL4MOomb5Ms+TOQw82aFcwPPjDX6Hrl87WjTf73A==}
-
-  '@react-native/virtualized-lists@0.77.1':
-    resolution: {integrity: sha512-S25lyHO9owc+uaV2tcd9CMTVJs7PUZX0UGCG60LoLOBHW3krVq0peI34Gm6HEhkeKqb4YvZXqI/ehoNPUm1/ww==}
+  '@react-native/virtualized-lists@0.76.9':
+    resolution: {integrity: sha512-2neUfZKuqMK2LzfS8NyOWOyWUJOWgDym5fUph6fN9qF+LNPjAvnc4Zr9+o+59qjNu/yXwQgVMWNU4+8WJuPVWw==}
     engines: {node: '>=18'}
     peerDependencies:
       '@types/react': ^18.2.6
@@ -1852,10 +1825,6 @@ packages:
     resolution: {integrity: sha512-c27loCv9QkZinsa5ProX751khO9DJl/AcB5c2KNtA6NRvHKS0PgLfcftz72KVq504vB0Gku5s2kUZzDBvQWvHg==}
     engines: {node: '>=4'}
 
-  ast-types@0.16.3:
-    resolution: {integrity: sha512-FvWoWYfSCM6kRxCSH+MGLHIKKGRL6A6AW7Zek2O32REPQRdg131428uRTKMBYAeRd3XXAaHDS60Wpri7CdKDrA==}
-    engines: {node: '>=4'}
-
   async-limiter@1.0.1:
     resolution: {integrity: sha512-csOlWGAcRFJaI6m+F2WKdnMKr4HhdhFVBk0H/QbJFMCr+uO2kwohwXQPxw/9OCxp05r5ghVBFSyioixx3gfkNQ==}
 
@@ -1907,6 +1876,9 @@ packages:
 
   babel-plugin-react-native-web@0.19.13:
     resolution: {integrity: sha512-4hHoto6xaN23LCyZgL9LJZc3olmAxd7b6jDzlZnKXAh4rRAbZRKNBJoOOdp46OBqgy+K0t0guTj5/mhA8inymQ==}
+
+  babel-plugin-syntax-hermes-parser@0.23.1:
+    resolution: {integrity: sha512-uNLD0tk2tLUjGFdmCk+u/3FEw2o+BAwW4g+z2QVlxJrzZYOOPADroEcNtTPt5lNiScctaUmnsTkVEnOwZUOLhA==}
 
   babel-plugin-syntax-hermes-parser@0.25.1:
     resolution: {integrity: sha512-IVNpGzboFLfXZUAwkLFcI/bnqVbwky0jP3eBno4HKtqvQJAHBLdgxiG6lQ4to0+Q/YCN3PO0od5NZwIKyY4REQ==}
@@ -2383,6 +2355,10 @@ packages:
     resolution: {integrity: sha512-adbxcyWV46qiHyvSp50TKt05tB4tK3HcmF7/nxfAdhnox83seTDbwnaqKO4sXRy7roHAIFqJP/Rw/AuEbX61LA==}
     engines: {node: '>=6'}
 
+  execa@5.1.1:
+    resolution: {integrity: sha512-8uSpZZocAZRBAPIEINJj3Lo9HyGitllczc27Eh5YYojjMFMn8yHMDMaUHE2Jqfq05D/wucwI4JGURyXt1vchyg==}
+    engines: {node: '>=10'}
+
   expect-type@1.4.0:
     resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
     engines: {node: '>=12.0.0'}
@@ -2589,6 +2565,10 @@ packages:
     resolution: {integrity: sha512-GMat4EJ5161kIy2HevLlr4luNjBgvmj413KaQA7jt4V8B4RDsfpHk7WQ9GVqfYyyx8OS/L66Kox+rJRNklLK7w==}
     engines: {node: '>=6'}
 
+  get-stream@6.0.1:
+    resolution: {integrity: sha512-ts6Wi+2j3jQjqi70w5AlN8DFnkSwC+MqmxEzdEALB2qXZYV3X/b1CTfgPLGJNMeAWxdPfU8FO1ms3NUfaHCPYg==}
+    engines: {node: '>=10'}
+
   getenv@1.0.0:
     resolution: {integrity: sha512-7yetJWqbS9sbn0vIfliPsFgoXMKn/YMF+Wuiog97x+urnSRRRZ7xB+uVkwGKzRgq9CDFfMQnE9ruL5DHv9c6Xg==}
     engines: {node: '>=6'}
@@ -2656,6 +2636,10 @@ packages:
   http-errors@2.0.1:
     resolution: {integrity: sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ==}
     engines: {node: '>= 0.8'}
+
+  human-signals@2.1.0:
+    resolution: {integrity: sha512-B4FFZ6q/T2jhhksgkbEW3HBvWIfDW85snkQgawt07S7J5QXTk6BkNV+0yAeZrM5QpMAdYlocGoljn0sJ/WQkFw==}
+    engines: {node: '>=10.17.0'}
 
   ieee754@1.2.1:
     resolution: {integrity: sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==}
@@ -2850,16 +2834,6 @@ packages:
     hasBin: true
     peerDependencies:
       '@babel/preset-env': ^7.1.6
-
-  jscodeshift@17.4.1:
-    resolution: {integrity: sha512-w0OFPrUOwhlp+WI2k6M8lHt4fvm3rtGxythWcxagsd2jAvbr7U3wJVNYIRafmBTOIjDn+uL2UpX47rJ8O9QFrA==}
-    engines: {node: '>=16'}
-    hasBin: true
-    peerDependencies:
-      '@babel/preset-env': ^7.1.6
-    peerDependenciesMeta:
-      '@babel/preset-env':
-        optional: true
 
   jsesc@3.1.0:
     resolution: {integrity: sha512-/sM3dO2FOzXjKQhJuo0Q173wf2KOo8t4I8vHy6lF9poUp7bKT0/NHE8fPX23PwfhnykfqnC2xRxOnVw5XuGIaA==}
@@ -3115,6 +3089,10 @@ packages:
     resolution: {integrity: sha512-jf84uxzwiuiIVKiOLpfYk7N46TSy8ubTonmneY9vrpHNAnp0QBt2BxWV9dO3/j+BoVAb+a5G6YDPW3M5HOdMWQ==}
     engines: {node: '>=4'}
 
+  mimic-fn@2.1.0:
+    resolution: {integrity: sha512-OqbOk5oEQeAZ8WXWydlu9HJjz9WVdEIvamMCcXmuqUYjTknH/sqsWvhQ3vgwKFRR1HpjvNBKQ37nbJgYzGqGcg==}
+    engines: {node: '>=6'}
+
   minimatch@3.1.5:
     resolution: {integrity: sha512-VgjWUsnnT6n+NUk6eZq77zeFdpW2LWDzP6zFGrCbHXiYNul5Dzqk2HHQ5uFH2DNW5Xbp8+jVzaeNt94ssEEl4w==}
 
@@ -3246,6 +3224,10 @@ packages:
     resolution: {integrity: sha512-lJxZYlT4DW/bRUtFh1MQIWqmLwQfAxnqWG4HhEdjMlkrJYnJn0Jrr2u3mgxqaWsdiBc76TYkTG/mhrnYTuzfHw==}
     engines: {node: '>=4'}
 
+  npm-run-path@4.0.1:
+    resolution: {integrity: sha512-S48WzZW777zhNIrn7gxOlISNAqi9ZC/uQFnRdbeIHhZhCA6UqpkOT8T1G7BvfdgP4Er8gF4sUbaS0i7QvIfCWw==}
+    engines: {node: '>=8'}
+
   nullthrows@1.1.1:
     resolution: {integrity: sha512-2vPPEi+Z7WqML2jZYddDIfy5Dqb0r2fze2zTxNNknZaFpVHU3mFB3R+DWeJWGVx0ecvttSGlJTI+WG+8Z4cDWw==}
 
@@ -3275,6 +3257,10 @@ packages:
   onetime@2.0.1:
     resolution: {integrity: sha512-oyyPpiMaKARvvcgip+JV+7zci5L8D1W9RZIz2l1o08AM3pfspitVWnPt3mzHcBPp12oYMTy0pqrFs/C+m3EwsQ==}
     engines: {node: '>=4'}
+
+  onetime@5.1.2:
+    resolution: {integrity: sha512-kbpaSSGJTWdAY5KPVeMOKXSrPtr8C8C7wodJbcsd51jRnmD+GZu8Y0VoU6Dm5Z4vWr0Ig/1NKuWRKf7j5aaYSg==}
+    engines: {node: '>=6'}
 
   open@7.4.2:
     resolution: {integrity: sha512-MVHddDVweXZF3awtlAS+6pgKLlm/JgxZ90+/NBurBoQctVOOB/zDdVjcyPzQ+0laDGbsWgrRkflI65sQeOgT9Q==}
@@ -3474,8 +3460,8 @@ packages:
     resolution: {integrity: sha512-y3bGgqKj3QBdxLbLkomlohkvsA8gdAiUQlSBJnBhfn+BPxg4bc62d8TcBW15wavDfgexCgccckhcZvywyQYPOw==}
     hasBin: true
 
-  react-devtools-core@6.1.5:
-    resolution: {integrity: sha512-ePrwPfxAnB+7hgnEr8vpKxL9cmnp7F322t8oqcPshbIQQhDKgFDW4tjhF2wjVbdXF9O/nyuy3sQWd9JGpiLPvA==}
+  react-devtools-core@5.3.2:
+    resolution: {integrity: sha512-crr9HkVrDiJ0A4zot89oS0Cgv0Oa4OG1Em4jit3P3ZxZSKPMYyMjfwMqgcJna9o625g8oN87rBm8SWWrSTBZxg==}
 
   react-dom@19.3.1:
     resolution: {integrity: sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==}
@@ -3488,8 +3474,8 @@ packages:
   react-is@18.3.1:
     resolution: {integrity: sha512-/LLMVyas0ljjAtoYiPqYiL8VWXzUUdThrmU5+n20DZv+a+ClRoevUzw5JxU+Ieh5/c87ytoTBV9G1FiKfNJdmg==}
 
-  react-native@0.77.1:
-    resolution: {integrity: sha512-g2OMtsQqhgOuC4BqFyrcv0UsmbFcLOwfVRl/XAEHZK0p8paJubGIF3rAHN4Qh0GqGLWZGt7gJ7ha2yOmCFORoA==}
+  react-native@0.76.9:
+    resolution: {integrity: sha512-+LRwecWmTDco7OweGsrECIqJu0iyrREd6CTCgC/uLLYipiHvk+MH9nd6drFtCw/6Blz6eoKTcH9YTTJusNtrWg==}
     engines: {node: '>=18'}
     hasBin: true
     peerDependencies:
@@ -3516,10 +3502,6 @@ packages:
 
   recast@0.21.5:
     resolution: {integrity: sha512-hjMmLaUXAm1hIuTqOdeYObMslq/q+Xff6QE3Y2P+uoHAg2nmVlLBps2hzh1UJDdMtDTMXOFewK6ky51JQIeECg==}
-    engines: {node: '>= 4'}
-
-  recast@0.23.21:
-    resolution: {integrity: sha512-mFAyJq9vUbSTARLZUvAEf1z3YxlvAwswbmxMx2mPA/MSm4KmpwvwvhsH/NIrZhyOuwD60Lzyw2qh83uCbgTPYw==}
     engines: {node: '>= 4'}
 
   regenerate-unicode-properties@10.3.0:
@@ -3787,6 +3769,10 @@ packages:
     resolution: {integrity: sha512-7FCwGGmx8mD5xQd3RPUvnSpUXHM3BWuzjtpD4TXsfcZ9EL4azvVVUscFYwD9nx8Kh+uCBC00XBtAykoMHwTh8Q==}
     engines: {node: '>=0.10.0'}
 
+  strip-final-newline@2.0.0:
+    resolution: {integrity: sha512-BrpvfNAE3dcvq7ll3xVumzjKjZQ5tI1sEUIKr3Uoks0XUl45St3FlatVqef9prk4jRDzhW6WZg+3bk93y6pLjA==}
+    engines: {node: '>=6'}
+
   strip-json-comments@2.0.1:
     resolution: {integrity: sha512-4gB8na07fecVVkOI6Rs4e7T6NOTki5EmL7TUduTs6bu3EdnSycntVJ4re8kgZA+wx9IueI2Y11bfbgwtzuE0KQ==}
     engines: {node: '>=0.10.0'}
@@ -3875,9 +3861,6 @@ packages:
   throat@5.0.0:
     resolution: {integrity: sha512-fcwX4mndzpLQKBS1DVYhGAcYaYt7vsHNIvQV+WXMvnow5cgjPphq5CaayLaGsjRdSCKZFNGt7/GYAuXaNOiYCA==}
 
-  tiny-invariant@1.3.3:
-    resolution: {integrity: sha512-+FbBPE1o9QAYvviau/qC5SE3caw21q3xkvWKBtja5vgqOWIHHJ3ioaq1VPfn/Szqctz2bU/oYeKd9/z5BL+PVg==}
-
   tinybench@2.9.0:
     resolution: {integrity: sha512-0+DUvqWMValLmha6lr4kD8iAMK1HzV0/aKnCtWb9v9641TnP/MFb7Pc2bxoxQjTXAErryXVgUOfv2YqNllqGeg==}
 
@@ -3899,10 +3882,6 @@ packages:
   tinyspy@4.0.6:
     resolution: {integrity: sha512-u8KszXvGfU68hVcZpRHKG28T0krMuv2G5nDhiHaMLen/gIuFEgIJhaJuO69qjnXg5paSrbPMFfx3brNuN8eVSg==}
     engines: {node: '>=14.0.0'}
-
-  tmp@0.2.7:
-    resolution: {integrity: sha512-e0votIpp4Uo2AJYSzVHV6xCcawuiez3DzqDAbrTc3YxBkplN6e+dM13ZeIcZnDg/QpSuU2zfZ3rzwY8ukEnaXw==}
-    engines: {node: '>=14.14'}
 
   tmpl@1.0.5:
     resolution: {integrity: sha512-3f0uOEAQwIqGuWW2MVzYg8fV/QNnc/IpuJNG837rLuczAaLVHslWHZQj4IGiEl5Hs3kkbhwL9Ab7Hrsmuj+Smw==}
@@ -4165,10 +4144,6 @@ packages:
   write-file-atomic@4.0.2:
     resolution: {integrity: sha512-7KxauUdBmSdWnmpaGFg+ppNjKF8uNLry8LyzjauQDOVONfFLNKrKvQOxZ/VuTIcS/gge/YNahf5RIIQWTSarlg==}
     engines: {node: ^12.13.0 || ^14.15.0 || >=16.0.0}
-
-  write-file-atomic@5.0.1:
-    resolution: {integrity: sha512-+QU2zd6OTD8XWIJCbffaiQeH9U73qIqafo1x6V1snCWYGJf6cVE0cDR4D8xRzcEnfI21IFrUPzPGtcPf8AC+Rw==}
-    engines: {node: ^14.17.0 || ^16.13.0 || >=18.0.0}
 
   ws@6.2.9:
     resolution: {integrity: sha512-sicGBybJUapuqelKk7Y2LOEFUFYgDXBnEZYmHzXTTCLrrCnBrKBPOs7RflQOG4aHEh31Anf9C81XJLG4tdETpQ==}
@@ -5793,19 +5768,11 @@ snapshots:
   '@pkgjs/parseargs@0.11.0':
     optional: true
 
-  '@react-native/assets-registry@0.77.1': {}
+  '@react-native/assets-registry@0.76.9': {}
 
   '@react-native/babel-plugin-codegen@0.76.9(@babel/preset-env@7.29.20(@babel/core@7.29.21))':
     dependencies:
       '@react-native/codegen': 0.76.9(@babel/preset-env@7.29.20(@babel/core@7.29.21))
-    transitivePeerDependencies:
-      - '@babel/preset-env'
-      - supports-color
-
-  '@react-native/babel-plugin-codegen@0.77.1(@babel/preset-env@7.29.20(@babel/core@7.29.21))':
-    dependencies:
-      '@babel/traverse': 7.29.20
-      '@react-native/codegen': 0.77.1(@babel/preset-env@7.29.20(@babel/core@7.29.21))
     transitivePeerDependencies:
       - '@babel/preset-env'
       - supports-color
@@ -5861,57 +5828,6 @@ snapshots:
       - '@babel/preset-env'
       - supports-color
 
-  '@react-native/babel-preset@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))':
-    dependencies:
-      '@babel/core': 7.29.21
-      '@babel/plugin-proposal-export-default-from': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-syntax-dynamic-import': 7.8.3(@babel/core@7.29.21)
-      '@babel/plugin-syntax-export-default-from': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-syntax-nullish-coalescing-operator': 7.8.3(@babel/core@7.29.21)
-      '@babel/plugin-syntax-optional-chaining': 7.8.3(@babel/core@7.29.21)
-      '@babel/plugin-transform-arrow-functions': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-async-generator-functions': 7.29.18(@babel/core@7.29.21)
-      '@babel/plugin-transform-async-to-generator': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-block-scoping': 7.29.20(@babel/core@7.29.21)
-      '@babel/plugin-transform-class-properties': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-classes': 7.29.20(@babel/core@7.29.21)
-      '@babel/plugin-transform-computed-properties': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-destructuring': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-flow-strip-types': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-for-of': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-function-name': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-literals': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-logical-assignment-operators': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-modules-commonjs': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-named-capturing-groups-regex': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-nullish-coalescing-operator': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-numeric-separator': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-object-rest-spread': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-optional-catch-binding': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-optional-chaining': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-parameters': 7.29.20(@babel/core@7.29.21)
-      '@babel/plugin-transform-private-methods': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-private-property-in-object': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-react-display-name': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-react-jsx': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-react-jsx-self': 7.29.7(@babel/core@7.29.21)
-      '@babel/plugin-transform-react-jsx-source': 7.29.7(@babel/core@7.29.21)
-      '@babel/plugin-transform-regenerator': 7.29.20(@babel/core@7.29.21)
-      '@babel/plugin-transform-runtime': 7.29.20(@babel/core@7.29.21)
-      '@babel/plugin-transform-shorthand-properties': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-spread': 7.29.18(@babel/core@7.29.21)
-      '@babel/plugin-transform-sticky-regex': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-typescript': 7.29.20(@babel/core@7.29.21)
-      '@babel/plugin-transform-unicode-regex': 7.29.17(@babel/core@7.29.21)
-      '@babel/template': 7.29.17
-      '@react-native/babel-plugin-codegen': 0.77.1(@babel/preset-env@7.29.20(@babel/core@7.29.21))
-      babel-plugin-syntax-hermes-parser: 0.25.1
-      babel-plugin-transform-flow-enums: 0.0.2(@babel/core@7.29.21)
-      react-refresh: 0.14.2
-    transitivePeerDependencies:
-      - '@babel/preset-env'
-      - supports-color
-
   '@react-native/codegen@0.76.9(@babel/preset-env@7.29.20(@babel/core@7.29.21))':
     dependencies:
       '@babel/parser': 7.29.21
@@ -5926,41 +5842,28 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@react-native/codegen@0.77.1(@babel/preset-env@7.29.20(@babel/core@7.29.21))':
+  '@react-native/community-cli-plugin@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))':
     dependencies:
-      '@babel/parser': 7.29.21
-      '@babel/preset-env': 7.29.20(@babel/core@7.29.21)
-      glob: 7.2.3
-      hermes-parser: 0.25.1
-      invariant: 2.2.4
-      jscodeshift: 17.4.1(@babel/preset-env@7.29.20(@babel/core@7.29.21))
-      nullthrows: 1.1.1
-      yargs: 17.7.3
-    transitivePeerDependencies:
-      - supports-color
-
-  '@react-native/community-cli-plugin@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))':
-    dependencies:
-      '@react-native/dev-middleware': 0.77.1
-      '@react-native/metro-babel-transformer': 0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))
+      '@react-native/dev-middleware': 0.76.9
+      '@react-native/metro-babel-transformer': 0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))
       chalk: 4.1.2
-      debug: 2.6.9
+      execa: 5.1.1
       invariant: 2.2.4
       metro: 0.81.5
       metro-config: 0.81.5
       metro-core: 0.81.5
+      node-fetch: 2.7.0
       readline: 1.3.0
       semver: 7.8.6
     transitivePeerDependencies:
       - '@babel/core'
       - '@babel/preset-env'
       - bufferutil
+      - encoding
       - supports-color
       - utf-8-validate
 
   '@react-native/debugger-frontend@0.76.9': {}
-
-  '@react-native/debugger-frontend@0.77.1': {}
 
   '@react-native/dev-middleware@0.76.9':
     dependencies:
@@ -5981,34 +5884,15 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@react-native/dev-middleware@0.77.1':
-    dependencies:
-      '@isaacs/ttlcache': 1.4.1
-      '@react-native/debugger-frontend': 0.77.1
-      chrome-launcher: 0.15.2
-      chromium-edge-launcher: 0.2.0
-      connect: 3.7.0
-      debug: 2.6.9
-      invariant: 2.2.4
-      nullthrows: 1.1.1
-      open: 7.4.2
-      selfsigned: 2.4.1
-      serve-static: 1.16.3
-      ws: 6.2.9
-    transitivePeerDependencies:
-      - bufferutil
-      - supports-color
-      - utf-8-validate
+  '@react-native/gradle-plugin@0.76.9': {}
 
-  '@react-native/gradle-plugin@0.77.1': {}
+  '@react-native/js-polyfills@0.76.9': {}
 
-  '@react-native/js-polyfills@0.77.1': {}
-
-  '@react-native/metro-babel-transformer@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))':
+  '@react-native/metro-babel-transformer@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))':
     dependencies:
       '@babel/core': 7.29.21
-      '@react-native/babel-preset': 0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))
-      hermes-parser: 0.25.1
+      '@react-native/babel-preset': 0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))
+      hermes-parser: 0.23.1
       nullthrows: 1.1.1
     transitivePeerDependencies:
       - '@babel/preset-env'
@@ -6016,14 +5900,12 @@ snapshots:
 
   '@react-native/normalize-colors@0.76.9': {}
 
-  '@react-native/normalize-colors@0.77.1': {}
-
-  '@react-native/virtualized-lists@0.77.1(@types/react@18.3.33)(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)':
+  '@react-native/virtualized-lists@0.76.9(@types/react@18.3.33)(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)':
     dependencies:
       invariant: 2.2.4
       nullthrows: 1.1.1
       react: 18.3.1
-      react-native: 0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1)
+      react-native: 0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1)
     optionalDependencies:
       '@types/react': 18.3.33
 
@@ -6322,10 +6204,6 @@ snapshots:
     dependencies:
       tslib: 2.9.1
 
-  ast-types@0.16.3:
-    dependencies:
-      tslib: 2.9.1
-
   async-limiter@1.0.1: {}
 
   asynckit@0.4.0: {}
@@ -6399,6 +6277,10 @@ snapshots:
       - supports-color
 
   babel-plugin-react-native-web@0.19.13: {}
+
+  babel-plugin-syntax-hermes-parser@0.23.1:
+    dependencies:
+      hermes-parser: 0.23.1
 
   babel-plugin-syntax-hermes-parser@0.25.1:
     dependencies:
@@ -6901,44 +6783,56 @@ snapshots:
       signal-exit: 3.0.7
       strip-eof: 1.0.0
 
+  execa@5.1.1:
+    dependencies:
+      cross-spawn: 7.1.2
+      get-stream: 6.0.1
+      human-signals: 2.1.0
+      is-stream: 2.0.1
+      merge-stream: 2.0.0
+      npm-run-path: 4.0.1
+      onetime: 5.1.2
+      signal-exit: 3.0.7
+      strip-final-newline: 2.0.0
+
   expect-type@1.4.0: {}
 
-  expo-asset@11.0.5(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1):
+  expo-asset@11.0.5(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1):
     dependencies:
       '@expo/image-utils': 0.6.5
-      expo: 52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)
-      expo-constants: 17.0.8(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))
+      expo: 52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)
+      expo-constants: 17.0.8(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))
       invariant: 2.2.4
       md5-file: 3.2.3
       react: 18.3.1
-      react-native: 0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1)
+      react-native: 0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1)
     transitivePeerDependencies:
       - supports-color
 
-  expo-constants@17.0.8(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1)):
+  expo-constants@17.0.8(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1)):
     dependencies:
       '@expo/config': 10.0.11
       '@expo/env': 0.4.2
-      expo: 52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)
-      react-native: 0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1)
+      expo: 52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)
+      react-native: 0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1)
     transitivePeerDependencies:
       - supports-color
 
-  expo-file-system@18.0.12(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1)):
+  expo-file-system@18.0.12(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1)):
     dependencies:
-      expo: 52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)
-      react-native: 0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1)
+      expo: 52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)
+      react-native: 0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1)
       web-streams-polyfill: 3.3.3
 
-  expo-font@13.0.4(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react@18.3.1):
+  expo-font@13.0.4(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react@18.3.1):
     dependencies:
-      expo: 52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)
+      expo: 52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)
       fontfaceobserver: 2.3.0
       react: 18.3.1
 
-  expo-keep-awake@14.0.3(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react@18.3.1):
+  expo-keep-awake@14.0.3(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react@18.3.1):
     dependencies:
-      expo: 52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)
+      expo: 52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)
       react: 18.3.1
 
   expo-modules-autolinking@2.0.8:
@@ -6956,7 +6850,7 @@ snapshots:
     dependencies:
       invariant: 2.2.4
 
-  expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1):
+  expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1):
     dependencies:
       '@babel/runtime': 7.29.20
       '@expo/cli': 0.22.28
@@ -6966,16 +6860,16 @@ snapshots:
       '@expo/metro-config': 0.19.12
       '@expo/vector-icons': 14.0.4
       babel-preset-expo: 12.0.12(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))
-      expo-asset: 11.0.5(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)
-      expo-constants: 17.0.8(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))
-      expo-file-system: 18.0.12(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))
-      expo-font: 13.0.4(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react@18.3.1)
-      expo-keep-awake: 14.0.3(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react@18.3.1)
+      expo-asset: 11.0.5(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)
+      expo-constants: 17.0.8(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))
+      expo-file-system: 18.0.12(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))
+      expo-font: 13.0.4(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react@18.3.1)
+      expo-keep-awake: 14.0.3(expo@52.0.49(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1))(react@18.3.1)
       expo-modules-autolinking: 2.0.8
       expo-modules-core: 2.2.3
       fbemitter: 3.0.0
       react: 18.3.1
-      react-native: 0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1)
+      react-native: 0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1)
       web-streams-polyfill: 3.3.3
       whatwg-url-without-unicode: 8.0.0-3
     transitivePeerDependencies:
@@ -7161,6 +7055,8 @@ snapshots:
     dependencies:
       pump: 3.0.4
 
+  get-stream@6.0.1: {}
+
   getenv@1.0.0: {}
 
   glob-parent@5.1.2:
@@ -7235,6 +7131,8 @@ snapshots:
       setprototypeof: 1.2.0
       statuses: 2.0.2
       toidentifier: 1.0.1
+
+  human-signals@2.1.0: {}
 
   ieee754@1.2.1: {}
 
@@ -7450,31 +7348,6 @@ snapshots:
       recast: 0.21.5
       temp: 0.8.4
       write-file-atomic: 2.4.3
-    transitivePeerDependencies:
-      - supports-color
-
-  jscodeshift@17.4.1(@babel/preset-env@7.29.20(@babel/core@7.29.21)):
-    dependencies:
-      '@babel/core': 7.29.21
-      '@babel/parser': 7.29.21
-      '@babel/plugin-transform-class-properties': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-modules-commonjs': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-nullish-coalescing-operator': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-optional-chaining': 7.29.17(@babel/core@7.29.21)
-      '@babel/plugin-transform-private-methods': 7.29.17(@babel/core@7.29.21)
-      '@babel/preset-flow': 7.29.17(@babel/core@7.29.21)
-      '@babel/preset-typescript': 7.29.17(@babel/core@7.29.21)
-      '@babel/register': 7.29.17(@babel/core@7.29.21)
-      flow-parser: 0.351.0
-      graceful-fs: 4.2.12
-      neo-async: 2.6.2
-      picocolors: 1.1.1
-      picomatch: 4.0.7
-      recast: 0.23.21
-      tmp: 0.2.7
-      write-file-atomic: 5.0.1
-    optionalDependencies:
-      '@babel/preset-env': 7.29.20(@babel/core@7.29.21)
     transitivePeerDependencies:
       - supports-color
 
@@ -7809,6 +7682,8 @@ snapshots:
 
   mimic-fn@1.2.0: {}
 
+  mimic-fn@2.1.0: {}
+
   minimatch@3.1.5:
     dependencies:
       brace-expansion: 1.1.22
@@ -7921,6 +7796,10 @@ snapshots:
     dependencies:
       path-key: 2.0.1
 
+  npm-run-path@4.0.1:
+    dependencies:
+      path-key: 3.1.1
+
   nullthrows@1.1.1: {}
 
   ob1@0.81.5:
@@ -7946,6 +7825,10 @@ snapshots:
   onetime@2.0.1:
     dependencies:
       mimic-fn: 1.2.0
+
+  onetime@5.1.2:
+    dependencies:
+      mimic-fn: 2.1.0
 
   open@7.4.2:
     dependencies:
@@ -8128,7 +8011,7 @@ snapshots:
       minimist: 1.2.8
       strip-json-comments: 2.0.1
 
-  react-devtools-core@6.1.5:
+  react-devtools-core@5.3.2:
     dependencies:
       shell-quote: 1.12.0
       ws: 7.5.16
@@ -8145,21 +8028,21 @@ snapshots:
 
   react-is@18.3.1: {}
 
-  react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1):
+  react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1):
     dependencies:
       '@jest/create-cache-key-function': 29.7.0
-      '@react-native/assets-registry': 0.77.1
-      '@react-native/codegen': 0.77.1(@babel/preset-env@7.29.20(@babel/core@7.29.21))
-      '@react-native/community-cli-plugin': 0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))
-      '@react-native/gradle-plugin': 0.77.1
-      '@react-native/js-polyfills': 0.77.1
-      '@react-native/normalize-colors': 0.77.1
-      '@react-native/virtualized-lists': 0.77.1(@types/react@18.3.33)(react-native@0.77.1(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)
+      '@react-native/assets-registry': 0.76.9
+      '@react-native/codegen': 0.76.9(@babel/preset-env@7.29.20(@babel/core@7.29.21))
+      '@react-native/community-cli-plugin': 0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))
+      '@react-native/gradle-plugin': 0.76.9
+      '@react-native/js-polyfills': 0.76.9
+      '@react-native/normalize-colors': 0.76.9
+      '@react-native/virtualized-lists': 0.76.9(@types/react@18.3.33)(react-native@0.76.9(@babel/core@7.29.21)(@babel/preset-env@7.29.20(@babel/core@7.29.21))(@types/react@18.3.33)(react@18.3.1))(react@18.3.1)
       abort-controller: 3.0.0
       anser: 1.4.10
       ansi-regex: 5.0.1
       babel-jest: 29.7.0(@babel/core@7.29.21)
-      babel-plugin-syntax-hermes-parser: 0.25.1
+      babel-plugin-syntax-hermes-parser: 0.23.1
       base64-js: 1.5.1
       chalk: 4.1.2
       commander: 12.1.0
@@ -8172,11 +8055,12 @@ snapshots:
       memoize-one: 5.2.1
       metro-runtime: 0.81.5
       metro-source-map: 0.81.5
+      mkdirp: 0.5.6
       nullthrows: 1.1.1
       pretty-format: 29.7.0
       promise: 8.3.0
       react: 18.3.1
-      react-devtools-core: 6.1.5
+      react-devtools-core: 5.3.2
       react-refresh: 0.14.2
       regenerator-runtime: 0.13.11
       scheduler: 0.24.0-canary-efb381bbf-20230505
@@ -8190,8 +8074,9 @@ snapshots:
     transitivePeerDependencies:
       - '@babel/core'
       - '@babel/preset-env'
-      - '@react-native-community/cli-server-api'
+      - '@react-native-community/cli'
       - bufferutil
+      - encoding
       - supports-color
       - utf-8-validate
 
@@ -8210,14 +8095,6 @@ snapshots:
       ast-types: 0.15.2
       esprima: 4.0.1
       source-map: 0.6.1
-      tslib: 2.9.1
-
-  recast@0.23.21:
-    dependencies:
-      ast-types: 0.16.3
-      esprima: 4.0.1
-      source-map: 0.6.1
-      tiny-invariant: 1.3.3
       tslib: 2.9.1
 
   regenerate-unicode-properties@10.3.0:
@@ -8512,6 +8389,8 @@ snapshots:
 
   strip-eof@1.0.0: {}
 
+  strip-final-newline@2.0.0: {}
+
   strip-json-comments@2.0.1: {}
 
   strip-literal@3.1.0:
@@ -8605,8 +8484,6 @@ snapshots:
 
   throat@5.0.0: {}
 
-  tiny-invariant@1.3.3: {}
-
   tinybench@2.9.0: {}
 
   tinyexec@0.3.2: {}
@@ -8621,8 +8498,6 @@ snapshots:
   tinyrainbow@2.0.0: {}
 
   tinyspy@4.0.6: {}
-
-  tmp@0.2.7: {}
 
   tmpl@1.0.5: {}
 
@@ -8845,11 +8720,6 @@ snapshots:
     dependencies:
       imurmurhash: 0.1.4
       signal-exit: 3.0.7
-
-  write-file-atomic@5.0.1:
-    dependencies:
-      imurmurhash: 0.1.4
-      signal-exit: 4.1.0
 
   ws@6.2.9:
     dependencies:

@@ -5,7 +5,11 @@
     "scheme": "cutbulk",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
+    "splash": {
+      "backgroundColor": "#F5F6F8"
+    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.cutbulkai.hevy"
@@ -13,6 +17,10 @@
     "android": {
       "package": "com.cutbulkai.hevy",
       "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#1C7ED6"
+      },
       "permissions": ["android.permission.INTERNET"]
     }
   }

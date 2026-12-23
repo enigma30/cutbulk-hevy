@@ -3,18 +3,25 @@ node_modules/
 .pnp
 .pnp.js
 
-# Next.js / Build outputs
+# Next.js / Expo / Build outputs
 .next/
+.expo/
 out/
 dist/
+dist-android/
 build/
 *.tsbuildinfo
 
-# Environment & Secrets (NEVER commit credentials or OAuth secrets)
+# Environment & Secrets (NEVER commit credentials, signing keys, or OAuth secrets)
 .env
 .env.*
 !.env.example
 *.pem
+*.p8
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
 *service-account*.json
 
 # Local runtime state & caches
