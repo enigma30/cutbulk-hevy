@@ -6,6 +6,7 @@
 
 - **Hackathon:** Hevy Labs (`developers.hevy.com` · Deadline: **Jan 16, 2027, 23:59 PST**)
 - **Category:** **Best Utility** *(+ eligible for Staff Favorite & Community Choice)*
+- **Live Cloud Run PWA (iOS, Android, Desktop):** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app`
 - **Public Repository:** `https://github.com/enigma30/cutbulk-hevy`
 - **Isolation Guarantee:** Standalone `@cutbulk/*` monorepo, Cloud Run service (`cutbulk-hevy`), and Firestore prefix (`cb_*`) — **100% isolated** from personal `CalorieTracker` (`ct_*`).
 

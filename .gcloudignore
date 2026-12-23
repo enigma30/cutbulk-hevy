@@ -1,0 +1,12 @@
+.git
+.gitignore
+node_modules/
+**/node_modules/
+.next/
+**/.next/
+.cutbulk-data/
+apps/mobile/
+*.log
+.env
+.env.*
+!.env.example

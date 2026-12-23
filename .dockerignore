@@ -1,0 +1,11 @@
+node_modules
+**/node_modules
+.next
+**/.next
+.git
+.cutbulk-data
+apps/mobile
+*.log
+.env
+.env.*
+!.env.example

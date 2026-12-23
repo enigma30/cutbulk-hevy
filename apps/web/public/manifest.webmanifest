@@ -1,0 +1,18 @@
+{
+  "name": "CutBulk AI — Cut & Bulk Routine Coach for Hevy",
+  "short_name": "CutBulk AI",
+  "description": "AI Cut & Bulk Routine Architect, Cut Shield Strength Guard, and Scale-Calibrated TDEE Autopilot for Hevy.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B0F17",
+  "theme_color": "#0B0F17",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

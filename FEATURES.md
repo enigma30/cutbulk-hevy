@@ -9,19 +9,19 @@
 
 | ID | Tier | Feature | Status | Primary Package / Route | Hevy Scopes / Endpoints |
 |---|---|---|---|---|---|
-| `F-01` | **P0** | Hevy OAuth 2.0, Auto-Refresh, Unit/Pro Sync & Dev Key Fallback | `[PLANNED]` | `@cutbulk/hevy-client`, `/api/hevy/oauth/*` | `read-profile`, `GET /v1/user/info`, `hevy.com/oauth/*` |
-| `F-02` | **P0** | 7-Day EWMA Scale Trend & Non-Destructive Measurement Sync | `[PLANNED]` | `@cutbulk/phase-engine`, `/api/hevy/measurements` | `read/modify-body-measurement`, `GET/POST/PUT /v1/body_measurements` |
-| `F-03` | **P0** | Adaptive TDEE Engine (Expenditure-V3 Class + Partial-Log Guard) | `[PLANNED]` | `@cutbulk/phase-engine` | `body_measurements` + local `mealLogs` |
-| `F-04` | **P0** | Iso-Weekly Webhook Lift-Day Carb & Calorie Allocator | `[PLANNED]` | `@cutbulk/phase-engine`, `/api/hevy/webhook` | `read-workout`, `GET /v1/workouts/{id}`, Webhook |
-| `F-05` | **P0** | Routine AI Mode A: Convert Existing Hevy Routines for Cut/Bulk | `[PLANNED]` | `@cutbulk/phase-engine`, `/api/hevy/routines/apply` | `read/modify-routine`, `GET/POST/PUT /v1/routines`, `POST /v1/routine_folders` |
-| `F-06` | **P0** | Routine AI Mode B: Catalog-Grounded Cut/Bulk Split Architect | `[PLANNED]` | `@cutbulk/ai-vision`, `/api/hevy/routines/generate` | `read-exercise`, `GET /v1/exercise_templates`, `POST /v1/routines` |
-| `F-07` | **P0** | Cut Shield & Bulk Governor + `cb_routine_snapshots` 1-Tap Undo | `[PLANNED]` | `@cutbulk/phase-engine`, `/api/hevy/routines/restore` | `read-workout`, `GET /v1/exercise_history/{id}`, `PUT /v1/routines/{id}` |
-| `F-08` | **P0** | 10-Second Lifter Fuel Log & "Close My Macros" Pantry Solver | `[PLANNED]` | `@cutbulk/nutrition-engine`, `apps/web` | Local + `cb_*` Firestore |
-| `F-09` | **P0** | Multimodal Plate Vision, Label OCR, Barcode, BYOK & \$0 Offline | `[PLANNED]` | `@cutbulk/ai-vision`, `/api/analyze-meal`, `/api/parse-label` | Zero-LLM-math deterministic hydration |
-| `F-10` | **P0** | 30-Day Interactive Judge Demo Mode & Live Scenario Triggers | `[PLANNED]` | `@cutbulk/phase-engine`, `apps/web` | Zero-auth sandbox + real API payload inspector |
-| `F-11` | **P1** | Opt-In `800x800` Workout Feed Telemetry Card | `[PLANNED]` | `apps/web`, `/api/hevy/share-card` | `modify-workout`, `POST /v1/workouts/{id}/images` |
-| `F-12` | **P1/P2** | 36h Note-to-Nutrition Link + Hevy Terms Compliance (`/privacy`, `/terms`, Purge) | `[PLANNED]` | `@cutbulk/phase-engine`, `/api/hevy/disconnect` | Webhook `Workout` notes + `cb_*` purge |
-| `F-13` | **P0** | 3-Platform Delivery (Installable PWA + Expo Android/iOS) & 5-Layer Reddit Cost Shield | `[PLANNED]` | `apps/web`, `apps/mobile`, `geminiQuota.ts` | Auth-gated AI (`5/day`), `0`-DB Demo, `--max-instances=2` |
+| `F-01` | **P0** | Hevy OAuth 2.0, Auto-Refresh, Unit/Pro Sync & Dev Key Fallback | `[VERIFIED]` | `@cutbulk/hevy-client`, `/api/hevy/oauth/*` | `read-profile`, `GET /v1/user/info`, `hevy.com/oauth/*` |
+| `F-02` | **P0** | 7-Day EWMA Scale Trend & Non-Destructive Measurement Sync | `[VERIFIED]` | `@cutbulk/phase-engine`, `/api/hevy/measurements` | `read/modify-body-measurement`, `GET/POST/PUT /v1/body_measurements` |
+| `F-03` | **P0** | Adaptive TDEE Engine (Expenditure-V3 Class + Partial-Log Guard) | `[VERIFIED]` | `@cutbulk/phase-engine` | `body_measurements` + local `mealLogs` |
+| `F-04` | **P0** | Iso-Weekly Webhook Lift-Day Carb & Calorie Allocator | `[VERIFIED]` | `@cutbulk/phase-engine`, `/api/hevy/webhook` | `read-workout`, `GET /v1/workouts/{id}`, Webhook |
+| `F-05` | **P0** | Routine AI Mode A: Convert Existing Hevy Routines for Cut/Bulk | `[VERIFIED]` | `@cutbulk/phase-engine`, `/api/hevy/routines/apply` | `read/modify-routine`, `GET/POST/PUT /v1/routines`, `POST /v1/routine_folders` |
+| `F-06` | **P0** | Routine AI Mode B: Catalog-Grounded Cut/Bulk Split Architect | `[VERIFIED]` | `@cutbulk/ai-vision`, `/api/hevy/routines/generate` | `read-exercise`, `GET /v1/exercise_templates`, `POST /v1/routines` |
+| `F-07` | **P0** | Cut Shield & Bulk Governor + `cb_routine_snapshots` 1-Tap Undo | `[VERIFIED]` | `@cutbulk/phase-engine`, `/api/hevy/routines/restore` | `read-workout`, `GET /v1/exercise_history/{id}`, `PUT /v1/routines/{id}` |
+| `F-08` | **P0** | 10-Second Lifter Fuel Log & "Close My Macros" Pantry Solver | `[VERIFIED]` | `@cutbulk/nutrition-engine`, `apps/web` | Local + `cb_*` Firestore |
+| `F-09` | **P0** | Multimodal Plate Vision, Label OCR, Barcode, BYOK & \$0 Offline | `[VERIFIED]` | `@cutbulk/ai-vision`, `/api/analyze-meal`, `/api/parse-label` | Zero-LLM-math deterministic hydration |
+| `F-10` | **P0** | 30-Day Interactive Judge Demo Mode & Live Scenario Triggers | `[VERIFIED]` | `@cutbulk/phase-engine`, `apps/web` | Zero-auth sandbox + real API payload inspector |
+| `F-11` | **P1** | Opt-In `800x800` Workout Feed Telemetry Card | `[VERIFIED]` | `apps/web`, `/api/hevy/share-card` | `modify-workout`, `POST /v1/workouts/{id}/images` |
+| `F-12` | **P1/P2** | 36h Note-to-Nutrition Link + Hevy Terms Compliance (`/privacy`, `/terms`, Purge) | `[VERIFIED]` | `@cutbulk/phase-engine`, `/api/hevy/disconnect` | Webhook `Workout` notes + `cb_*` purge |
+| `F-13` | **P0** | 3-Platform Delivery (Installable PWA + Expo Android/iOS) & 5-Layer Reddit Cost Shield | `[VERIFIED]` | `apps/web`, `apps/mobile`, `viralQuotaShield.ts` | Auth-gated AI (`5/day`), `0`-DB Demo, `--max-instances=2` |
 
 ---
 

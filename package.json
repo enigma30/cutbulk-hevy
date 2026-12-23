@@ -10,7 +10,7 @@
     "build:web": "pnpm --filter @cutbulk/web build",
     "test": "vitest run",
     "typecheck": "pnpm -r typecheck",
-    "lint:sanitize": "! grep -RniE 'mitali|javesh|calorie_tracker|calorie-tracker|ct_users|ct_households|ct_usage' packages apps"
+    "lint:sanitize": "! grep -RniE --exclude-dir=node_modules --exclude-dir=.next --exclude-dir=dist-android 'mitali|javesh|calorie_tracker|calorie-tracker|ct_users|ct_households|ct_usage' packages apps"
   },
   "devDependencies": {
     "@types/node": "^22.13.4",
