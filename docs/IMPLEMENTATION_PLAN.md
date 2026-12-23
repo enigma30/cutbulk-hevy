@@ -1,6 +1,6 @@
 # Detailed Phased Implementation Plan — CutBulk AI (`cutbulk-hevy`)
 
-> **Target Timeline:** Days 1–8 (Dec 22 → Dec 30, 2026) — leaving Dec 31 → Jan 16 for Entry #2 (`GymTwin`), OAuth cap-removal review (`5–7` days), and Community Choice launch.
+> **Execution Scope:** Phased full-stack engineering blueprint across 8 phases (`CB-001` .. `CB-042`).
 > **Task Mapping:** Every phase below maps 1:1 to atomic `CB-XXX` items in [`TODO.md`](../TODO.md).
 
 ---
@@ -66,8 +66,8 @@
    - `applyCutShieldTrimToRoutine(routine, compoundDiagnostics)` -> trims 1 fatiguing final working set (never `< 2` working sets).
 6. `src/noteDiagnostics.ts`:
    - `analyzeWorkoutNotesAgainst36hNutrients(workout, recentMeals, targets)` -> flags low 36h carbs, sodium, potassium, iron, or energy availability when notes mention flatness/cramps/dizziness.
-7. `src/judgeDemoDataset.ts`:
-   - Deterministic 30-day realistic lifter dataset (`Alex · 8-Wk Cut · Week 4`) + 3 pure state transition functions for the Judge Demo scenario buttons!
+7. `src/sampleDemoDataset.ts`:
+   - Deterministic 30-day realistic lifter dataset (`Alex · 8-Wk Cut · Week 4`) + 4 pure state transition scenarios for the Sample Athlete Demo bar!
 8. Comprehensive Vitest suites (`*.test.ts`) covering every mathematical invariant.
 
 ---
@@ -86,7 +86,7 @@
      - `listExerciseTemplates()` (auto-paginating `pageSize=100`)
      - `getExerciseHistory(templateId, startDate?)`
      - `listBodyMeasurements()` (`pageSize=10`), `upsertBodyWeightSafe(dateKey, weightKg)` (**GET-merge-PUT / 404-POST guard!**)
-   - `src/curatedCatalog.ts`: Bundled verified dictionary of 65+ core Hevy `ExerciseTemplate` entries (so Judge Demo Mode & offline split compilation have real movement metadata & muscle mappings instantaneously).
+   - `src/curatedCatalog.ts`: Bundled verified dictionary of 76 core Hevy `ExerciseTemplate` entries (so Sample Demo Mode & offline split compilation have real movement metadata & muscle mappings instantaneously).
    - `src/client.test.ts` (mocked `fetch` verifying all 6 Hevy API pitfalls: `409`/null-overwrite merge, `403` routine cap error typing, raw binary `image/png` header, `pageSize<=10`, `pinned_notes`, token refresh on `401`).
 
 ---
@@ -129,12 +129,12 @@
 
 ---
 
-## Phase 6 — 4-Tab Athletic Telemetry Web UI & 30-Day Judge Demo Mode
+## Phase 6 — 4-Tab Athletic Telemetry Web UI & 30-Day Sample Athlete Demo Mode
 **Tasks:** `CB-032` .. `CB-036` · **Target:** Day 5–6 (Dec 26–27)
 
 ### Exact UI Modules (`apps/web/src/components/`)
 1. `src/app/globals.css`: High-contrast Athletic Telemetry Dark/Light design tokens (`#0B0F17` slate, `#3B82F6` Hevy cobalt, `#10B981` Cut Shield emerald, `#F59E0B` warning amber, `#F97316` Bulk coral, tabular numerals, responsive desktop bento + mobile bottom tab bar).
-2. `TopTelemetryHeader.tsx`: Active Phase Pill + `Connect with Hevy (OAuth)` + **Interactive Judge Demo Bar** (`Simulate Heavy Leg Webhook`, `Trigger Cut Shield Alert`, `Switch to Lean Bulk Wk 6`) + `kg/lbs` toggle + official *Works with Hevy* badge.
+2. `TopTelemetryHeader.tsx`: Active Phase Pill + `Connect with Hevy (OAuth)` + **Interactive Sample Athlete Demo Bar** (`1. Baseline Cut Wk 4`, `2. Simulate Heavy Leg Webhook`, `3. Trigger Cut Shield Alert`, `4. Lean Bulk (+1 Set Unlock)`) + `kg/lbs` toggle + official *Works with Hevy* badge.
 3. `PhaseHubTab.tsx`:
    - Coupled Dual Hero: **Today Net Fuel Ring** (Base + Hevy Lift-Day Carb Shift breakdown + Partial-Log guard chip) + **Cut Shield / Bulk Governor Status & 1-Tap Action Card**.
    - **30-Day EWMA Scale Trend vs. Adaptive TDEE SVG Chart** + inline `Log Weight & Sync to Hevy` input.
@@ -155,7 +155,7 @@
 
 ---
 
-## Phase 8 — Isolated Cloud Run Deployment, Hevy OAuth Registration & Submission Pack
+## Phase 8 — Isolated Cloud Run Deployment & Hevy OAuth Production Verification
 **Tasks:** `CB-040` .. `CB-042` · **Target:** Day 8 (Dec 29–30)
 - `Dockerfile` + `scripts/deploy-cloudrun.sh` targeting GCP project `gen-lang-client-0724125144` (`mitali.agarwal30@gmail.com`), Cloud Run service **`cutbulk-hevy`**, Artifact Registry repo **`cutbulk-hevy`** (pruned to latest 2 images).
-- Register Hevy OAuth App #1 on `developers.hevy.com/apps` with live `https://cutbulk-hevy-...run.app/api/hevy/oauth/callback`, webhook `.../api/hevy/webhook`, `/terms`, `/privacy`, and immediately submit OAuth review + Hevy Labs inclusion (`isInLabs: true`) to lift the 10-user cap!
+- Configure Hevy OAuth credentials on `developers.hevy.com/apps` with live `https://cutbulk-hevy-...run.app/api/hevy/oauth/callback`, webhook `.../api/hevy/webhook`, `/terms`, `/privacy`, and submit OAuth review to lift the 10-user testing cap.

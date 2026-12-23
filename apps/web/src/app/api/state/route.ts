@@ -39,7 +39,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const session = readSessionFromRequest(req);
   if (!session) {
-    // Judge Demo & unauthenticated users keep state 100% client-side (0 Firestore writes!)
+    // Sample Demo & unauthenticated users keep state 100% client-side (0 Firestore writes!)
     return NextResponse.json(
       { ok: false, error: "Connect Hevy OAuth to enable cloud state sync." },
       { status: 401 }

@@ -8,7 +8,7 @@
 ## 1. Authentication Modes & OAuth 2.0 Lifecycle
 
 Hevy supports two mutually compatible auth modes against base URL `https://api.hevyapp.com`:
-1. **OAuth 2.0 Bearer Token (Primary — Required for Hevy Labs Public Apps & Non-Pro Users):**
+1. **OAuth 2.0 Bearer Token (Primary — Required for Public Multi-User Apps & Non-Pro Users):**
    - Header: `Authorization: Bearer <ACCESS_TOKEN>`
 2. **Personal Developer API Key (Dev/Self-Testing Fallback — Requires Hevy Pro):**
    - Header: `api-key: <YOUR_API_KEY>`
@@ -24,7 +24,7 @@ When registering **CutBulk AI** on `developers.hevy.com`, enable these **7 scope
 | `read-routine` | Read routines and routine folders | `GET /v1/routines*`, `GET /v1/routine_folders*` | **YES** (audit weekly sets/muscle) |
 | `modify-routine` | Read, create and edit routines and routine folders | `POST/PUT /v1/routines*`, `POST /v1/routine_folders` | **YES** (Cut/Bulk conversion, split creation, Cut Shield trim & restore) |
 | `read-exercise` | Read exercises and pinned notes | `GET /v1/exercise_templates*`, `GET /v1/pinned_notes` | **YES** (verified catalog IDs for Routine AI) |
-| `modify-exercise` | Create custom exercises & edit template pinned notes | `POST /v1/exercise_templates`, `POST/PUT/DELETE /v1/pinned_notes*` | **NO** *(Reserved for Entry #2 `GymTwin` Complex Studio! Routine-scoped `pinned_notes` work under `modify-routine`)* |
+| `modify-exercise` | Create custom exercises & edit template pinned notes | `POST /v1/exercise_templates`, `POST/PUT/DELETE /v1/pinned_notes*` | **NO** *(Not required; routine-scoped `pinned_notes` work under `modify-routine`)* |
 | `read-body-measurement` | Read body measurements | `GET /v1/body_measurements*` | **YES** (7-day EWMA weight, LBM/BF%, waist) |
 | `modify-body-measurement` | Read, log and edit body measurements | `POST /v1/body_measurements`, `PUT /v1/body_measurements/{date}*` | **YES** (bidirectional morning weigh-in sync) |
 
@@ -147,8 +147,8 @@ Exceeding a limit returns HTTP `429` with an empty body and no `Retry-After` hea
 
 ## 5. Hevy API Developer Terms & OAuth Review Compliance Checklist
 
-To pass Hevy's 5–7 day OAuth cap-removal review (`developers.hevy.com/apps`) and Hevy Labs eligibility:
-1. **Public `/terms` and `/privacy` URLs:** Required fields (`termsUrl`, `privacyUrl`) on the OAuth submission form. Must be live HTTPS routes (`https://<cloud-run-url>/terms` and `/privacy`).
+To pass Hevy's 5–7 day OAuth cap-removal review (`developers.hevy.com/apps`):
+1. **Public `/terms` and `/privacy` URLs:** Required fields (`termsUrl`, `privacyUrl`) on the OAuth review form. Must be live HTTPS routes (`https://<cloud-run-url>/terms` and `/privacy`).
 2. **AI Provider Disclosure (Clause 5):** Clearly disclose in `/privacy` and the `Pantry & Sync` tab that Hevy routine/workout summaries are sent to **Google Gemini API** (or user-configured BYOK provider) solely on-demand to generate the user's requested routine/nutrition recommendations, with zero training reuse.
 3. **1-Click Disconnect & Data Deletion (Clauses 7 & 9):** Provide a prominent **`Disconnect Hevy & Delete Synced Hevy Data`** button (`DELETE /api/hevy/disconnect`) that deletes `cb_hevy_tokens`, `cb_hevy_webhooks`, and `cb_routine_snapshots` for that user immediately.
 4. **Non-Competing Positioning (`isNotAClone`):** Never replicate Hevy's live gym workout logger, set timer, or social workout feed. Always link users back to Hevy to perform their workouts and display the official **Works with Hevy** badge (`https://developers.hevy.com/badges/works-with-hevy-dark.svg`).

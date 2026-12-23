@@ -6,4 +6,4 @@ export * from "./fuelAllocator";
 export * from "./strengthDiagnostics";
 export * from "./routineTransformer";
 export * from "./noteDiagnostics";
-export * from "./judgeDemoDataset";
+export * from "./sampleDemoDataset";

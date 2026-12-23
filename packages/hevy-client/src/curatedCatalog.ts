@@ -25,7 +25,7 @@ function tpl(
 }
 
 /**
- * Verified 76-movement offline & Judge Demo Hevy ExerciseTemplate catalog.
+ * Verified 76-movement offline & sample sandbox Hevy ExerciseTemplate catalog.
  * Covers all 20 official `HevyMuscleGroup` values and all 9 `HevyEquipmentCategory` values.
  */
 export const CURATED_HEVY_EXERCISE_CATALOG: HevyExerciseTemplate[] = [

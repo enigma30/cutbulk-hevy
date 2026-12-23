@@ -9,12 +9,12 @@ Welcome, Agent. This repository (**CutBulk AI** — `enigma30/cutbulk-hevy`) is 
 Before writing code or running commands in a new session, read these files in order:
 1. **`HANDOVER.md`** — Current repo state, active blockers, environment facts, and the exact next atomic tasks to pick up.
 2. **`TODO.md`** — Machine-parseable backlog (`CB-001` .. `CB-042`) with dependencies, target file paths, and verification gates.
-3. **`PROGRESSION.md`** — Phase readiness scorecard, test/build health matrix, and hackathon submission checklist.
+3. **`PROGRESSION.md`** — Phase readiness scorecard, test/build health matrix, and production release checklist.
 4. **Targeted Specs (load as needed for your active task):**
    - **`FEATURES.md`** — Product requirements, physiological rules, and acceptance criteria (`F-01` .. `F-12`).
    - **`ARCHITECTURE.md`** — Monorepo package DAG, Zod domain schemas, deterministic math formulas, `CalorieTracker` sanitization map, and `cb_*` Firestore isolation.
    - **`docs/HEVY_API_CONTRACT.md`** — Ground-truth Hevy OpenAPI 3.0 schemas, OAuth 2.0 token rotation, `Hevy-Signature` HMAC webhooks, rate limits, and **6 critical Hevy API traps**.
-   - **`docs/UX_AND_PRODUCT_SPEC.md`** — 4-tab Athletic Telemetry UI (`Phase Hub`, `Routine AI`, `Fuel Log`, `Pantry & Sync`), design tokens, and Judge Demo triggers.
+   - **`docs/UX_AND_PRODUCT_SPEC.md`** — 4-tab Athletic Telemetry UI (`Phase Hub`, `Routine AI`, `Fuel Log`, `Pantry & Sync`), design tokens, and 30-Day Sample Athlete Demo triggers.
    - **`docs/IMPLEMENTATION_PLAN.md`** — File-by-file, phase-by-phase build blueprint (Phases 1–8).
 
 ---
@@ -38,9 +38,9 @@ Before writing code or running commands in a new session, read these files in or
    - **Raw Binary Workout Image Upload:** `POST /v1/workouts/{workoutId}/images` accepts ONLY raw binary (`Content-Type: image/png` / `image/jpeg` / `image/webp`, NOT `multipart/form-data` which fails with `415`), resizes to `800x800`, and fails with `400` if `workout.media.length >= 3`. Render native `800x800` PNGs and keep upload strictly opt-in.
    - **Pinned Notes Replacement:** Use `pinned_notes: [{ content }]` (not deprecated `notes`). Preserve existing user notes on `PUT /v1/routines/{routineId}` while replacing only `[CutBulk AI]`-prefixed notes.
    - **OAuth 1-Hour Expiry:** Hevy OAuth `access_token` expires in `3600s`. Auto-refresh via `grant_type=refresh_token` whenever within 5 minutes of expiry (`expiresAtMs - Date.now() < 300_000`) or on `401`.
-6. **Zero Overlap With Entry #2 (`GymTwin`):**
-   - `CutBulk AI` owns **metabolic phase routines (Cut MEV vs. Bulk MAV set volume, strength retention, adaptive TDEE, lift-day carb shifting, and meal logging)**—NOT video gym equipment scanning, 10-lb stack pin rounding, or chained custom exercise templates.
-   - Never build an in-app workout set logger or rest timer; users execute workouts inside the official Hevy app.
+6. **Complementary Companion Scope (Non-Competing With Hevy):**
+   - `CutBulk AI` focuses strictly on **metabolic phase routines (Cut MEV vs. Bulk MAV set volume, strength retention, adaptive TDEE, lift-day carb shifting, and meal logging)**.
+   - Never build an in-app workout set logger, rest timer, or social workout feed; users execute live workouts inside the official Hevy app.
 7. **Git Identity & Automatic Remote Sync:**
    - Repo-local git identity MUST remain `Mitali Agarwal <mitali.agarwal30@gmail.com>`.
    - Default GCP project: `gen-lang-client-0724125144` (Cloud Run service: `cutbulk-hevy`).

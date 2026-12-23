@@ -18,7 +18,7 @@
 | `F-07` | **P0** | Cut Shield & Bulk Governor + `cb_routine_snapshots` 1-Tap Undo | `[VERIFIED]` | `@cutbulk/phase-engine`, `/api/hevy/routines/restore` | `read-workout`, `GET /v1/exercise_history/{id}`, `PUT /v1/routines/{id}` |
 | `F-08` | **P0** | 10-Second Lifter Fuel Log & "Close My Macros" Pantry Solver | `[VERIFIED]` | `@cutbulk/nutrition-engine`, `apps/web` | Local + `cb_*` Firestore |
 | `F-09` | **P0** | Multimodal Plate Vision, Label OCR, Barcode, BYOK & \$0 Offline | `[VERIFIED]` | `@cutbulk/ai-vision`, `/api/analyze-meal`, `/api/parse-label` | Zero-LLM-math deterministic hydration |
-| `F-10` | **P0** | 30-Day Interactive Judge Demo Mode & Live Scenario Triggers | `[VERIFIED]` | `@cutbulk/phase-engine`, `apps/web` | Zero-auth sandbox + real API payload inspector |
+| `F-10` | **P0** | 30-Day Interactive Sample Athlete Demo & Live Scenario Triggers | `[VERIFIED]` | `@cutbulk/phase-engine`, `apps/web` | Zero-auth sandbox + real API payload inspector |
 | `F-11` | **P1** | Opt-In `800x800` Workout Feed Telemetry Card | `[VERIFIED]` | `apps/web`, `/api/hevy/share-card` | `modify-workout`, `POST /v1/workouts/{id}/images` |
 | `F-12` | **P1/P2** | 36h Note-to-Nutrition Link + Hevy Terms Compliance (`/privacy`, `/terms`, Purge) | `[VERIFIED]` | `@cutbulk/phase-engine`, `/api/hevy/disconnect` | Webhook `Workout` notes + `cb_*` purge |
 | `F-13` | **P0** | 3-Platform Delivery (Installable PWA + Expo Android/iOS) & 5-Layer Reddit Cost Shield | `[VERIFIED]` | `apps/web`, `apps/mobile`, `viralQuotaShield.ts` | Auth-gated AI (`5/day`), `0`-DB Demo, `--max-instances=2` |
@@ -135,8 +135,8 @@
 
 ---
 
-### `F-10` — 30-Day Interactive Judge Demo Mode & Live Scenario Switcher (`P0`)
-- **User Story:** A hackathon judge opening the live Cloud Run URL sees a rich 30-day Cut dataset in `<2 seconds` with zero login required, and can click 3 header simulation buttons (**`Simulate Heavy Leg Webhook`**, **`Trigger Cut Shield Alert`**, **`Switch to Lean Bulk Wk 6`**) plus inspect exact Hevy API JSON payloads.
+### `F-10` — 30-Day Interactive Sample Athlete Demo & Live Scenario Switcher (`P0`)
+- **User Story:** Any lifter opening the live Cloud Run URL sees a rich 30-day Cut dataset in `<2 seconds` with zero login required, and can click 4 header simulation buttons (**`1. Baseline Cut Wk 4`**, **`2. Simulate Heavy Leg Webhook`**, **`3. Trigger Cut Shield Alert`**, **`4. Lean Bulk (+1 Set Unlock)`**) plus inspect exact Hevy API JSON payloads.
 - **Acceptance Criteria:**
   - Demo state runs isolated in memory/demo namespace without overwriting a real connected Hevy session, and all 3 scenario buttons visibly transition gauges, charts, and Routine Diff cards.
 

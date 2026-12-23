@@ -4,9 +4,8 @@
 
 [![Works with Hevy](https://developers.hevy.com/badges/works-with-hevy-dark.svg)](https://www.hevyapp.com/?utm_source=cutbulk_ai&utm_medium=badge&utm_campaign=works-with-hevy)
 
-- **Hackathon:** Hevy Labs (`developers.hevy.com` · Deadline: **Jan 16, 2027, 23:59 PST**)
-- **Category:** **Best Utility** *(+ eligible for Staff Favorite & Community Choice)*
-- **Live Cloud Run PWA (iOS, Android, Desktop):** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app`
+- **Platforms:** Installable Web PWA (iOS, Android, Desktop) + Expo React Native Mobile Companion (`apps/mobile`)
+- **Live Cloud Run PWA:** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app`
 - **Public Repository:** `https://github.com/enigma30/cutbulk-hevy`
 - **Isolation Guarantee:** Standalone `@cutbulk/*` monorepo, Cloud Run service (`cutbulk-hevy`), and Firestore prefix (`cb_*`) — **100% isolated** from personal `CalorieTracker` (`ct_*`).
 
@@ -43,20 +42,21 @@ This repository is structured so **any autonomous AI coding agent or human engin
 | [`AGENTS.md`](./AGENTS.md) | **Start Here (Agents):** 30-second boot sequence, 10 non-negotiable invariants, Hevy API trap guardrails, and state-update commit loop. |
 | [`HANDOVER.md`](./HANDOVER.md) | **Live Session State:** Current snapshot, environment facts, landmines, and exact next `CB-XXX` tasks to execute. |
 | [`TODO.md`](./TODO.md) | **Atomic Task Backlog:** Ordered tasks (`CB-001` .. `CB-042`) across Phases 0–8 with dependencies, target files, and verification commands. |
-| [`PROGRESSION.md`](./PROGRESSION.md) | **Milestone Ledger:** Phase completion `%`, package test matrix, hackathon submission readiness checklist, and chronological build log. |
+| [`PROGRESSION.md`](./PROGRESSION.md) | **Milestone Ledger:** Phase completion `%`, package test matrix, production release readiness checklist, and chronological build log. |
 | [`FEATURES.md`](./FEATURES.md) | **Product & Science Spec:** `F-01` .. `F-12` user stories, Helms/Israetel/MacroFactor rules, edge cases, and acceptance criteria. |
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | **System Design & Math:** Package DAG, Zod schemas, deterministic EWMA/TDEE/Cut Shield equations, `CalorieTracker` sanitization map, and `cb_*` storage. |
 | [`docs/HEVY_API_CONTRACT.md`](./docs/HEVY_API_CONTRACT.md) | **Official Hevy API Spec:** Verbatim OpenAPI 3.0 endpoints, OAuth scopes & 1h refresh, `Hevy-Signature` webhooks, rate limits, and 6 API pitfalls. |
-| [`docs/UX_AND_PRODUCT_SPEC.md`](./docs/UX_AND_PRODUCT_SPEC.md) | **4-Tab Lifter UX:** `Phase Hub`, `Routine AI`, `Fuel Log`, `Pantry & Sync` wireframes, telemetry tokens, and 30-Day Judge Demo flows. |
+| [`docs/UX_AND_PRODUCT_SPEC.md`](./docs/UX_AND_PRODUCT_SPEC.md) | **4-Tab Lifter UX:** `Phase Hub`, `Routine AI`, `Fuel Log`, `Pantry & Sync` wireframes, telemetry tokens, and 30-Day Sample Athlete Demo flows. |
 | [`docs/IMPLEMENTATION_PLAN.md`](./docs/IMPLEMENTATION_PLAN.md) | **Execution Blueprint:** File-by-file phased implementation guide (Phases 1–8, Dec 22–30, 2026). |
 
 ---
 
-## 3. Development Commands *(Active Once Phase 1 Scaffold Lands)*
+## 3. Development Commands
 
 ```bash
 pnpm install          # Install all monorepo workspace dependencies
-pnpm typecheck        # Strict TypeScript check across all @cutbulk/* packages & apps/web
+pnpm lint:sanitize    # Verify namespace isolation & standalone product hygiene
+pnpm typecheck        # Strict TypeScript check across all @cutbulk/* packages & apps
 pnpm test             # Deterministic Vitest unit + integration suites (single-shot)
 pnpm build:web        # Production Next.js 15 standalone build verification
 pnpm dev:web          # Local web server on http://localhost:3000

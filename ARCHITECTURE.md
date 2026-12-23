@@ -44,9 +44,9 @@ flowchart TD
 
 ### 5-Layer Viral Reddit Billing & Abuse Shield (`$0.00` Risk)
 1. **Unbilled Free-Tier AI Studio Key + `<50 ms` Deterministic Fallback:** Server `GEMINI_API_KEY` defaults to a Free-Tier AI Studio project (zero credit card attached); on `429` or missing key, Routine AI and Meal Vision fall back automatically to `compileDeterministicSplit` and `analyzeMealOfflineSmart` + browser BYOK.
-2. **Authenticated-Only Server AI + Dual Token Bucket:** Anonymous/Judge Demo users consume `0` server Gemini calls; authenticated `cb_session` users are capped at `5` calls/user/day (`2/min`), `150` global calls/day, `<600 KB` request payload, and `maxOutputTokens: 900`.
+2. **Authenticated-Only Server AI + Dual Token Bucket:** Anonymous/Sample Demo users consume `0` server Gemini calls; authenticated `cb_session` users are capped at `5` calls/user/day (`2/min`), `150` global calls/day, `<600 KB` request payload, and `maxOutputTokens: 900`.
 3. **Cloud Run Hard Scaling Ceiling:** `--min-instances=0 --max-instances=2 --cpu=1 --memory=512Mi --cpu-throttling --concurrency=80 --timeout=25`.
-4. **Firestore (`cb_*`) Zero-Amplification:** Judge Demo runs 100% client-side (`0` reads/writes); authenticated `/api/state` strips photo `data:` URLs, caps payload `<256 KB`, debounces `>= 15s`, and limits `<= 60` writes/user/day; `/api/hevy/webhook` verifies `Hevy-Signature` HMAC in memory before touching Firestore.
+4. **Firestore (`cb_*`) Zero-Amplification:** Sample Demo runs 100% client-side (`0` reads/writes); authenticated `/api/state` strips photo `data:` URLs, caps payload `<256 KB`, debounces `>= 15s`, and limits `<= 60` writes/user/day; `/api/hevy/webhook` verifies `Hevy-Signature` HMAC in memory before touching Firestore.
 5. **Secrets Outside Git:** Local dev/deploy loads `/Users/Javeshg/Documents/Antigravity/secrets/cutbulk-hevy/cutbulk-hevy.env` (or GitHub Actions secrets in CI) without ever writing secrets into tracked files.
 
 ---

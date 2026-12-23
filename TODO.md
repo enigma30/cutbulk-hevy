@@ -29,7 +29,7 @@
 - [x] `CB-013` Implement Hevy workout muscle-demand classifier & exact zero-sum Iso-Weekly Lift-Day Carb/Calorie Allocator (`src/fuelAllocator.ts` + tests proving 7-day invariance).
 - [x] `CB-014` Implement RPE-aware Epley e1RM, Set 1 -> Set $k$ fatigue drop-off ratio, `CutShieldDecision`, and `BulkGovernorDecision` (`src/strengthDiagnostics.ts` + tests).
 - [x] `CB-015` Implement weekly muscle-volume auditor, Cut/Bulk Hevy Routine Converter (warmup + user `pinned_notes` preserving), and Cut Shield 1-set trimmer (`src/routineTransformer.ts` + tests).
-- [x] `CB-016` Implement 36-hour Note-to-Nutrition diagnostic (`src/noteDiagnostics.ts`) and 30-day realistic Judge Demo dataset + 4 live scenario mutators (`src/judgeDemoDataset.ts` + tests).
+- [x] `CB-016` Implement 36-hour Note-to-Nutrition diagnostic (`src/noteDiagnostics.ts`) and 30-day realistic Sample Athlete Demo dataset + 4 live scenario mutators (`src/sampleDemoDataset.ts` + tests).
 
 ---
 
@@ -60,8 +60,8 @@
 
 ---
 
-## Phase 6: 4-Tab Athletic Telemetry PWA UI & 30-Day Interactive Judge Demo
-- [x] `CB-032` Build Athletic Telemetry Dark/Light design system (`globals.css`), `manifest.webmanifest`, `sw.js`, iOS standalone meta, and top header (Phase Pill, Hevy OAuth CTA, 4-scenario Interactive Judge Demo Bar, `kg/lbs` switch, PWA Install Modal, official *Works with Hevy* badge).
+## Phase 6: 4-Tab Athletic Telemetry PWA UI & 30-Day Interactive Sample Athlete Demo
+- [x] `CB-032` Build Athletic Telemetry Dark/Light design system (`globals.css`), `manifest.webmanifest`, `sw.js`, iOS standalone meta, and top header (Phase Pill, Hevy OAuth CTA, 4-scenario Interactive Sample Athlete Demo Bar, `kg/lbs` switch, PWA Install Modal, official *Works with Hevy* badge).
 - [x] `CB-033` Build Tab 1 `Phase Hub` (Today Net Fuel Ring with Lift-Day Carb Shift formula, Partial-Log TDEE Shield chip, Cut Shield / Bulk Governor Action Card, 30-Day SVG EWMA Weight vs. TDEE chart, Quick Weigh-In Sync, Synced Hevy Workout & Note-to-Nutrition feed).
 - [x] `CB-034` Build Tab 2 `Routine AI` (Mode A Existing Routine Cut/Bulk Converter + Muscle Volume Heatmap; Mode B 4-Pill Split Architect + JSON Payload Inspector; Mode C Snapshot History & 1-Tap Undo).
 - [x] `CB-035` Build Tab 3 `Fuel Log` (1-Tap Lifter Combos, `"Close My Macros"` Pantry Solver cards, AI Plate Vision / BYOK / `$0` Offline logger).
@@ -79,4 +79,4 @@
 ## Phase 8: Expo Mobile Companion, Isolated Cloud Run Deploy & OAuth Review Readiness
 - [x] `CB-040` Build `apps/mobile` (`@cutbulk/mobile` Expo SDK 52 React Native Android/iOS companion verified via `bundle:android`), multi-stage `Dockerfile` (`node:22-alpine`), `.github/workflows/ci.yml`, and `scripts/deploy-cloudrun.sh`.
 - [x] `CB-041` Deploy `cutbulk-hevy` live to Cloud Run Always-Free (`https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app`), verify `/api/health`, `/`, `/privacy`, `/terms`, `/api/hevy/oauth/start`, and `/api/hevy/share-card` return HTTP `200`/`307`, and confirm `CalorieTracker` is 100% untouched.
-- [ ] `CB-042` *(User Developer Portal Action — Ready Now)* Paste live Callback URL `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app/api/hevy/oauth/callback` and Webhook URL `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app/api/hevy/webhook` into `developers.hevy.com/apps`, submit OAuth review (`termsUrl` + `privacyUrl` + `Include my app in Hevy Labs`), and capture 3 screenshots for final Hevy Labs Typeform before Jan 16, 2027.
+- [ ] `CB-042` *(User Developer Portal Action — Ready Now)* Paste live Callback URL `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app/api/hevy/oauth/callback` and Webhook URL `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app/api/hevy/webhook` into `developers.hevy.com/apps` and submit OAuth review (`termsUrl` + `privacyUrl`) to lift the 10-user testing cap.

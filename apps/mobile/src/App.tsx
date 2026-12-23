@@ -14,18 +14,18 @@ import {
   analyzeCompoundExerciseHistory,
   computeAdaptiveTdee,
   computeDailyFuelTarget,
-  createJudgeDemoState,
+  createSampleDemoState,
   evaluatePhaseHealth,
-  JUDGE_DEMO_REFERENCE_DATE_KEY,
-  type JudgeDemoScenario,
+  SAMPLE_DEMO_REFERENCE_DATE_KEY,
+  type SampleDemoScenario,
 } from "@cutbulk/phase-engine";
 import { formatWeight } from "@cutbulk/shared";
 
 const PRODUCTION_WEB_ORIGIN = "https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app";
 
 export default function App() {
-  const [scenario, setScenario] = useState<JudgeDemoScenario>("baseline_cut");
-  const demo = useMemo(() => createJudgeDemoState(scenario), [scenario]);
+  const [scenario, setScenario] = useState<SampleDemoScenario>("baseline_cut");
+  const demo = useMemo(() => createSampleDemoState(scenario), [scenario]);
 
   const tdee = useMemo(
     () =>
@@ -35,19 +35,19 @@ export default function App() {
         scaleEntries: demo.scaleEntries,
         mealLogs: demo.mealLogs,
         confirmedLowCalorieDateKeys: demo.confirmedLowCalorieDateKeys,
-        referenceDateKey: JUDGE_DEMO_REFERENCE_DATE_KEY,
+        referenceDateKey: SAMPLE_DEMO_REFERENCE_DATE_KEY,
       }),
     [demo]
   );
 
   const todayWorkout = demo.hevyWorkouts.find((w) =>
-    w.start_time.startsWith(JUDGE_DEMO_REFERENCE_DATE_KEY)
+    w.start_time.startsWith(SAMPLE_DEMO_REFERENCE_DATE_KEY)
   );
 
   const fuel = useMemo(
     () =>
       computeDailyFuelTarget({
-        dateKey: JUDGE_DEMO_REFERENCE_DATE_KEY,
+        dateKey: SAMPLE_DEMO_REFERENCE_DATE_KEY,
         profile: demo.profile,
         phaseConfig: demo.phaseConfig,
         tdee,
@@ -84,7 +84,7 @@ export default function App() {
   const todayConsumed = useMemo(
     () =>
       aggregateDailyNutrients(
-        demo.mealLogs.filter((m) => m.dateKey === JUDGE_DEMO_REFERENCE_DATE_KEY)
+        demo.mealLogs.filter((m) => m.dateKey === SAMPLE_DEMO_REFERENCE_DATE_KEY)
       ),
     [demo]
   );

@@ -1,19 +1,18 @@
 # UX & Product Specification — CutBulk AI (Smart Cut & Bulk Routine Coach for Hevy)
 
-## 1. Product Positioning & Hackathon Category Fit
+## 1. Product Positioning & Companion Architecture
 
 ### 1.1 Core Value Proposition
 The core mission of **CutBulk AI** (`cutbulk-hevy`) is **AI that creates and maintains a lifter's coupled Cut or Bulk routine across both Hevy workouts and daily nutrition**:
 1. **Training Side (Hevy Routines):** Creates or converts Hevy routines for **Cut (Strength Preservation / Minimum Effective Volume)** vs. **Lean Bulk (Hypertrophy Volume Allocation)**, and continuously maintains set volume as real workout recovery data arrives via Hevy webhooks.
 2. **Nutrition Side (Scale-Calibrated Fuel Routine):** Maintains true TDEE from Hevy's 7-day smoothed bodyweight trend, shifts recovery carbs onto heavy Hevy lift days, and makes hitting daily protein/calorie targets take `<10 seconds` per meal.
 
-### 1.2 Boundary Between Our Two Hackathon Entries (Zero Overlap)
+### 1.2 Complementary Companion Boundary (Non-Competing With Hevy)
 
-| Dimension | Entry #1: **CutBulk AI** *(Best Utility)* | Entry #2: **GymTwin** *(Best AI & Agents)* |
+| Dimension | **Official Hevy App** *(In-Gym Execution)* | **CutBulk AI** *(Metabolic Phase & Routine Coach)* |
 |---|---|---|
-| **Core Problem** | *"How should my weekly sets, daily calories, and lift-day carbs adjust so I lose fat without losing strength (or bulk without getting fat)?"* | *"Which exercises and exact machine pin weights work in THIS physical room right now, and how do I track chained multi-lift complexes in Hevy?"* |
-| **Primary AI Loop** | **Metabolic Phase Coach:** Builds Cut/Bulk Hevy routine splits, monitors e1RM + fatigue drop-off vs. scale weight velocity, trims/adds sets + calibrates TDEE & meal macros. | **Spatial Hardware & Movement Agent:** 30s Gemini video gym/stack scanner, `10-lb` pin double-progression compiler, and custom `POST /v1/exercise_templates` complex studio. |
-| **Hevy Endpoints Highlighted** | `OAuth`, `webhooks`, `GET/POST/PUT /v1/routines`, `POST /v1/routine_folders`, `GET /v1/exercise_history/{id}`, `GET/POST/PUT /v1/body_measurements`, `POST /v1/workouts/{id}/images` | `OAuth`, `webhooks`, `POST /v1/exercise_templates`, `GET/PUT /v1/routines/{id}`, `GET /v1/workouts` |
+| **Core Role** | Live gym set checkoffs, rest timers, plate calculator, PR celebrations, and social workout feed. | Creates & converts Hevy routines for Cut MEV vs. Lean Bulk MAV, guards strength via Cut Shield, and calibrates daily TDEE & lift-day carbs. |
+| **Primary Loop** | Real-time set logging on the gym floor (`workouts`, `body_measurements`). | Between-session physiological coaching (`GET/POST/PUT /v1/routines`, `GET /v1/exercise_history/{id}`, `GET/POST/PUT /v1/body_measurements`, `webhooks`). |
 
 ---
 
@@ -24,8 +23,8 @@ The core mission of **CutBulk AI** (`cutbulk-hevy`) is **AI that creates and mai
    - Needs their 4-set bulk routine converted into a crisp 2–3 set heavy-tension Cut routine in Hevy, automatic carb bumps on heavy Leg/Back days, and an early-warning *Cut Shield* before overtraining costs muscle.
 2. **The Lean Bulker ("Grow Muscle, Not Waistline"):**
    - Wants a controlled `+0.2–0.35%` bodyweight/week surplus where extra recovery capacity is systematically channeled into `+1–2` extra hypertrophy sets on priority muscles in Hevy.
-3. **The Time-Pressed Hackathon Judge ("Show Me Magic in 15 Seconds"):**
-   - Clicks the live URL on a laptop. Needs **both** a 1-click **30-Day Interactive Judge Demo** (with live Cut Shield / Leg-Day Webhook / Routine Diff simulation) **and** a 1-tap **Connect with Hevy (OAuth)** flow to test on their real Hevy account safely (non-destructive folder creation + routine snapshot undo).
+3. **The First-Time Evaluating Lifter ("Show Me How It Works in 15 Seconds"):**
+   - Opens the live URL on mobile or desktop. Needs **both** a 1-click **30-Day Interactive Sample Athlete Demo** (with live Cut Shield / Leg-Day Webhook / Routine Diff simulation) **and** a 1-tap **Connect with Hevy (OAuth)** flow to sync their real Hevy account safely (non-destructive folder creation + routine snapshot undo).
 
 ---
 
@@ -33,7 +32,7 @@ The core mission of **CutBulk AI** (`cutbulk-hevy`) is **AI that creates and mai
 
 ```mermaid
 flowchart TD
-    Landing["Landing Header: Connect Hevy OAuth OR Try 30-Day Judge Demo"]
+    Landing["Landing Header: Connect Hevy OAuth OR Try 30-Day Sample Demo"]
     PhaseSetup["1. Pick Phase Goal: Cut (-0.6% BW/wk) | Lean Bulk (+0.25% BW/wk) | Recomp"]
     RoutineChoice["2. Routine AI Setup: Convert Existing Hevy Routines OR Generate New Phase Split"]
     SyncHevy["Creates '[CutBulk AI Cut]' Folder in Hevy (Original Routines Preserved)"]
@@ -54,8 +53,8 @@ Unlike general family food trackers, every pixel of the UI is built around the *
 ### Global Top Bar (Persistent Across All 4 Tabs)
 - **Brand Mark + Active Phase Pill:** `CutBulk AI · 8-Wk Cut (Wk 4) · Target -0.50 kg/wk`
 - **Connection Pill:**
-  - Disconnected: Primary CTA **`Connect Hevy (OAuth)`** + Secondary CTA **`30-Day Judge Demo`**
-  - Demo Mode: Interactive bar **`Judge Demo Active`** with 3 instant scenario buttons:
+  - Disconnected: Primary CTA **`Connect Hevy (OAuth)`** + Secondary CTA **`30-Day Sample Demo`**
+  - Demo Mode: Interactive bar **`Sample Athlete Demo Active`** with 4 instant scenario buttons:
     1. `Trigger Cut Shield Alert` (simulates fast weight drop + Bench/Row rep drop-off)
     2. `Simulate Heavy Leg Webhook` (simulates fresh Hevy Squat/RDL session -> `+280 kcal` carb shift)
     3. `Switch to Lean Bulk Wk 6` (simulates booming recovery -> `+1` hypertrophy set unlock)
@@ -166,4 +165,4 @@ Streamlined from `CalorieTracker` to remove friction for daily lifting adherence
   - **Cut Shield Amber Warning:** `#F59E0B` (Fatigue drop-off / deficit too steep)
   - **Hypertrophy Coral/Orange:** `#F97316` (Lean Bulk surplus & volume unlocks)
 - **Typography:** Tabular numerals (`font-variant-numeric: tabular-nums`) on all kg, e1RM, set counts, and kcal rings so metrics align cleanly and scan in `<1 second`.
-- **Responsive Mobile-First Layout:** Sticky bottom tab bar on mobile (`<768px`) for thumb-friendly gym/kitchen use; clean top-nav + 12-column bento grid on desktop for laptop hackathon judges.
+- **Responsive Mobile-First Layout:** Sticky bottom tab bar on mobile (`<768px`) for thumb-friendly gym/kitchen use; clean top-nav + 12-column bento grid on desktop for multi-chart phase planning.

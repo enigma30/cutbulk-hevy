@@ -22,20 +22,20 @@ import {
 } from "@cutbulk/nutrition-engine";
 import { addDaysToDateKey } from "./ewmaWeight";
 
-export type JudgeDemoScenario =
+export type SampleDemoScenario =
   | "baseline_cut"
   | "heavy_leg_webhook"
   | "cut_shield_alert"
   | "lean_bulk_unlock";
 
-export type JudgeDemoState = CutBulkAppState & {
+export type SampleDemoState = CutBulkAppState & {
   demoExerciseHistory: Record<string, HevyExerciseHistoryEntry[]>;
   activeDemoScenario: string;
 };
 
-export const JUDGE_DEMO_START_DATE_KEY = "2026-11-24";
-export const JUDGE_DEMO_REFERENCE_DATE_KEY = "2026-12-23";
-export const JUDGE_DEMO_PARTIAL_LOG_DATE_KEY = "2026-12-18";
+export const SAMPLE_DEMO_START_DATE_KEY = "2026-11-24";
+export const SAMPLE_DEMO_REFERENCE_DATE_KEY = "2026-12-23";
+export const SAMPLE_DEMO_PARTIAL_LOG_DATE_KEY = "2026-12-18";
 
 // 30 days of realistic glycogen/sodium water noise (anchored at 0 on day 0 and day 29)
 const DAILY_WATER_NOISE_30: readonly number[] = [
@@ -44,11 +44,11 @@ const DAILY_WATER_NOISE_30: readonly number[] = [
   0.12, -0.09, 0.16, -0.11, 0.09, -0.07, 0.11, -0.06, 0.05, 0.0,
 ];
 
-function buildDemoScaleEntries(scenario: JudgeDemoScenario): ScaleEntry[] {
+function buildDemoScaleEntries(scenario: SampleDemoScenario): ScaleEntry[] {
   const entries: ScaleEntry[] = [];
 
   for (let day = 0; day < 30; day += 1) {
-    const dateKey = addDaysToDateKey(JUDGE_DEMO_START_DATE_KEY, day);
+    const dateKey = addDaysToDateKey(SAMPLE_DEMO_START_DATE_KEY, day);
     const noise = DAILY_WATER_NOISE_30[day] ?? 0;
 
     let baseWeight: number;
@@ -101,7 +101,7 @@ function buildDemoScaleEntries(scenario: JudgeDemoScenario): ScaleEntry[] {
   return entries;
 }
 
-function buildDemoRoutines(scenario: JudgeDemoScenario): HevyRoutine[] {
+function buildDemoRoutines(scenario: SampleDemoScenario): HevyRoutine[] {
   const isLeanBulk = scenario === "lean_bulk_unlock";
   // In Lean Bulk Wk 6, routines start at 3 working sets so Bulk Governor can unlock +1 set (3 -> 4)
   // In Cut scenarios, routines carry 4-set pre-cut bulk volume so Mode A Converter & Cut Shield showcase trims
@@ -376,7 +376,7 @@ function buildDemoRoutines(scenario: JudgeDemoScenario): HevyRoutine[] {
 
 function buildDemoMealLogs(
   baseState: CutBulkAppState,
-  scenario: JudgeDemoScenario
+  scenario: SampleDemoScenario
 ): MealLog[] {
   const userId = baseState.profile.userId;
   const chickenRice = baseState.recipes.find((r) => r.id === "rec_chicken_rice_bowl")!;
@@ -419,10 +419,10 @@ function buildDemoMealLogs(
 
   for (let day = 0; day < 30; day += 1) {
     if (unloggedDayIndices.has(day)) continue;
-    const dateKey = addDaysToDateKey(JUDGE_DEMO_START_DATE_KEY, day);
+    const dateKey = addDaysToDateKey(SAMPLE_DEMO_START_DATE_KEY, day);
 
     // Day 24 ("2026-12-18"): Intentional 780 kcal partial-log day showcasing Partial-Log Anomaly Guard!
-    if (dateKey === JUDGE_DEMO_PARTIAL_LOG_DATE_KEY) {
+    if (dateKey === SAMPLE_DEMO_PARTIAL_LOG_DATE_KEY) {
       const partialBreakfastNutr: NutrientProfile = {
         ...scaleNutrients(proatsNutr, 0.92),
         calories: 490,
@@ -702,15 +702,15 @@ function makeHistorySession(params: {
   return entries;
 }
 
-function buildDemoHistoryAndWorkouts(scenario: JudgeDemoScenario): {
+function buildDemoHistoryAndWorkouts(scenario: SampleDemoScenario): {
   demoExerciseHistory: Record<string, HevyExerciseHistoryEntry[]>;
   hevyWorkouts: HevyWorkout[];
 } {
   const upperDates = [0, 5, 11, 17, 23, 29].map((d) =>
-    addDaysToDateKey(JUDGE_DEMO_START_DATE_KEY, d)
+    addDaysToDateKey(SAMPLE_DEMO_START_DATE_KEY, d)
   );
   const lowerDates = [1, 7, 13, 19, 25, 28].map((d) =>
-    addDaysToDateKey(JUDGE_DEMO_START_DATE_KEY, d)
+    addDaysToDateKey(SAMPLE_DEMO_START_DATE_KEY, d)
   );
 
   const benchHistory: HevyExerciseHistoryEntry[] = [];
@@ -801,7 +801,7 @@ function buildDemoHistoryAndWorkouts(scenario: JudgeDemoScenario): {
   for (let i = 0; i < lowerDates.length; i += 1) {
     const dateKey =
       scenario === "heavy_leg_webhook" && i === lowerDates.length - 1
-        ? JUDGE_DEMO_REFERENCE_DATE_KEY
+        ? SAMPLE_DEMO_REFERENCE_DATE_KEY
         : lowerDates[i];
 
     let squatSets = [
@@ -866,13 +866,13 @@ function buildDemoHistoryAndWorkouts(scenario: JudgeDemoScenario): {
         : "Crisp bar speed across top sets.",
     start_time: `${
       scenario === "heavy_leg_webhook"
-        ? addDaysToDateKey(JUDGE_DEMO_REFERENCE_DATE_KEY, -2)
-        : JUDGE_DEMO_REFERENCE_DATE_KEY
+        ? addDaysToDateKey(SAMPLE_DEMO_REFERENCE_DATE_KEY, -2)
+        : SAMPLE_DEMO_REFERENCE_DATE_KEY
     }T17:00:00.000Z`,
     end_time: `${
       scenario === "heavy_leg_webhook"
-        ? addDaysToDateKey(JUDGE_DEMO_REFERENCE_DATE_KEY, -2)
-        : JUDGE_DEMO_REFERENCE_DATE_KEY
+        ? addDaysToDateKey(SAMPLE_DEMO_REFERENCE_DATE_KEY, -2)
+        : SAMPLE_DEMO_REFERENCE_DATE_KEY
     }T18:04:00.000Z`,
     media: [],
     exercises: [
@@ -931,8 +931,8 @@ function buildDemoHistoryAndWorkouts(scenario: JudgeDemoScenario): {
 
   const heavyLegWorkoutDate =
     scenario === "heavy_leg_webhook"
-      ? JUDGE_DEMO_REFERENCE_DATE_KEY
-      : addDaysToDateKey(JUDGE_DEMO_REFERENCE_DATE_KEY, -1);
+      ? SAMPLE_DEMO_REFERENCE_DATE_KEY
+      : addDaysToDateKey(SAMPLE_DEMO_REFERENCE_DATE_KEY, -1);
 
   const heavyLegWorkout: HevyWorkout = {
     id:
@@ -1016,17 +1016,17 @@ function buildDemoHistoryAndWorkouts(scenario: JudgeDemoScenario): {
 
 /**
  * Generates a complete, deterministic 30-day realistic lifter state (`CutBulkAppState`)
- * plus compound exercise history for instant zero-auth Judge Demo previews and 1-click scenario switching.
+ * plus compound exercise history for instant zero-auth Sample Athlete Demo previews and 1-click scenario switching.
  */
-export function createJudgeDemoState(
-  scenario: JudgeDemoScenario = "baseline_cut"
-): JudgeDemoState {
+export function createSampleDemoState(
+  scenario: SampleDemoScenario = "baseline_cut"
+): SampleDemoState {
   const clean = createCleanAppState({
     userId: "demo_lifter_alex",
     kitchenId: CUTBULK_NAMESPACE.defaults.kitchenId,
     displayName: "Alex Rivera",
     packIds: ["global_lifter"],
-    todayDateKey: JUDGE_DEMO_START_DATE_KEY,
+    todayDateKey: SAMPLE_DEMO_START_DATE_KEY,
   });
 
   const isLeanBulk = scenario === "lean_bulk_unlock";
@@ -1051,7 +1051,7 @@ export function createJudgeDemoState(
     sessionCapMinutes: 60,
     priorityMuscles: ["chest", "upper_back"] as ("chest" | "upper_back")[],
     goalWeightKg: isLeanBulk ? 82.5 : 76.0,
-    startedAtDateKey: JUDGE_DEMO_START_DATE_KEY,
+    startedAtDateKey: SAMPLE_DEMO_START_DATE_KEY,
     optInWorkoutShareCard: false,
   };
 
@@ -1070,7 +1070,7 @@ export function createJudgeDemoState(
     hevyRoutines,
     hevyWorkouts,
     routineSnapshots: [],
-    lastHevySyncAt: `${JUDGE_DEMO_REFERENCE_DATE_KEY}T18:05:00.000Z`,
+    lastHevySyncAt: `${SAMPLE_DEMO_REFERENCE_DATE_KEY}T18:05:00.000Z`,
     demoExerciseHistory,
     activeDemoScenario: scenario,
   };

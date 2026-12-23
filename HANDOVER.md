@@ -10,14 +10,14 @@
 ## 1. Current State Snapshot
 
 - **All Engineering Phases (`CB-001` → `CB-041`) Complete & Live:**
-  - **7 Core TypeScript Packages (`packages/*`):** `@cutbulk/shared`, `@cutbulk/nutrition-engine` (42 USDA+IFCT items, 3 Lifter Pantry Packs, `"Close My Macros"` solver), `@cutbulk/habit-engine`, `@cutbulk/storage` (`cutbulk_hevy_*`), `@cutbulk/phase-engine` (7d EWMA weight, Expenditure-V3 TDEE + Partial-Log Anomaly Guard, zero-sum Lift-Day Carb Shift, RPE-aware Epley e1RM Cut Shield & Bulk Governor, Hevy Routine Converter, 36h Note-to-Nutrition analyzer, 30-day Judge Demo dataset), `@cutbulk/hevy-client` (OAuth 2.0 + 5m proactive token refresh, HMAC-SHA256 `Hevy-Signature` verification, non-destructive 16-field `upsertBodyWeightSafe`, raw binary `800x800` image upload, 76 verified Hevy ExerciseTemplates), and `@cutbulk/ai-vision` (sanitized Meal Photo Vision, Label OCR, OpenFoodFacts Barcode, BYOK, `$0` Offline Smart parser, Catalog-Grounded Routine Split Architect).
-  - **Installable PWA (`apps/web`):** Next.js 15 App Router standalone (`21/21` routes), 4-tab Athletic Telemetry Dark/Light UI, 4-button 10-second Judge Demo Bar (`0` Firestore ops), 5-Layer Viral Reddit Billing Shield (`5` AI calls/user/day auth-gated, `60` cloud writes/user/day photo-stripped, `--max-instances=2 --cpu-throttling`), `/privacy`, `/terms`, and zero-Chromium `800x800` PNG card generator.
+  - **7 Core TypeScript Packages (`packages/*`):** `@cutbulk/shared`, `@cutbulk/nutrition-engine` (42 USDA+IFCT items, 3 Lifter Pantry Packs, `"Close My Macros"` solver), `@cutbulk/habit-engine`, `@cutbulk/storage` (`cutbulk_hevy_*`), `@cutbulk/phase-engine` (7d EWMA weight, Expenditure-V3 TDEE + Partial-Log Anomaly Guard, zero-sum Lift-Day Carb Shift, RPE-aware Epley e1RM Cut Shield & Bulk Governor, Hevy Routine Converter, 36h Note-to-Nutrition analyzer, 30-day Sample Athlete Demo dataset), `@cutbulk/hevy-client` (OAuth 2.0 + 5m proactive token refresh, HMAC-SHA256 `Hevy-Signature` verification, non-destructive 16-field `upsertBodyWeightSafe`, raw binary `800x800` image upload, 76 verified Hevy ExerciseTemplates), and `@cutbulk/ai-vision` (sanitized Meal Photo Vision, Label OCR, OpenFoodFacts Barcode, BYOK, `$0` Offline Smart parser, Catalog-Grounded Routine Split Architect).
+  - **Installable PWA (`apps/web`):** Next.js 15 App Router standalone (`21/21` routes), 4-tab Athletic Telemetry Dark/Light UI, 4-button 10-second Sample Athlete Demo Bar (`0` Firestore ops), 5-Layer Viral Reddit Billing Shield (`5` AI calls/user/day auth-gated, `60` cloud writes/user/day photo-stripped, `--max-instances=2 --cpu-throttling`), `/privacy`, `/terms`, and zero-Chromium `800x800` PNG card generator.
   - **Native Mobile Companion (`apps/mobile`):** Expo SDK 52 React Native (`Android` + `iOS`) sharing `@cutbulk/*` workspace packages (`1.88 MB` Android Hermes bundle verified).
   - **Cloud Run Service (`cutbulk-hevy`):** Live at `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app` (`hevyOAuthConfigured: true`, `namespacePrefix: "cb"`).
 
 ---
 
-## 2. Final Portal & Submission Action (`CB-042`)
+## 2. Final Developer Portal OAuth Review Action (`CB-042`)
 
 1. Open **`https://developers.hevy.com/apps`** -> select **CutBulk AI**:
    - **Add Production Redirect URI:** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app/api/hevy/oauth/callback` *(keep `http://localhost:3000/api/hevy/oauth/callback` as the 2nd URI for local dev)*
@@ -26,7 +26,7 @@
      - **Demo URL:** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app`
      - **Privacy Policy URL:** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app/privacy`
      - **Terms of Service URL:** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app/terms`
-     - Check **`Include my app in Hevy Labs`** and **`I am not building a clone of Hevy or a competing product`**.
+     - Confirm **`I am not building a clone of Hevy or a competing product`** on the OAuth review form.
 2. Re-deploy after any future code edits with:
    ```bash
    pnpm lint:sanitize && pnpm typecheck && pnpm test && pnpm build:web

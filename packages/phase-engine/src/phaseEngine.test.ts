@@ -29,11 +29,11 @@ import {
   computePriorTdee,
   computeWeeklyWeightVelocity,
   convertRoutinesForPhase,
-  createJudgeDemoState,
+  createSampleDemoState,
   detectRecompDivergence,
   evaluatePhaseHealth,
-  JUDGE_DEMO_PARTIAL_LOG_DATE_KEY,
-  JUDGE_DEMO_REFERENCE_DATE_KEY,
+  SAMPLE_DEMO_PARTIAL_LOG_DATE_KEY,
+  SAMPLE_DEMO_REFERENCE_DATE_KEY,
 } from "./index";
 
 const TEST_PROFILE: LifterProfile = {
@@ -487,13 +487,13 @@ describe("@cutbulk/phase-engine — CB-014 Strength Diagnostics, Cut Shield & Bu
   });
 
   it("triggers bulk_trim_surplus (-150 kcal) when Lean Bulk gains > +0.45% BW/wk without e1RM progression", () => {
-    const demoBulk = createJudgeDemoState("lean_bulk_unlock");
+    const demoBulk = createSampleDemoState("lean_bulk_unlock");
     const baseTdee = computeAdaptiveTdee({
       profile: demoBulk.profile,
       phaseConfig: demoBulk.phaseConfig,
       scaleEntries: demoBulk.scaleEntries,
       mealLogs: demoBulk.mealLogs,
-      referenceDateKey: JUDGE_DEMO_REFERENCE_DATE_KEY,
+      referenceDateKey: SAMPLE_DEMO_REFERENCE_DATE_KEY,
     });
 
     const decision = evaluatePhaseHealth({
@@ -523,7 +523,7 @@ describe("@cutbulk/phase-engine — CB-014 Strength Diagnostics, Cut Shield & Bu
 
 describe("@cutbulk/phase-engine — CB-015 Routine Volume Auditor, Phase Converter & Cut Shield Trimmer", () => {
   it("trims bulk routines into Cut MEV band while preserving 100% of warmup sets and user pinned_notes", () => {
-    const demo = createJudgeDemoState("baseline_cut");
+    const demo = createSampleDemoState("baseline_cut");
     const beforeAudit = auditWeeklyMuscleVolume(demo.hevyRoutines, demo.phaseConfig);
     for (const item of beforeAudit) {
       expect(MuscleVolumeAuditItemSchema.safeParse(item).success).toBe(true);
@@ -578,7 +578,7 @@ describe("@cutbulk/phase-engine — CB-015 Routine Volume Auditor, Phase Convert
   });
 
   it("supports Lean Bulk & Recomp routine conversion and never trims below 2 working sets", () => {
-    const demo = createJudgeDemoState("lean_bulk_unlock");
+    const demo = createSampleDemoState("lean_bulk_unlock");
     const bulkPlans = convertRoutinesForPhase({
       routines: demo.hevyRoutines,
       targetPhase: "lean_bulk",
@@ -634,7 +634,7 @@ describe("@cutbulk/phase-engine — CB-015 Routine Volume Auditor, Phase Convert
   });
 
   it("returns null from 36h note diagnostics when workout notes contain no fatigue/cramp symptoms", () => {
-    const demo = createJudgeDemoState("baseline_cut");
+    const demo = createSampleDemoState("baseline_cut");
     const result = analyzeWorkoutNotesAgainst36hNutrients({
       workout: demo.hevyWorkouts[0],
       mealLogs: demo.mealLogs,
@@ -644,10 +644,10 @@ describe("@cutbulk/phase-engine — CB-015 Routine Volume Auditor, Phase Convert
   });
 });
 
-describe("@cutbulk/phase-engine — CB-016 36h Note-to-Nutrition & 4-Scenario Judge Demo Dataset", () => {
-  it("validates all 4 Judge Demo scenarios end-to-end against real phase-engine telemetry", () => {
+describe("@cutbulk/phase-engine — CB-016 36h Note-to-Nutrition & 4-Scenario Sample Athlete Demo Dataset", () => {
+  it("validates all 4 Sample Athlete Demo scenarios end-to-end against real phase-engine telemetry", () => {
     // 1. Baseline Cut
-    const baseline = createJudgeDemoState("baseline_cut");
+    const baseline = createSampleDemoState("baseline_cut");
     expect(CutBulkAppStateSchema.safeParse(baseline).success).toBe(true);
     expect(baseline.scaleEntries).toHaveLength(30);
     expect(baseline.scaleEntries[0].weightKg).toBe(81.4);
@@ -660,9 +660,9 @@ describe("@cutbulk/phase-engine — CB-016 36h Note-to-Nutrition & 4-Scenario Ju
       phaseConfig: baseline.phaseConfig,
       scaleEntries: baseline.scaleEntries,
       mealLogs: baseline.mealLogs,
-      referenceDateKey: JUDGE_DEMO_REFERENCE_DATE_KEY,
+      referenceDateKey: SAMPLE_DEMO_REFERENCE_DATE_KEY,
     });
-    expect(baselineTdee.suspectedPartialDateKeys).toContain(JUDGE_DEMO_PARTIAL_LOG_DATE_KEY);
+    expect(baselineTdee.suspectedPartialDateKeys).toContain(SAMPLE_DEMO_PARTIAL_LOG_DATE_KEY);
 
     const baselineDiags = Object.entries(baseline.demoExerciseHistory).map(([id, entries]) =>
       analyzeCompoundExerciseHistory({
@@ -680,10 +680,10 @@ describe("@cutbulk/phase-engine — CB-016 36h Note-to-Nutrition & 4-Scenario Ju
     expect(baselineHealth.status).toBe("protected");
 
     // 2. Heavy Leg Webhook + 36h Note-to-Nutrition Alert
-    const legScenario = createJudgeDemoState("heavy_leg_webhook");
+    const legScenario = createSampleDemoState("heavy_leg_webhook");
     const todayLegWorkout = legScenario.hevyWorkouts[0];
     const legFuel = computeDailyFuelTarget({
-      dateKey: JUDGE_DEMO_REFERENCE_DATE_KEY,
+      dateKey: SAMPLE_DEMO_REFERENCE_DATE_KEY,
       profile: legScenario.profile,
       phaseConfig: legScenario.phaseConfig,
       tdee: baselineTdee,
@@ -705,13 +705,13 @@ describe("@cutbulk/phase-engine — CB-016 36h Note-to-Nutrition & 4-Scenario Ju
     );
 
     // 3. Cut Shield Alert + 1-Set Routine Trimmer
-    const alertState = createJudgeDemoState("cut_shield_alert");
+    const alertState = createSampleDemoState("cut_shield_alert");
     const alertTdee = computeAdaptiveTdee({
       profile: alertState.profile,
       phaseConfig: alertState.phaseConfig,
       scaleEntries: alertState.scaleEntries,
       mealLogs: alertState.mealLogs,
-      referenceDateKey: JUDGE_DEMO_REFERENCE_DATE_KEY,
+      referenceDateKey: SAMPLE_DEMO_REFERENCE_DATE_KEY,
     });
     expect(alertTdee.weeklyWeightChangePctBW).toBeLessThan(-0.8);
 
@@ -749,13 +749,13 @@ describe("@cutbulk/phase-engine — CB-016 36h Note-to-Nutrition & 4-Scenario Ju
     expect(trimmedPlan!.exerciseDiffs[0].warmupSetsPreserved).toBe(2);
 
     // 4. Lean Bulk Unlock (+1 set on priority muscles)
-    const bulkState = createJudgeDemoState("lean_bulk_unlock");
+    const bulkState = createSampleDemoState("lean_bulk_unlock");
     const bulkTdee = computeAdaptiveTdee({
       profile: bulkState.profile,
       phaseConfig: bulkState.phaseConfig,
       scaleEntries: bulkState.scaleEntries,
       mealLogs: bulkState.mealLogs,
-      referenceDateKey: JUDGE_DEMO_REFERENCE_DATE_KEY,
+      referenceDateKey: SAMPLE_DEMO_REFERENCE_DATE_KEY,
     });
     expect(bulkTdee.weeklyWeightChangePctBW).toBeGreaterThan(0.15);
     expect(bulkTdee.weeklyWeightChangePctBW).toBeLessThan(0.35);

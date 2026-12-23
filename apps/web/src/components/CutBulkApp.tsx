@@ -31,10 +31,10 @@ import {
   computeDailyFuelTarget,
   computeEwmaWeightSeries,
   convertRoutinesForPhase,
-  createJudgeDemoState,
+  createSampleDemoState,
   evaluatePhaseHealth,
-  JUDGE_DEMO_REFERENCE_DATE_KEY,
-  type JudgeDemoScenario,
+  SAMPLE_DEMO_REFERENCE_DATE_KEY,
+  type SampleDemoScenario,
 } from "@cutbulk/phase-engine";
 import {
   CUTBULK_NAMESPACE,
@@ -103,10 +103,10 @@ const PRIORITY_MUSCLE_CHOICES: Array<{ id: HevyMuscleGroup; label: string }> = [
 
 export default function CutBulkApp() {
   const localStore = useMemo(() => createBrowserCutBulkStore(), []);
-  const initialDemo = useMemo(() => createJudgeDemoState("baseline_cut"), []);
+  const initialDemo = useMemo(() => createSampleDemoState("baseline_cut"), []);
 
   const [isDemoMode, setIsDemoMode] = useState<boolean>(true);
-  const [demoScenario, setDemoScenario] = useState<JudgeDemoScenario>("baseline_cut");
+  const [demoScenario, setDemoScenario] = useState<SampleDemoScenario>("baseline_cut");
   const [appState, setAppState] = useState<CutBulkAppState>(() => initialDemo);
   const [exerciseHistoryById, setExerciseHistoryById] = useState<
     Record<string, HevyExerciseHistoryEntry[]>
@@ -233,7 +233,7 @@ export default function CutBulkApp() {
           void handleHevySync(base);
         }
       } catch {
-        // Stay cleanly in Judge Demo Mode
+        // Stay cleanly in Sample Demo Mode
       }
     })();
 
@@ -243,7 +243,7 @@ export default function CutBulkApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Debounced local + cloud persistence (NEVER writes to Firestore during Judge Demo Mode!)
+  // Debounced local + cloud persistence (NEVER writes to Firestore during Sample Demo Mode!)
   function updateState(updater: (prev: CutBulkAppState) => CutBulkAppState) {
     setAppState((prev) => {
       const next = updater(prev);
@@ -264,14 +264,14 @@ export default function CutBulkApp() {
     });
   }
 
-  function switchJudgeScenario(scenario: JudgeDemoScenario) {
-    const nextDemo = createJudgeDemoState(scenario);
+  function switchDemoScenario(scenario: SampleDemoScenario) {
+    const nextDemo = createSampleDemoState(scenario);
     setIsDemoMode(true);
     setDemoScenario(scenario);
     setAppState(nextDemo);
     setExerciseHistoryById(nextDemo.demoExerciseHistory);
     setConvertTargetPhase(nextDemo.phaseConfig.phaseType);
-    const labelMap: Record<JudgeDemoScenario, string> = {
+    const labelMap: Record<SampleDemoScenario, string> = {
       baseline_cut: "Loaded 30-Day Baseline Cut (Week 4 · 99.6% Strength Retained).",
       heavy_leg_webhook:
         "Simulated Heavy Leg Hevy Webhook: +Carb Shift applied & 36h cramp/flatness note diagnosed!",
@@ -355,7 +355,7 @@ export default function CutBulkApp() {
   // -------------------------------------------------------------------------
 
   const activeDateKey = useMemo(
-    () => (isDemoMode ? JUDGE_DEMO_REFERENCE_DATE_KEY : toLocalDateKey(new Date())),
+    () => (isDemoMode ? SAMPLE_DEMO_REFERENCE_DATE_KEY : toLocalDateKey(new Date())),
     [isDemoMode]
   );
 
@@ -981,7 +981,7 @@ export default function CutBulkApp() {
     await fetch("/api/hevy/disconnect", { method: "DELETE" }).catch(() => {});
     await localStore.clearState();
     setHevyConnected(false);
-    switchJudgeScenario("baseline_cut");
+    switchDemoScenario("baseline_cut");
     setToast({
       text: "Disconnected Hevy and permanently purged cb_hevy_tokens, webhooks, and cloud snapshots.",
       tone: "info",
@@ -1098,13 +1098,13 @@ export default function CutBulkApp() {
         </div>
       </header>
 
-      {/* Interactive 10-Second Judge Demo Bar (0 Firestore Reads/Writes!) */}
+      {/* Interactive 10-Second Sample Athlete Demo Bar (0 Firestore Reads/Writes!) */}
       <div className="cb-demo-bar">
         <div className="cb-demo-bar-inner">
           <div>
             <strong>
               {isDemoMode
-                ? "30-Day Interactive Judge Demo (Zero-Auth Sandbox):"
+                ? "30-Day Interactive Sample Athlete Demo (Zero-Auth Sandbox):"
                 : "Live Hevy Account Active — Test Demo Scenarios Anytime:"}
             </strong>{" "}
             <span style={{ color: "var(--text-secondary)" }}>
@@ -1115,28 +1115,28 @@ export default function CutBulkApp() {
             <button
               type="button"
               className={`cb-btn cb-btn-sm ${isDemoMode && demoScenario === "baseline_cut" ? "cb-btn-primary" : ""}`}
-              onClick={() => switchJudgeScenario("baseline_cut")}
+              onClick={() => switchDemoScenario("baseline_cut")}
             >
               1. Baseline Cut Wk 4
             </button>
             <button
               type="button"
               className={`cb-btn cb-btn-sm ${isDemoMode && demoScenario === "heavy_leg_webhook" ? "cb-btn-primary" : ""}`}
-              onClick={() => switchJudgeScenario("heavy_leg_webhook")}
+              onClick={() => switchDemoScenario("heavy_leg_webhook")}
             >
               2. Simulate Heavy Leg Webhook
             </button>
             <button
               type="button"
               className={`cb-btn cb-btn-sm ${isDemoMode && demoScenario === "cut_shield_alert" ? "cb-btn-amber" : ""}`}
-              onClick={() => switchJudgeScenario("cut_shield_alert")}
+              onClick={() => switchDemoScenario("cut_shield_alert")}
             >
               3. Trigger Cut Shield Alert
             </button>
             <button
               type="button"
               className={`cb-btn cb-btn-sm ${isDemoMode && demoScenario === "lean_bulk_unlock" ? "cb-btn-primary" : ""}`}
-              onClick={() => switchJudgeScenario("lean_bulk_unlock")}
+              onClick={() => switchDemoScenario("lean_bulk_unlock")}
             >
               4. Lean Bulk (+1 Set Unlock)
             </button>
