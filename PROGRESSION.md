@@ -28,7 +28,7 @@
 | `@cutbulk/hevy-client` | **PASS** | **PASS** (`12` tests) | Workspace TS | **PASS** (`76` Hevy templates) |
 | `@cutbulk/ai-vision` | **PASS** | **PASS** (`3` tests) | Workspace TS | **PASS** |
 | `@cutbulk/web` (`apps/web` PWA) | **PASS** | **PASS** (`3` unit + live HTTPS E2E) | **PASS** (`21/21` Next.js 15 routes) | **PASS** |
-| `@cutbulk/mobile` (`apps/mobile` Expo) | **PASS** | Shared core verified | **PASS** (`1.88 MB` Android Hermes `.hbc`) | **PASS** |
+| `@cutbulk/mobile` (`apps/mobile` Expo) | **PASS** | `18/18` Expo Doctor + `emulator-5554` E2E | **PASS** (EAS `.aab` `55a4bcfb-0fa1-4008-822d-ffc50ce83617` `FINISHED`) | **PASS** |
 
 ---
 
