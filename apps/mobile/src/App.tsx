@@ -10,7 +10,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Circle, Ellipse, Path, Polyline, Rect } from "react-native-svg";
+import Svg, { Circle, Path, Polyline, Rect } from "react-native-svg";
 import Storage from "expo-sqlite/kv-store";
 import {
   CURATED_HEVY_EXERCISE_CATALOG,
@@ -47,65 +47,118 @@ import {
 } from "@cutbulk/shared";
 
 const PRODUCTION_WEB_ORIGIN = "https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app";
-const MOBILE_STATE_STORAGE_KEY = "cutbulk_hevy_mobile_clean_v2";
+const MOBILE_STATE_STORAGE_KEY = "cutbulk_hevy_mobile_clean_v3";
 
-type VisualMuscleKey =
-  | "chest"
-  | "back"
-  | "shoulders"
-  | "quadriceps"
-  | "hamstrings"
-  | "glutes"
-  | "biceps"
-  | "triceps"
-  | "abdominals";
+type EquipmentKind = "barbell" | "dumbbell" | "cable" | "machine" | "bodyweight";
+type FocusKey = "all" | "push" | "pull" | "legs" | "shoulders" | "arms";
 
-const VISUAL_MUSCLE_GROUPS: Array<{
-  key: VisualMuscleKey;
+const FOCUS_TAGS: Array<{
+  key: FocusKey;
   label: string;
-  hevyMuscles: HevyMuscleGroup[];
+  muscles: HevyMuscleGroup[];
 }> = [
-  { key: "chest", label: "Chest", hevyMuscles: ["chest"] },
-  { key: "back", label: "Back", hevyMuscles: ["upper_back", "lats", "traps", "lower_back"] },
-  { key: "shoulders", label: "Shoulders", hevyMuscles: ["shoulders"] },
-  { key: "quadriceps", label: "Quadriceps", hevyMuscles: ["quadriceps"] },
-  { key: "hamstrings", label: "Hamstrings", hevyMuscles: ["hamstrings", "calves"] },
-  { key: "glutes", label: "Glutes", hevyMuscles: ["glutes"] },
-  { key: "biceps", label: "Biceps", hevyMuscles: ["biceps", "forearms"] },
-  { key: "triceps", label: "Triceps", hevyMuscles: ["triceps"] },
-  { key: "abdominals", label: "Abs", hevyMuscles: ["abdominals"] },
+  { key: "all", label: "Full Split", muscles: ["chest", "upper_back", "quadriceps", "hamstrings"] },
+  { key: "push", label: "Chest & Push", muscles: ["chest", "triceps"] },
+  { key: "pull", label: "Back & Pull", muscles: ["upper_back", "lats", "traps", "lower_back"] },
+  { key: "legs", label: "Legs & Glutes", muscles: ["quadriceps", "hamstrings", "glutes", "calves"] },
+  { key: "shoulders", label: "Shoulders", muscles: ["shoulders"] },
+  { key: "arms", label: "Arms", muscles: ["biceps", "triceps", "forearms"] },
 ];
 
-function mapHevyMuscleToVisual(m?: HevyMuscleGroup): VisualMuscleKey {
-  switch (m) {
-    case "chest":
-      return "chest";
-    case "upper_back":
-    case "lats":
-    case "traps":
-    case "lower_back":
-      return "back";
-    case "shoulders":
-      return "shoulders";
-    case "quadriceps":
-    case "abductors":
-    case "adductors":
-      return "quadriceps";
-    case "hamstrings":
-    case "calves":
-      return "hamstrings";
-    case "glutes":
-      return "glutes";
-    case "biceps":
-    case "forearms":
-      return "biceps";
-    case "triceps":
-      return "triceps";
-    case "abdominals":
-      return "abdominals";
-    default:
-      return "chest";
+function detectEquipment(title: string): EquipmentKind {
+  const raw = title.toLowerCase();
+  if (raw.includes("dumbbell") || raw.includes("db ")) return "dumbbell";
+  if (raw.includes("cable") || raw.includes("pulldown") || raw.includes("rope")) return "cable";
+  if (raw.includes("machine") || raw.includes("leg press") || raw.includes("pec")) return "machine";
+  if (raw.includes("pull up") || raw.includes("chin up") || raw.includes("dip") || raw.includes("plank")) {
+    return "bodyweight";
   }
+  return "barbell";
+}
+
+function EquipmentGlyphNative({ kind, color, size = 17 }: { kind: EquipmentKind; color: string; size?: number }) {
+  if (kind === "dumbbell") {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <Rect x="3" y="7" width="3" height="10" rx="1" stroke={color} strokeWidth={1.8} />
+        <Rect x="18" y="7" width="3" height="10" rx="1" stroke={color} strokeWidth={1.8} />
+        <Path d="M6 12h12M1.5 9.5v5M22.5 9.5v5" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+      </Svg>
+    );
+  }
+  if (kind === "cable") {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <Circle cx="12" cy="6" r="3" stroke={color} strokeWidth={1.8} />
+        <Path d="M9 6v11M15 6v8l-3 3 3 3M6 21h6" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+      </Svg>
+    );
+  }
+  if (kind === "machine") {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <Rect x="5" y="4" width="14" height="16" rx="2" stroke={color} strokeWidth={1.8} />
+        <Path d="M8 8h8M8 12h8M8 16h5" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+      </Svg>
+    );
+  }
+  if (kind === "bodyweight") {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <Path d="M4 5h16M8 5v6M16 5v6" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+        <Circle cx="8" cy="14" r="2.5" stroke={color} strokeWidth={1.8} />
+        <Circle cx="16" cy="14" r="2.5" stroke={color} strokeWidth={1.8} />
+      </Svg>
+    );
+  }
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M2 12h20M5 6v12M8 8v8M16 8v8M19 6v12" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+function IconPlanNative({ color, size = 16 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x="4" y="4" width="16" height="16" rx="3" stroke={color} strokeWidth={1.9} />
+      <Path d="M8 9h8M8 13h8M8 17h5" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+function IconFuelNative({ color, size = 16 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M4 13h16a7 7 0 0 1-14 0h-2ZM7 9c0-2 1.5-3 3-3M12 9c0-2 1.5-3 3-3"
+        stroke={color}
+        strokeWidth={1.9}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+function IconScaleNative({ color, size = 15 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x="4" y="4" width="16" height="16" rx="3.5" stroke={color} strokeWidth={1.8} />
+      <Path d="M8.5 10.5a4 4 0 0 1 7 0M12 10.5l1.8-2.2" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+function IconSlidersNative({ color, size = 16 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M4 7h16M4 12h16M4 17h16" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+      <Circle cx="9" cy="7" r="2" fill={color} />
+      <Circle cx="15" cy="12" r="2" fill={color} />
+      <Circle cx="10" cy="17" r="2" fill={color} />
+    </Svg>
+  );
 }
 
 interface MobileExerciseRow {
@@ -116,14 +169,13 @@ interface MobileExerciseRow {
   repEnd: number;
 }
 
-function buildExercisesForMuscles(
-  muscles: VisualMuscleKey[],
+function buildRowsForFocus(
+  focus: FocusKey,
   phase: PhaseType,
   durationMin: 45 | 60 | 75
 ): MobileExerciseRow[] {
-  const allowed = new Set<HevyMuscleGroup>(
-    muscles.flatMap((mk) => VISUAL_MUSCLE_GROUPS.find((g) => g.key === mk)?.hevyMuscles ?? [])
-  );
+  const tag = FOCUS_TAGS.find((t) => t.key === focus) ?? FOCUS_TAGS[0];
+  const allowed = new Set<HevyMuscleGroup>(tag.muscles);
   const matching = CURATED_HEVY_EXERCISE_CATALOG.filter((t) =>
     allowed.has(t.primary_muscle_group)
   );
@@ -135,130 +187,9 @@ function buildExercisesForMuscles(
       templateId: t.id,
       title: t.title,
       sets,
-      repStart: 8,
-      repEnd: 10,
+      repStart: phase === "cut" ? 6 : 8,
+      repEnd: phase === "cut" ? 8 : 12,
     }));
-}
-
-function MuscleIconNative({ muscle, size = 40 }: { muscle: VisualMuscleKey; size?: number }) {
-  const baseFill = "#D5DAE2";
-  const activeFill = "#D6453A";
-  const isLower =
-    muscle === "quadriceps" || muscle === "hamstrings" || muscle === "glutes";
-
-  if (isLower) {
-    return (
-      <Svg width={size} height={size} viewBox="0 0 64 64">
-        <Path d="M21 8h22l3 12-4 36h-7l-3-24-3 24h-7L18 20l3-12Z" fill={baseFill} />
-        {muscle === "glutes" && (
-          <>
-            <Ellipse cx="27" cy="21" rx="5.5" ry="6.5" fill={activeFill} />
-            <Ellipse cx="37" cy="21" rx="5.5" ry="6.5" fill={activeFill} />
-          </>
-        )}
-        {muscle === "quadriceps" && (
-          <>
-            <Path d="M21 25h9l-1.5 19h-6L21 25Z" fill={activeFill} />
-            <Path d="M34 25h9l-1.5 19h-6L34 25Z" fill={activeFill} />
-          </>
-        )}
-        {muscle === "hamstrings" && (
-          <>
-            <Rect x="22.5" y="26" width="6.5" height="17" rx="3" fill={activeFill} />
-            <Rect x="35" y="26" width="6.5" height="17" rx="3" fill={activeFill} />
-          </>
-        )}
-      </Svg>
-    );
-  }
-
-  return (
-    <Svg width={size} height={size} viewBox="0 0 64 64">
-      <Circle cx="32" cy="11" r="5.5" fill={baseFill} />
-      <Path
-        d="M20 20c3-2 7-3 12-3s9 1 12 3l6 18-5 2-4-11-2 25H25l-2-25-4 11-5-2 6-18Z"
-        fill={baseFill}
-      />
-      {muscle === "chest" && (
-        <>
-          <Path d="M23 22h8v8c-4 1-7-1-8-4v-4Z" fill={activeFill} />
-          <Path d="M33 22h8v4c-1 3-4 5-8 4v-8Z" fill={activeFill} />
-        </>
-      )}
-      {muscle === "back" && (
-        <Path d="M23 21h18l-3 19h-4l-2-9-2 9h-4l-3-19Z" fill={activeFill} />
-      )}
-      {muscle === "shoulders" && (
-        <>
-          <Ellipse cx="19.5" cy="24" rx="4" ry="5.5" fill={activeFill} />
-          <Ellipse cx="44.5" cy="24" rx="4" ry="5.5" fill={activeFill} />
-        </>
-      )}
-      {muscle === "biceps" && (
-        <>
-          <Ellipse cx="16.5" cy="32" rx="2.8" ry="5.5" fill={activeFill} />
-          <Ellipse cx="47.5" cy="32" rx="2.8" ry="5.5" fill={activeFill} />
-        </>
-      )}
-      {muscle === "triceps" && (
-        <>
-          <Rect x="14.2" y="27" width="4.8" height="10" rx="2.4" fill={activeFill} />
-          <Rect x="45" y="27" width="4.8" height="10" rx="2.4" fill={activeFill} />
-        </>
-      )}
-      {muscle === "abdominals" && (
-        <>
-          <Rect x="28" y="31" width="3.5" height="4.5" rx="1" fill={activeFill} />
-          <Rect x="32.5" y="31" width="3.5" height="4.5" rx="1" fill={activeFill} />
-          <Rect x="28" y="36.8" width="3.5" height="4.5" rx="1" fill={activeFill} />
-          <Rect x="32.5" y="36.8" width="3.5" height="4.5" rx="1" fill={activeFill} />
-          <Rect x="28" y="42.6" width="3.5" height="4.5" rx="1" fill={activeFill} />
-          <Rect x="32.5" y="42.6" width="3.5" height="4.5" rx="1" fill={activeFill} />
-        </>
-      )}
-    </Svg>
-  );
-}
-
-function NavIconDumbbell({ color, size = 20 }: { color: string; size?: number }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"
-        stroke={color}
-        strokeWidth={2}
-        strokeLinecap="round"
-      />
-    </Svg>
-  );
-}
-
-function NavIconFlame({ color, size = 20 }: { color: string; size?: number }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M12 3c1.5 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.3-4.5 2.5-6 0 2 1.2 3 2.5 3 0-2.5-.5-4.8 0-7Z"
-        stroke={color}
-        strokeWidth={2}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-function NavIconGear({ color, size = 18 }: { color: string; size?: number }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Circle cx="12" cy="12" r="3.2" stroke={color} strokeWidth={1.9} />
-      <Path
-        d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"
-        stroke={color}
-        strokeWidth={1.9}
-        strokeLinecap="round"
-      />
-    </Svg>
-  );
 }
 
 function CutBulkMobileScreen() {
@@ -266,23 +197,19 @@ function CutBulkMobileScreen() {
   const todayKey = useMemo(() => toLocalDateKey(new Date()), []);
 
   const [theme, setTheme] = useState<"light" | "dark">("light");
-  const [activeTab, setActiveTab] = useState<"routines" | "today">("routines");
+  const [activeTab, setActiveTab] = useState<"routines" | "meals" | "weight">("routines");
   const [appState, setAppState] = useState<CutBulkAppState>(() =>
     createCleanAppState({ todayDateKey: todayKey })
   );
 
-  const [selectedMuscles, setSelectedMuscles] = useState<VisualMuscleKey[]>([
-    "glutes",
-    "hamstrings",
-  ]);
+  const [focusKey, setFocusKey] = useState<FocusKey>("all");
   const [durationMin, setDurationMin] = useState<45 | 60 | 75>(60);
   const [routineMode, setRoutineMode] = useState<"builder" | "saved">("builder");
   const [savedRoutineIdx, setSavedRoutineIdx] = useState(0);
   const [builderRows, setBuilderRows] = useState<MobileExerciseRow[]>(() =>
-    buildExercisesForMuscles(["glutes", "hamstrings"], "cut", 60)
+    buildRowsForFocus("all", "cut", 60)
   );
 
-  const [showMuscleModal, setShowMuscleModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showAddExercise, setShowAddExercise] = useState(false);
   const [exerciseSearch, setExerciseSearch] = useState("");
@@ -299,21 +226,22 @@ function CutBulkMobileScreen() {
 
   const isDark = theme === "dark";
   const palette = {
-    bg: isDark ? "#111316" : "#F5F6F8",
-    card: isDark ? "#1A1D22" : "#FFFFFF",
-    subtle: isDark ? "#23272F" : "#EEF0F4",
-    tile: isDark ? "#23272F" : "#F3F4F7",
-    border: isDark ? "#2B303A" : "#E4E7EE",
-    text: isDark ? "#F3F4F6" : "#141619",
-    sub: isDark ? "#B4BAC5" : "#4A515D",
-    muted: isDark ? "#7F8794" : "#7A8290",
-    blue: isDark ? "#3B8AF5" : "#1D6FE8",
-    blueBg: isDark ? "rgba(59,138,245,0.16)" : "rgba(29,111,232,0.10)",
-    green: isDark ? "#3FB950" : "#26913D",
-    greenBg: isDark ? "rgba(63,185,80,0.16)" : "rgba(38,145,61,0.12)",
-    protein: isDark ? "#E06350" : "#C94A38",
-    carbs: isDark ? "#E39A42" : "#D4842A",
-    fat: isDark ? "#8898AB" : "#5C6B7D",
+    bg: isDark ? "#121214" : "#F6F5F2",
+    card: isDark ? "#1A1A1E" : "#FFFFFF",
+    subtle: isDark ? "#242429" : "#EFEEE9",
+    tile: isDark ? "#222227" : "#F4F3EF",
+    border: isDark ? "#2D2D34" : "#E4E2DC",
+    text: isDark ? "#F4F4F5" : "#18181B",
+    sub: isDark ? "#B5B5BE" : "#4A4A52",
+    muted: isDark ? "#80808A" : "#787882",
+    ink: isDark ? "#F4F4F5" : "#18181B",
+    inkText: isDark ? "#18181B" : "#FFFFFF",
+    hevyLink: isDark ? "#5294F4" : "#1D64C8",
+    cutAccent: isDark ? "#E5933A" : "#B45309",
+    bulkAccent: isDark ? "#E26452" : "#B83B2A",
+    protein: isDark ? "#E26452" : "#B83B2A",
+    carbs: isDark ? "#E5933A" : "#C2781E",
+    fat: isDark ? "#8A99AD" : "#556270",
   };
 
   useEffect(() => {
@@ -401,26 +329,7 @@ function CutBulkMobileScreen() {
     return builderRows;
   }, [routineMode, activeSavedRoutine, builderRows]);
 
-  const muscleSetCounts = useMemo(() => {
-    const counts: Record<VisualMuscleKey, number> = {
-      chest: 0,
-      back: 0,
-      shoulders: 0,
-      quadriceps: 0,
-      hamstrings: 0,
-      glutes: 0,
-      biceps: 0,
-      triceps: 0,
-      abdominals: 0,
-    };
-    for (const ex of displayedExercises) {
-      const vm = mapHevyMuscleToVisual(
-        CURATED_HEVY_TEMPLATES_BY_ID[ex.templateId]?.primary_muscle_group
-      );
-      counts[vm] += ex.sets;
-    }
-    return counts;
-  }, [displayedExercises]);
+  const totalSets = displayedExercises.reduce((acc, e) => acc + e.sets, 0);
 
   function updateExercises(fn: (rows: MobileExerciseRow[]) => MobileExerciseRow[]) {
     if (routineMode === "saved" && activeSavedRoutine) {
@@ -453,16 +362,17 @@ function CutBulkMobileScreen() {
     setBuilderRows(fn);
   }
 
-  function handleToggleMuscle(key: VisualMuscleKey) {
-    const exists = selectedMuscles.includes(key);
-    const next = exists
-      ? selectedMuscles.length > 1
-        ? selectedMuscles.filter((k) => k !== key)
-        : selectedMuscles
-      : [...selectedMuscles, key];
-    setSelectedMuscles(next);
-    setRoutineMode("builder");
-    setBuilderRows(buildExercisesForMuscles(next, phase, durationMin));
+  function handleSelectPhase(nextPhase: PhaseType) {
+    commitState((prev) => ({
+      ...prev,
+      phaseConfig: {
+        ...prev.phaseConfig,
+        phaseType: nextPhase,
+        targetWeeklyRatePctBW:
+          nextPhase === "cut" ? -0.5 : nextPhase === "lean_bulk" ? 0.25 : 0,
+      },
+    }));
+    setBuilderRows(buildRowsForFocus(focusKey, nextPhase, durationMin));
   }
 
   function handleSwapExercise(rowIdx: number) {
@@ -488,10 +398,8 @@ function CutBulkMobileScreen() {
 
   function handleSaveRoutine() {
     if (!displayedExercises.length) return;
-    const title = `${selectedMuscles
-      .slice(0, 2)
-      .map((m) => m[0].toUpperCase() + m.slice(1))
-      .join(" & ")} (${phase === "cut" ? "Cut" : "Bulk"})`;
+    const focusLabel = FOCUS_TAGS.find((t) => t.key === focusKey)?.label ?? "Split";
+    const title = `${focusLabel} · ${phase === "cut" ? "Cut" : phase === "lean_bulk" ? "Bulk" : "Maintain"}`;
     const newRoutine: HevyRoutine = {
       id: `rt_${Date.now()}`,
       title,
@@ -662,11 +570,6 @@ function CutBulkMobileScreen() {
     flashNotice(`Logged ${formatWeight(weightKg, unit)}`);
   }
 
-  const ringRadius = 40;
-  const ringCirc = 2 * Math.PI * ringRadius;
-  const kcalPct = Math.min(1, Math.max(0, consumed.calories / Math.max(1, fuel.netTargetKcal)));
-  const ringOffset = ringCirc * (1 - kcalPct);
-
   const sparkPoints = useMemo(() => {
     const entries = appState.scaleEntries.slice(-14);
     if (entries.length < 2) return "";
@@ -677,14 +580,14 @@ function CutBulkMobileScreen() {
     return vals
       .map((v, idx) => {
         const x = 14 + (idx / (vals.length - 1)) * 272;
-        const y = 58 - ((v - minV) / span) * 40;
+        const y = 52 - ((v - minV) / span) * 36;
         return `${round1(x)},${round1(y)}`;
       })
       .join(" ");
   }, [appState.scaleEntries, unit]);
 
-  const topSafePadding = Math.max(insets.top, StatusBar.currentHeight ?? 28) + 8;
-  const bottomSafePadding = Math.max(insets.bottom, 10);
+  const topSafePadding = Math.max(insets.top, StatusBar.currentHeight ?? 28) + 10;
+  const bottomSafePadding = Math.max(insets.bottom, 12);
 
   const filteredCatalog = useMemo(() => {
     const q = exerciseSearch.trim().toLowerCase();
@@ -704,11 +607,13 @@ function CutBulkMobileScreen() {
     ).slice(0, 14);
   }, [foodQuery]);
 
+  const remainingKcal = Math.max(0, Math.round(fuel.netTargetKcal - consumed.calories));
+
   return (
     <View style={{ flex: 1, backgroundColor: palette.bg }}>
       <StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
 
-      {/* Minimal Safe-Area Padded Header (Zero Overlap with Clock/Battery) */}
+      {/* Minimal Safe-Area Editorial Header — Only Brand + Single Settings Icon */}
       <View
         style={{
           paddingTop: topSafePadding,
@@ -717,88 +622,58 @@ function CutBulkMobileScreen() {
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
+          borderBottomWidth: 1,
+          borderBottomColor: palette.border,
           backgroundColor: palette.bg,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 9 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <View
             style={{
-              width: 28,
-              height: 28,
-              borderRadius: 8,
-              backgroundColor: palette.blue,
+              width: 24,
+              height: 24,
+              borderRadius: 6,
+              backgroundColor: palette.ink,
               alignItems: "center",
               justifyContent: "center",
             }}
           >
-            <NavIconDumbbell color="#FFFFFF" size={16} />
+            <Text style={{ color: palette.inkText, fontSize: 11, fontWeight: "800" }}>CB</Text>
           </View>
-          <Text style={{ color: palette.text, fontSize: 19, fontWeight: "700" }}>
+          <Text style={{ color: palette.text, fontSize: 17, fontWeight: "700" }}>
             CutBulk
           </Text>
         </View>
 
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Pressable
-            onPress={() => void Linking.openURL(`${PRODUCTION_WEB_ORIGIN}/api/hevy/oauth/start`)}
-            style={{
-              backgroundColor: palette.blue,
-              paddingHorizontal: 13,
-              paddingVertical: 7,
-              borderRadius: 999,
-            }}
-          >
-            <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "600" }}>
-              Connect Hevy
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
-            style={{
-              width: 34,
-              height: 34,
-              borderRadius: 999,
-              backgroundColor: palette.card,
-              borderWidth: 1,
-              borderColor: palette.border,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Text style={{ fontSize: 14, color: palette.sub }}>{isDark ? "☀" : "☾"}</Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => setShowSettingsModal(true)}
-            style={{
-              width: 34,
-              height: 34,
-              borderRadius: 999,
-              backgroundColor: palette.card,
-              borderWidth: 1,
-              borderColor: palette.border,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <NavIconGear color={palette.sub} size={16} />
-          </Pressable>
-        </View>
+        <Pressable
+          onPress={() => setShowSettingsModal(true)}
+          style={{
+            width: 34,
+            height: 34,
+            borderRadius: 8,
+            backgroundColor: palette.card,
+            borderWidth: 1,
+            borderColor: palette.border,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <IconSlidersNative color={palette.sub} size={15} />
+        </Pressable>
       </View>
 
       {notice && (
         <View
           style={{
             alignSelf: "center",
-            backgroundColor: palette.text,
+            backgroundColor: palette.ink,
             paddingHorizontal: 14,
             paddingVertical: 6,
-            borderRadius: 999,
-            marginBottom: 6,
+            borderRadius: 8,
+            marginTop: 8,
           }}
         >
-          <Text style={{ color: palette.card, fontSize: 12, fontWeight: "600" }}>
+          <Text style={{ color: palette.inkText, fontSize: 12, fontWeight: "600" }}>
             {notice}
           </Text>
         </View>
@@ -807,212 +682,132 @@ function CutBulkMobileScreen() {
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
-          paddingHorizontal: 16,
-          paddingBottom: 96 + bottomSafePadding,
-          gap: 14,
+          padding: 16,
+          paddingBottom: 92 + bottomSafePadding,
+          gap: 12,
         }}
       >
+        {/* CutBulk Signature: 3-Way Metabolic Phase Bar */}
+        <View
+          style={{
+            flexDirection: "row",
+            backgroundColor: palette.subtle,
+            borderRadius: 10,
+            borderWidth: 1,
+            borderColor: palette.border,
+            padding: 3,
+            gap: 3,
+          }}
+        >
+          {(
+            [
+              ["cut", "Cut", palette.cutAccent],
+              ["recomp", "Maintain", palette.muted],
+              ["lean_bulk", "Bulk", palette.bulkAccent],
+            ] as const
+          ).map(([pId, label, dot]) => {
+            const active = phase === pId;
+            return (
+              <Pressable
+                key={pId}
+                onPress={() => handleSelectPhase(pId)}
+                style={{
+                  flex: 1,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 6,
+                  paddingVertical: 7,
+                  borderRadius: 7,
+                  backgroundColor: active ? palette.card : "transparent",
+                }}
+              >
+                <View style={{ width: 6, height: 6, borderRadius: 99, backgroundColor: dot }} />
+                <Text
+                  style={{
+                    color: active ? palette.text : palette.muted,
+                    fontSize: 13,
+                    fontWeight: "600",
+                  }}
+                >
+                  {label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
         {activeTab === "routines" ? (
           <>
-            {/* Compact Filter Pills (Lyfta Generate Workout Style) */}
+            {/* Rectangular Split & Focus Filter Tags */}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 8 }}
+              contentContainerStyle={{ gap: 6 }}
             >
               {appState.hevyRoutines.length > 0 && (
-                <>
-                  <Pressable
-                    onPress={() => setRoutineMode("saved")}
-                    style={{
-                      paddingHorizontal: 13,
-                      paddingVertical: 7,
-                      borderRadius: 999,
-                      borderWidth: 1,
-                      borderColor: routineMode === "saved" ? palette.blue : palette.border,
-                      backgroundColor: routineMode === "saved" ? palette.blueBg : palette.card,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: routineMode === "saved" ? palette.blue : palette.sub,
-                        fontSize: 13,
-                        fontWeight: "600",
-                      }}
-                    >
-                      Saved ({appState.hevyRoutines.length})
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setRoutineMode("builder")}
-                    style={{
-                      paddingHorizontal: 13,
-                      paddingVertical: 7,
-                      borderRadius: 999,
-                      borderWidth: 1,
-                      borderColor: routineMode === "builder" ? palette.blue : palette.border,
-                      backgroundColor: routineMode === "builder" ? palette.blueBg : palette.card,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: routineMode === "builder" ? palette.blue : palette.sub,
-                        fontSize: 13,
-                        fontWeight: "600",
-                      }}
-                    >
-                      Generate
-                    </Text>
-                  </Pressable>
-                </>
-              )}
-
-              <Pressable
-                onPress={() => {
-                  const nextPhase: PhaseType = phase === "cut" ? "lean_bulk" : "cut";
-                  commitState((prev) => ({
-                    ...prev,
-                    phaseConfig: {
-                      ...prev.phaseConfig,
-                      phaseType: nextPhase,
-                      targetWeeklyRatePctBW: nextPhase === "cut" ? -0.5 : 0.25,
-                    },
-                  }));
-                  setBuilderRows(buildExercisesForMuscles(selectedMuscles, nextPhase, durationMin));
-                }}
-                style={{
-                  paddingHorizontal: 13,
-                  paddingVertical: 7,
-                  borderRadius: 999,
-                  borderWidth: 1,
-                  borderColor: palette.blue,
-                  backgroundColor: palette.blueBg,
-                }}
-              >
-                <Text style={{ color: palette.blue, fontSize: 13, fontWeight: "600" }}>
-                  {phase === "cut" ? "Cut ▾" : "Bulk ▾"}
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => {
-                  const nextDur: 45 | 60 | 75 =
-                    durationMin === 45 ? 60 : durationMin === 60 ? 75 : 45;
-                  setDurationMin(nextDur);
-                  setBuilderRows(buildExercisesForMuscles(selectedMuscles, phase, nextDur));
-                }}
-                style={{
-                  paddingHorizontal: 13,
-                  paddingVertical: 7,
-                  borderRadius: 999,
-                  borderWidth: 1,
-                  borderColor: palette.border,
-                  backgroundColor: palette.card,
-                }}
-              >
-                <Text style={{ color: palette.sub, fontSize: 13, fontWeight: "600" }}>
-                  {durationMin} min ▾
-                </Text>
-              </Pressable>
-            </ScrollView>
-
-            {/* Target Muscles Card */}
-            <View
-              style={{
-                backgroundColor: palette.card,
-                borderRadius: 18,
-                padding: 15,
-                borderWidth: 1,
-                borderColor: palette.border,
-                gap: 10,
-              }}
-            >
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                }}
-              >
-                <Text style={{ color: palette.text, fontSize: 15, fontWeight: "700" }}>
-                  Target muscles
-                </Text>
                 <Pressable
-                  onPress={() => setShowMuscleModal(true)}
+                  onPress={() => setRoutineMode("saved")}
                   style={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: 999,
-                    backgroundColor: palette.subtle,
-                    alignItems: "center",
-                    justifyContent: "center",
+                    paddingHorizontal: 11,
+                    paddingVertical: 6,
+                    borderRadius: 7,
+                    borderWidth: 1,
+                    borderColor: routineMode === "saved" ? palette.ink : palette.border,
+                    backgroundColor: routineMode === "saved" ? palette.ink : palette.card,
                   }}
                 >
-                  <Text style={{ color: palette.blue, fontSize: 18, fontWeight: "600" }}>+</Text>
+                  <Text
+                    style={{
+                      color: routineMode === "saved" ? palette.inkText : palette.sub,
+                      fontSize: 12,
+                      fontWeight: "600",
+                    }}
+                  >
+                    Saved ({appState.hevyRoutines.length})
+                  </Text>
                 </Pressable>
-              </View>
+              )}
 
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 12 }}
-              >
-                {VISUAL_MUSCLE_GROUPS.map((mg) => {
-                  const isSel = selectedMuscles.includes(mg.key);
-                  return (
-                    <Pressable
-                      key={mg.key}
-                      onPress={() => handleToggleMuscle(mg.key)}
-                      style={{ alignItems: "center", gap: 5, width: 66 }}
+              {FOCUS_TAGS.map((ft) => {
+                const active = routineMode === "builder" && focusKey === ft.key;
+                return (
+                  <Pressable
+                    key={ft.key}
+                    onPress={() => {
+                      setRoutineMode("builder");
+                      setFocusKey(ft.key);
+                      setBuilderRows(buildRowsForFocus(ft.key, phase, durationMin));
+                    }}
+                    style={{
+                      paddingHorizontal: 11,
+                      paddingVertical: 6,
+                      borderRadius: 7,
+                      borderWidth: 1,
+                      borderColor: active ? palette.ink : palette.border,
+                      backgroundColor: active ? palette.ink : palette.card,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: active ? palette.inkText : palette.sub,
+                        fontSize: 12,
+                        fontWeight: "600",
+                      }}
                     >
-                      <View
-                        style={{
-                          width: 56,
-                          height: 56,
-                          borderRadius: 999,
-                          backgroundColor: isSel ? palette.blueBg : palette.tile,
-                          borderWidth: 2,
-                          borderColor: isSel ? palette.blue : "transparent",
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <MuscleIconNative muscle={mg.key} size={40} />
-                      </View>
-                      <Text
-                        numberOfLines={1}
-                        style={{
-                          color: isSel ? palette.blue : palette.sub,
-                          fontSize: 12,
-                          fontWeight: "600",
-                        }}
-                      >
-                        {mg.label}
-                      </Text>
-                      <View
-                        style={{
-                          backgroundColor: palette.greenBg,
-                          paddingHorizontal: 7,
-                          paddingVertical: 2,
-                          borderRadius: 999,
-                        }}
-                      >
-                        <Text style={{ color: palette.green, fontSize: 10, fontWeight: "700" }}>
-                          {muscleSetCounts[mg.key]}s
-                        </Text>
-                      </View>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            </View>
+                      {ft.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
 
-            {/* Clean Exercise List Card */}
+            {/* Equipment-Coded Routine Card */}
             <View
               style={{
                 backgroundColor: palette.card,
-                borderRadius: 18,
-                padding: 15,
+                borderRadius: 12,
+                padding: 14,
                 borderWidth: 1,
                 borderColor: palette.border,
                 gap: 10,
@@ -1025,20 +820,30 @@ function CutBulkMobileScreen() {
                   justifyContent: "space-between",
                 }}
               >
-                <Text style={{ color: palette.text, fontSize: 15, fontWeight: "700" }}>
-                  {displayedExercises.length} Exercises
-                </Text>
+                <View>
+                  <Text style={{ color: palette.text, fontSize: 15, fontWeight: "700" }}>
+                    {routineMode === "saved" && activeSavedRoutine
+                      ? activeSavedRoutine.title
+                      : FOCUS_TAGS.find((t) => t.key === focusKey)?.label ?? "Split"}
+                  </Text>
+                  <Text style={{ color: palette.muted, fontSize: 12, marginTop: 1 }}>
+                    {totalSets} sets · ~{durationMin}m ·{" "}
+                    {phase === "cut" ? "Cut MEV" : phase === "lean_bulk" ? "Bulk MAV" : "Maintain"}
+                  </Text>
+                </View>
                 <Pressable
                   onPress={() => setShowAddExercise((v) => !v)}
                   style={{
-                    backgroundColor: palette.subtle,
-                    paddingHorizontal: 11,
+                    borderWidth: 1,
+                    borderColor: palette.border,
+                    backgroundColor: palette.card,
+                    paddingHorizontal: 10,
                     paddingVertical: 5,
-                    borderRadius: 999,
+                    borderRadius: 7,
                   }}
                 >
                   <Text style={{ color: palette.text, fontSize: 12, fontWeight: "600" }}>
-                    + Add
+                    + Movement
                   </Text>
                 </Pressable>
               </View>
@@ -1047,7 +852,7 @@ function CutBulkMobileScreen() {
                 <View
                   style={{
                     backgroundColor: palette.subtle,
-                    borderRadius: 12,
+                    borderRadius: 8,
                     padding: 10,
                     gap: 8,
                   }}
@@ -1055,14 +860,14 @@ function CutBulkMobileScreen() {
                   <TextInput
                     value={exerciseSearch}
                     onChangeText={setExerciseSearch}
-                    placeholder="Search Hevy exercises..."
+                    placeholder="Search Hevy catalog..."
                     placeholderTextColor={palette.muted}
                     style={{
                       backgroundColor: palette.card,
                       color: palette.text,
-                      borderRadius: 9,
+                      borderRadius: 7,
                       paddingHorizontal: 10,
-                      paddingVertical: 8,
+                      paddingVertical: 7,
                       fontSize: 13,
                     }}
                   />
@@ -1086,13 +891,13 @@ function CutBulkMobileScreen() {
                       style={{
                         flexDirection: "row",
                         justifyContent: "space-between",
-                        paddingVertical: 6,
+                        paddingVertical: 5,
                       }}
                     >
                       <Text style={{ color: palette.text, fontSize: 13, fontWeight: "500" }}>
                         {tpl.title}
                       </Text>
-                      <Text style={{ color: palette.blue, fontSize: 13, fontWeight: "700" }}>
+                      <Text style={{ color: palette.text, fontSize: 13, fontWeight: "700" }}>
                         +
                       </Text>
                     </Pressable>
@@ -1101,26 +906,24 @@ function CutBulkMobileScreen() {
               )}
 
               {displayedExercises.map((ex, idx) => {
-                const vm = mapHevyMuscleToVisual(
-                  CURATED_HEVY_TEMPLATES_BY_ID[ex.templateId]?.primary_muscle_group
-                );
+                const eqKind = detectEquipment(ex.title);
                 return (
                   <View
                     key={`${ex.templateId}_${idx}`}
                     style={{
                       flexDirection: "row",
                       alignItems: "center",
-                      gap: 11,
-                      paddingVertical: 6,
+                      gap: 10,
+                      paddingVertical: 7,
                       borderBottomWidth: idx === displayedExercises.length - 1 ? 0 : 1,
                       borderBottomColor: palette.border,
                     }}
                   >
                     <View
                       style={{
-                        width: 44,
-                        height: 44,
-                        borderRadius: 11,
+                        width: 36,
+                        height: 36,
+                        borderRadius: 8,
                         backgroundColor: palette.tile,
                         borderWidth: 1,
                         borderColor: palette.border,
@@ -1128,7 +931,7 @@ function CutBulkMobileScreen() {
                         justifyContent: "center",
                       }}
                     >
-                      <MuscleIconNative muscle={vm} size={34} />
+                      <EquipmentGlyphNative kind={eqKind} color={palette.sub} size={17} />
                     </View>
 
                     <View style={{ flex: 1 }}>
@@ -1138,9 +941,25 @@ function CutBulkMobileScreen() {
                       >
                         {ex.title}
                       </Text>
-                      <Text style={{ color: palette.muted, fontSize: 12, marginTop: 1 }}>
-                        {ex.sets} Set{ex.sets > 1 ? "s" : ""} · {ex.repStart}–{ex.repEnd} reps
-                      </Text>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
+                        <View style={{ flexDirection: "row", gap: 3 }}>
+                          {Array.from({ length: ex.sets }).map((_, pi) => (
+                            <View
+                              key={pi}
+                              style={{
+                                width: 6,
+                                height: 6,
+                                borderRadius: 2,
+                                backgroundColor:
+                                  phase === "lean_bulk" ? palette.bulkAccent : palette.cutAccent,
+                              }}
+                            />
+                          ))}
+                        </View>
+                        <Text style={{ color: palette.muted, fontSize: 12 }}>
+                          {ex.sets} × {ex.repStart}–{ex.repEnd}
+                        </Text>
+                      </View>
                     </View>
 
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
@@ -1155,7 +974,9 @@ function CutBulkMobileScreen() {
                         style={{
                           width: 26,
                           height: 26,
-                          borderRadius: 7,
+                          borderRadius: 6,
+                          borderWidth: 1,
+                          borderColor: palette.border,
                           backgroundColor: palette.subtle,
                           alignItems: "center",
                           justifyContent: "center",
@@ -1174,7 +995,9 @@ function CutBulkMobileScreen() {
                         style={{
                           width: 26,
                           height: 26,
-                          borderRadius: 7,
+                          borderRadius: 6,
+                          borderWidth: 1,
+                          borderColor: palette.border,
                           backgroundColor: palette.subtle,
                           alignItems: "center",
                           justifyContent: "center",
@@ -1187,7 +1010,9 @@ function CutBulkMobileScreen() {
                         style={{
                           width: 26,
                           height: 26,
-                          borderRadius: 7,
+                          borderRadius: 6,
+                          borderWidth: 1,
+                          borderColor: palette.border,
                           backgroundColor: palette.subtle,
                           alignItems: "center",
                           justifyContent: "center",
@@ -1202,13 +1027,15 @@ function CutBulkMobileScreen() {
                         style={{
                           width: 26,
                           height: 26,
-                          borderRadius: 7,
+                          borderRadius: 6,
+                          borderWidth: 1,
+                          borderColor: palette.border,
                           backgroundColor: palette.subtle,
                           alignItems: "center",
                           justifyContent: "center",
                         }}
                       >
-                        <Text style={{ color: palette.sub, fontSize: 12 }}>✕</Text>
+                        <Text style={{ color: palette.sub, fontSize: 11 }}>✕</Text>
                       </Pressable>
                     </View>
                   </View>
@@ -1218,27 +1045,27 @@ function CutBulkMobileScreen() {
               <Pressable
                 onPress={handleSaveRoutine}
                 style={{
-                  marginTop: 6,
-                  backgroundColor: palette.blue,
-                  paddingVertical: 13,
-                  borderRadius: 999,
+                  marginTop: 4,
+                  backgroundColor: palette.ink,
+                  paddingVertical: 12,
+                  borderRadius: 9,
                   alignItems: "center",
                 }}
               >
-                <Text style={{ color: "#FFFFFF", fontSize: 15, fontWeight: "700" }}>
+                <Text style={{ color: palette.inkText, fontSize: 14, fontWeight: "700" }}>
                   Save Routine
                 </Text>
               </Pressable>
             </View>
           </>
-        ) : (
+        ) : activeTab === "meals" ? (
           <>
-            {/* TODAY TAB: Clean Calorie Ring + 3 Slim Bars */}
+            {/* MEALS TAB: Editorial Energy Header + 3-Tile Macro Grid */}
             <View
               style={{
                 backgroundColor: palette.card,
-                borderRadius: 18,
-                padding: 16,
+                borderRadius: 12,
+                padding: 15,
                 borderWidth: 1,
                 borderColor: palette.border,
                 gap: 12,
@@ -1248,105 +1075,84 @@ function CutBulkMobileScreen() {
                 style={{
                   flexDirection: "row",
                   justifyContent: "space-between",
-                  alignItems: "center",
+                  alignItems: "flex-end",
                 }}
               >
-                <Text style={{ color: palette.text, fontSize: 15, fontWeight: "700" }}>
-                  Macros
-                </Text>
-                <Text style={{ color: palette.muted, fontSize: 12 }}>
-                  {phase === "cut" ? "Cut" : phase === "lean_bulk" ? "Bulk" : "Maintain"}
+                <View>
+                  <Text style={{ color: palette.muted, fontSize: 12 }}>Daily Intake</Text>
+                  <Text style={{ color: palette.text, fontSize: 25, fontWeight: "700" }}>
+                    {Math.round(consumed.calories)}{" "}
+                    <Text style={{ color: palette.muted, fontSize: 14, fontWeight: "500" }}>
+                      / {fuel.netTargetKcal} kcal
+                    </Text>
+                  </Text>
+                </View>
+                <Text style={{ color: palette.text, fontSize: 13, fontWeight: "600" }}>
+                  {remainingKcal} left
                 </Text>
               </View>
 
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
-                <View style={{ width: 98, height: 98, alignItems: "center", justifyContent: "center" }}>
-                  <Svg width={98} height={98} viewBox="0 0 98 98">
-                    <Circle
-                      cx="49"
-                      cy="49"
-                      r={ringRadius}
-                      stroke={palette.subtle}
-                      strokeWidth={8.5}
-                      fill="none"
-                    />
-                    <Circle
-                      cx="49"
-                      cy="49"
-                      r={ringRadius}
-                      stroke={palette.blue}
-                      strokeWidth={8.5}
-                      strokeLinecap="round"
-                      strokeDasharray={`${ringCirc} ${ringCirc}`}
-                      strokeDashoffset={ringOffset}
-                      rotation="-90"
-                      origin="49, 49"
-                      fill="none"
-                    />
-                  </Svg>
-                  <View style={{ position: "absolute", alignItems: "center" }}>
-                    <Text style={{ color: palette.text, fontSize: 17, fontWeight: "700" }}>
-                      {Math.round(consumed.calories)}
-                    </Text>
-                    <Text style={{ color: palette.muted, fontSize: 10 }}>
-                      / {fuel.netTargetKcal}
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={{ flex: 1, gap: 9 }}>
-                  {[
-                    {
-                      label: "Protein",
-                      val: Math.round(consumed.proteinG),
-                      target: Math.round(fuel.targets.proteinG),
-                      color: palette.protein,
-                    },
-                    {
-                      label: "Carbs",
-                      val: Math.round(consumed.carbsG),
-                      target: Math.round(fuel.targets.carbsG),
-                      color: palette.carbs,
-                    },
-                    {
-                      label: "Fat",
-                      val: Math.round(consumed.fatG),
-                      target: Math.round(fuel.targets.fatG),
-                      color: palette.fat,
-                    },
-                  ].map((m) => {
-                    const pct = Math.min(100, Math.round((m.val / Math.max(1, m.target)) * 100));
-                    return (
-                      <View key={m.label} style={{ gap: 3 }}>
-                        <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                          <Text style={{ color: palette.text, fontSize: 12, fontWeight: "600" }}>
-                            {m.label}
-                          </Text>
-                          <Text style={{ color: palette.muted, fontSize: 12 }}>
-                            {m.val} / {m.target}g
-                          </Text>
-                        </View>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                {[
+                  {
+                    label: "Protein",
+                    val: Math.round(consumed.proteinG),
+                    target: Math.round(fuel.targets.proteinG),
+                    color: palette.protein,
+                  },
+                  {
+                    label: "Carbs",
+                    val: Math.round(consumed.carbsG),
+                    target: Math.round(fuel.targets.carbsG),
+                    color: palette.carbs,
+                  },
+                  {
+                    label: "Fat",
+                    val: Math.round(consumed.fatG),
+                    target: Math.round(fuel.targets.fatG),
+                    color: palette.fat,
+                  },
+                ].map((m) => {
+                  const pct = Math.min(100, Math.round((m.val / Math.max(1, m.target)) * 100));
+                  return (
+                    <View
+                      key={m.label}
+                      style={{
+                        flex: 1,
+                        backgroundColor: palette.tile,
+                        borderWidth: 1,
+                        borderColor: palette.border,
+                        borderRadius: 8,
+                        padding: 9,
+                        gap: 4,
+                      }}
+                    >
+                      <Text style={{ color: palette.muted, fontSize: 11 }}>{m.label}</Text>
+                      <Text style={{ color: palette.text, fontSize: 13, fontWeight: "700" }}>
+                        {m.val}
+                        <Text style={{ color: palette.muted, fontWeight: "500" }}>
+                          /{m.target}g
+                        </Text>
+                      </Text>
+                      <View
+                        style={{
+                          height: 4,
+                          borderRadius: 2,
+                          backgroundColor: palette.border,
+                          overflow: "hidden",
+                        }}
+                      >
                         <View
                           style={{
-                            height: 6,
-                            borderRadius: 999,
-                            backgroundColor: palette.subtle,
-                            overflow: "hidden",
+                            width: `${pct}%`,
+                            height: "100%",
+                            backgroundColor: m.color,
                           }}
-                        >
-                          <View
-                            style={{
-                              width: `${pct}%`,
-                              height: "100%",
-                              backgroundColor: m.color,
-                              borderRadius: 999,
-                            }}
-                          />
-                        </View>
+                        />
                       </View>
-                    );
-                  })}
-                </View>
+                    </View>
+                  );
+                })}
               </View>
             </View>
 
@@ -1354,8 +1160,8 @@ function CutBulkMobileScreen() {
             <View
               style={{
                 backgroundColor: palette.card,
-                borderRadius: 18,
-                padding: 16,
+                borderRadius: 12,
+                padding: 15,
                 borderWidth: 1,
                 borderColor: palette.border,
                 gap: 10,
@@ -1377,10 +1183,11 @@ function CutBulkMobileScreen() {
                       setFoodComposer((m) => (m === "search" ? "none" : "search"))
                     }
                     style={{
-                      backgroundColor: palette.subtle,
-                      paddingHorizontal: 12,
-                      paddingVertical: 6,
-                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: palette.border,
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: 7,
                     }}
                   >
                     <Text style={{ color: palette.text, fontSize: 12, fontWeight: "600" }}>
@@ -1392,10 +1199,11 @@ function CutBulkMobileScreen() {
                       setFoodComposer((m) => (m === "custom" ? "none" : "custom"))
                     }
                     style={{
-                      backgroundColor: palette.subtle,
-                      paddingHorizontal: 12,
-                      paddingVertical: 6,
-                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: palette.border,
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: 7,
                     }}
                   >
                     <Text style={{ color: palette.text, fontSize: 12, fontWeight: "600" }}>
@@ -1409,7 +1217,7 @@ function CutBulkMobileScreen() {
                 <View
                   style={{
                     backgroundColor: palette.subtle,
-                    borderRadius: 12,
+                    borderRadius: 8,
                     padding: 10,
                     gap: 8,
                   }}
@@ -1422,9 +1230,9 @@ function CutBulkMobileScreen() {
                     style={{
                       backgroundColor: palette.card,
                       color: palette.text,
-                      borderRadius: 9,
+                      borderRadius: 7,
                       paddingHorizontal: 10,
-                      paddingVertical: 8,
+                      paddingVertical: 7,
                       fontSize: 13,
                     }}
                   />
@@ -1437,7 +1245,7 @@ function CutBulkMobileScreen() {
                         style={{
                           flexDirection: "row",
                           justifyContent: "space-between",
-                          paddingVertical: 6,
+                          paddingVertical: 5,
                         }}
                       >
                         <Text style={{ color: palette.text, fontSize: 13, fontWeight: "500" }}>
@@ -1456,7 +1264,7 @@ function CutBulkMobileScreen() {
                 <View
                   style={{
                     backgroundColor: palette.subtle,
-                    borderRadius: 12,
+                    borderRadius: 8,
                     padding: 10,
                     gap: 8,
                   }}
@@ -1469,9 +1277,9 @@ function CutBulkMobileScreen() {
                     style={{
                       backgroundColor: palette.card,
                       color: palette.text,
-                      borderRadius: 9,
+                      borderRadius: 7,
                       paddingHorizontal: 10,
-                      paddingVertical: 8,
+                      paddingVertical: 7,
                       fontSize: 13,
                     }}
                   />
@@ -1493,9 +1301,9 @@ function CutBulkMobileScreen() {
                           flex: 1,
                           backgroundColor: palette.card,
                           color: palette.text,
-                          borderRadius: 9,
+                          borderRadius: 7,
                           paddingHorizontal: 8,
-                          paddingVertical: 7,
+                          paddingVertical: 6,
                           fontSize: 13,
                         }}
                       />
@@ -1504,13 +1312,13 @@ function CutBulkMobileScreen() {
                   <Pressable
                     onPress={handleAddCustomMeal}
                     style={{
-                      backgroundColor: palette.blue,
+                      backgroundColor: palette.ink,
                       paddingVertical: 9,
-                      borderRadius: 999,
+                      borderRadius: 8,
                       alignItems: "center",
                     }}
                   >
-                    <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "700" }}>
+                    <Text style={{ color: palette.inkText, fontSize: 13, fontWeight: "700" }}>
                       Add Meal
                     </Text>
                   </Pressable>
@@ -1518,7 +1326,7 @@ function CutBulkMobileScreen() {
               )}
 
               {todayMeals.length === 0 ? (
-                <Text style={{ color: palette.muted, fontSize: 13, paddingVertical: 4 }}>
+                <Text style={{ color: palette.muted, fontSize: 13 }}>
                   No meals logged today.
                 </Text>
               ) : (
@@ -1555,7 +1363,7 @@ function CutBulkMobileScreen() {
                         style={{
                           width: 26,
                           height: 26,
-                          borderRadius: 7,
+                          borderRadius: 6,
                           backgroundColor: palette.subtle,
                           alignItems: "center",
                           justifyContent: "center",
@@ -1568,7 +1376,7 @@ function CutBulkMobileScreen() {
                         style={{
                           width: 26,
                           height: 26,
-                          borderRadius: 7,
+                          borderRadius: 6,
                           backgroundColor: palette.subtle,
                           alignItems: "center",
                           justifyContent: "center",
@@ -1586,26 +1394,28 @@ function CutBulkMobileScreen() {
                         style={{
                           width: 26,
                           height: 26,
-                          borderRadius: 7,
+                          borderRadius: 6,
                           backgroundColor: palette.subtle,
                           alignItems: "center",
                           justifyContent: "center",
                         }}
                       >
-                        <Text style={{ color: palette.sub, fontSize: 12 }}>✕</Text>
+                        <Text style={{ color: palette.sub, fontSize: 11 }}>✕</Text>
                       </Pressable>
                     </View>
                   </View>
                 ))
               )}
             </View>
-
-            {/* Weight & Expenditure Sparkline Card */}
+          </>
+        ) : (
+          <>
+            {/* WEIGHT TAB: Scale & Expenditure Strip */}
             <View
               style={{
                 backgroundColor: palette.card,
-                borderRadius: 18,
-                padding: 16,
+                borderRadius: 12,
+                padding: 15,
                 borderWidth: 1,
                 borderColor: palette.border,
                 gap: 10,
@@ -1613,33 +1423,27 @@ function CutBulkMobileScreen() {
             >
               <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
                 <Text style={{ color: palette.text, fontSize: 15, fontWeight: "700" }}>
-                  Weight
+                  Scale & Expenditure
                 </Text>
                 <Text style={{ color: palette.muted, fontSize: 12 }}>
                   {appState.scaleEntries.length > 0
                     ? `${formatWeight(tdee.currentTrendWeightKg, unit)} · `
                     : ""}
-                  {Math.round(tdee.estimatedTdeeKcal)} kcal TDEE
+                  ~{Math.round(tdee.estimatedTdeeKcal)} kcal/d
                 </Text>
               </View>
 
-              {appState.scaleEntries.length >= 2 ? (
-                <Svg width="100%" height={68} viewBox="0 0 300 68">
+              {appState.scaleEntries.length >= 2 && (
+                <Svg width="100%" height={60} viewBox="0 0 300 60">
                   <Polyline
                     points={sparkPoints}
                     fill="none"
-                    stroke={palette.blue}
-                    strokeWidth={2.5}
+                    stroke={palette.text}
+                    strokeWidth={2}
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
                 </Svg>
-              ) : (
-                <Text style={{ color: palette.muted, fontSize: 12 }}>
-                  {appState.scaleEntries.length === 0
-                    ? "Log your weight to track trend and adaptive TDEE."
-                    : "Log 1 more weigh-in to plot your trend line."}
-                </Text>
               )}
 
               <View style={{ flexDirection: "row", gap: 8 }}>
@@ -1647,29 +1451,31 @@ function CutBulkMobileScreen() {
                   value={weightInput}
                   onChangeText={setWeightInput}
                   keyboardType="decimal-pad"
-                  placeholder={`Weight (${unit})`}
+                  placeholder={`Current weight (${unit})`}
                   placeholderTextColor={palette.muted}
                   style={{
                     flex: 1,
                     backgroundColor: palette.subtle,
                     color: palette.text,
-                    borderRadius: 10,
-                    paddingHorizontal: 12,
+                    borderRadius: 7,
+                    paddingHorizontal: 11,
                     paddingVertical: 8,
-                    fontSize: 14,
+                    fontSize: 13,
                   }}
                 />
                 <Pressable
                   onPress={handleSaveWeight}
                   style={{
-                    backgroundColor: palette.blue,
-                    paddingHorizontal: 16,
-                    borderRadius: 999,
+                    borderWidth: 1,
+                    borderColor: palette.border,
+                    backgroundColor: palette.card,
+                    paddingHorizontal: 14,
+                    borderRadius: 7,
                     alignItems: "center",
                     justifyContent: "center",
                   }}
                 >
-                  <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "700" }}>
+                  <Text style={{ color: palette.text, fontSize: 13, fontWeight: "600" }}>
                     Log
                   </Text>
                 </Pressable>
@@ -1679,127 +1485,7 @@ function CutBulkMobileScreen() {
         )}
       </ScrollView>
 
-      {/* Full 3x3 Muscle Groups Modal (Lyfta Image 7 Style) */}
-      <Modal
-        visible={showMuscleModal}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setShowMuscleModal(false)}
-      >
-        <View
-          style={{
-            flex: 1,
-            backgroundColor: "rgba(10,12,16,0.45)",
-            justifyContent: "flex-end",
-          }}
-        >
-          <View
-            style={{
-              backgroundColor: palette.card,
-              borderTopLeftRadius: 24,
-              borderTopRightRadius: 24,
-              padding: 20,
-              paddingBottom: 24 + bottomSafePadding,
-              gap: 16,
-            }}
-          >
-            <View
-              style={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                alignItems: "center",
-              }}
-            >
-              <View>
-                <Text style={{ color: palette.text, fontSize: 20, fontWeight: "700" }}>
-                  Muscle Groups
-                </Text>
-                <Text style={{ color: palette.muted, fontSize: 13, marginTop: 2 }}>
-                  Select which muscle groups to target
-                </Text>
-              </View>
-              <Pressable
-                onPress={() => setShowMuscleModal(false)}
-                style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 999,
-                  backgroundColor: palette.subtle,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <Text style={{ color: palette.sub, fontSize: 15 }}>✕</Text>
-              </Pressable>
-            </View>
-
-            <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 14 }}>
-              {VISUAL_MUSCLE_GROUPS.map((mg) => {
-                const isSel = selectedMuscles.includes(mg.key);
-                return (
-                  <Pressable
-                    key={mg.key}
-                    onPress={() => handleToggleMuscle(mg.key)}
-                    style={{ width: "33.33%", alignItems: "center", gap: 5 }}
-                  >
-                    <View
-                      style={{
-                        width: 66,
-                        height: 66,
-                        borderRadius: 999,
-                        backgroundColor: isSel ? palette.blueBg : palette.tile,
-                        borderWidth: 2,
-                        borderColor: isSel ? palette.blue : "transparent",
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                    >
-                      <MuscleIconNative muscle={mg.key} size={46} />
-                    </View>
-                    <Text
-                      style={{
-                        color: isSel ? palette.blue : palette.text,
-                        fontSize: 13,
-                        fontWeight: "600",
-                      }}
-                    >
-                      {mg.label}
-                    </Text>
-                    <View
-                      style={{
-                        backgroundColor: palette.greenBg,
-                        paddingHorizontal: 9,
-                        paddingVertical: 2,
-                        borderRadius: 999,
-                      }}
-                    >
-                      <Text style={{ color: palette.green, fontSize: 11, fontWeight: "700" }}>
-                        {muscleSetCounts[mg.key]}s
-                      </Text>
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <Pressable
-              onPress={() => setShowMuscleModal(false)}
-              style={{
-                backgroundColor: palette.blue,
-                paddingVertical: 13,
-                borderRadius: 999,
-                alignItems: "center",
-              }}
-            >
-              <Text style={{ color: "#FFFFFF", fontSize: 15, fontWeight: "700" }}>
-                Done
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Minimal Settings Sheet */}
+      {/* Preferences Sheet */}
       <Modal
         visible={showSettingsModal}
         transparent
@@ -1809,18 +1495,18 @@ function CutBulkMobileScreen() {
         <View
           style={{
             flex: 1,
-            backgroundColor: "rgba(10,12,16,0.45)",
+            backgroundColor: "rgba(10,10,12,0.45)",
             justifyContent: "flex-end",
           }}
         >
           <View
             style={{
               backgroundColor: palette.card,
-              borderTopLeftRadius: 24,
-              borderTopRightRadius: 24,
-              padding: 20,
-              paddingBottom: 24 + bottomSafePadding,
-              gap: 16,
+              borderTopLeftRadius: 18,
+              borderTopRightRadius: 18,
+              padding: 18,
+              paddingBottom: 22 + bottomSafePadding,
+              gap: 14,
             }}
           >
             <View
@@ -1830,66 +1516,114 @@ function CutBulkMobileScreen() {
                 alignItems: "center",
               }}
             >
-              <Text style={{ color: palette.text, fontSize: 18, fontWeight: "700" }}>
+              <Text style={{ color: palette.text, fontSize: 16, fontWeight: "700" }}>
                 Settings
               </Text>
               <Pressable
                 onPress={() => setShowSettingsModal(false)}
                 style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 999,
+                  width: 30,
+                  height: 30,
+                  borderRadius: 7,
                   backgroundColor: palette.subtle,
                   alignItems: "center",
                   justifyContent: "center",
                 }}
               >
-                <Text style={{ color: palette.sub, fontSize: 14 }}>✕</Text>
+                <Text style={{ color: palette.sub, fontSize: 13 }}>✕</Text>
               </Pressable>
             </View>
 
-            <View style={{ gap: 8 }}>
-              <Text style={{ color: palette.muted, fontSize: 12 }}>Goal</Text>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                {(
-                  [
-                    ["cut", "Cut"],
-                    ["recomp", "Maintain"],
-                    ["lean_bulk", "Bulk"],
-                  ] as const
-                ).map(([pId, label]) => (
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <Text style={{ color: palette.text, fontSize: 14, fontWeight: "600" }}>
+                Hevy Account
+              </Text>
+              <Pressable
+                onPress={() =>
+                  void Linking.openURL(`${PRODUCTION_WEB_ORIGIN}/api/hevy/oauth/start`)
+                }
+                style={{
+                  borderWidth: 1,
+                  borderColor: palette.hevyLink,
+                  paddingHorizontal: 12,
+                  paddingVertical: 6,
+                  borderRadius: 7,
+                }}
+              >
+                <Text style={{ color: palette.hevyLink, fontSize: 12, fontWeight: "600" }}>
+                  Connect Hevy
+                </Text>
+              </Pressable>
+            </View>
+
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <Text style={{ color: palette.text, fontSize: 14, fontWeight: "600" }}>
+                Appearance
+              </Text>
+              <Pressable
+                onPress={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+                style={{
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                  backgroundColor: palette.subtle,
+                  paddingHorizontal: 12,
+                  paddingVertical: 6,
+                  borderRadius: 7,
+                }}
+              >
+                <Text style={{ color: palette.text, fontSize: 12, fontWeight: "600" }}>
+                  {isDark ? "☀ Light Mode" : "☾ Dark Mode"}
+                </Text>
+              </Pressable>
+            </View>
+
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <Text style={{ color: palette.text, fontSize: 14, fontWeight: "600" }}>
+                Session Length
+              </Text>
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                {([45, 60, 75] as const).map((m) => (
                   <Pressable
-                    key={pId}
+                    key={m}
                     onPress={() => {
-                      commitState((prev) => ({
-                        ...prev,
-                        phaseConfig: {
-                          ...prev.phaseConfig,
-                          phaseType: pId,
-                          targetWeeklyRatePctBW:
-                            pId === "cut" ? -0.5 : pId === "lean_bulk" ? 0.25 : 0,
-                        },
-                      }));
-                      setBuilderRows(buildExercisesForMuscles(selectedMuscles, pId, durationMin));
+                      setDurationMin(m);
+                      setBuilderRows(buildRowsForFocus(focusKey, phase, m));
                     }}
                     style={{
-                      flex: 1,
-                      paddingVertical: 9,
-                      borderRadius: 999,
+                      paddingHorizontal: 11,
+                      paddingVertical: 6,
+                      borderRadius: 7,
                       borderWidth: 1,
-                      borderColor: phase === pId ? palette.blue : palette.border,
-                      backgroundColor: phase === pId ? palette.blueBg : palette.subtle,
-                      alignItems: "center",
+                      borderColor: durationMin === m ? palette.ink : palette.border,
+                      backgroundColor: durationMin === m ? palette.ink : palette.card,
                     }}
                   >
                     <Text
                       style={{
-                        color: phase === pId ? palette.blue : palette.sub,
-                        fontSize: 13,
+                        color: durationMin === m ? palette.inkText : palette.sub,
+                        fontSize: 12,
                         fontWeight: "600",
                       }}
                     >
-                      {label}
+                      {m}m
                     </Text>
                   </Pressable>
                 ))}
@@ -1906,7 +1640,7 @@ function CutBulkMobileScreen() {
               <Text style={{ color: palette.text, fontSize: 14, fontWeight: "600" }}>
                 Units
               </Text>
-              <View style={{ flexDirection: "row", gap: 8 }}>
+              <View style={{ flexDirection: "row", gap: 6 }}>
                 {(["kg", "lbs"] as const).map((u) => (
                   <Pressable
                     key={u}
@@ -1917,18 +1651,18 @@ function CutBulkMobileScreen() {
                       }))
                     }
                     style={{
-                      paddingHorizontal: 14,
-                      paddingVertical: 7,
-                      borderRadius: 999,
+                      paddingHorizontal: 12,
+                      paddingVertical: 6,
+                      borderRadius: 7,
                       borderWidth: 1,
-                      borderColor: unit === u ? palette.blue : palette.border,
-                      backgroundColor: unit === u ? palette.blueBg : palette.subtle,
+                      borderColor: unit === u ? palette.ink : palette.border,
+                      backgroundColor: unit === u ? palette.ink : palette.card,
                     }}
                   >
                     <Text
                       style={{
-                        color: unit === u ? palette.blue : palette.sub,
-                        fontSize: 13,
+                        color: unit === u ? palette.inkText : palette.sub,
+                        fontSize: 12,
                         fontWeight: "600",
                       }}
                     >
@@ -1946,7 +1680,7 @@ function CutBulkMobileScreen() {
                 alignItems: "center",
                 borderTopWidth: 1,
                 borderTopColor: palette.border,
-                paddingTop: 14,
+                paddingTop: 12,
               }}
             >
               <Pressable
@@ -1976,32 +1710,41 @@ function CutBulkMobileScreen() {
         </View>
       </Modal>
 
-      {/* Minimal 2-Tab Bottom Navigation Bar */}
+      {/* Floating Segmented 3-Tab Bottom Dock (Routines | Meals | Weight) */}
       <View
         style={{
           position: "absolute",
-          left: 0,
-          right: 0,
-          bottom: 0,
-          backgroundColor: palette.card,
-          borderTopWidth: 1,
-          borderTopColor: palette.border,
-          paddingTop: 8,
-          paddingBottom: bottomSafePadding,
+          bottom: bottomSafePadding,
+          alignSelf: "center",
           flexDirection: "row",
+          backgroundColor: palette.card,
+          borderWidth: 1,
+          borderColor: palette.border,
+          borderRadius: 11,
+          padding: 4,
+          gap: 4,
         }}
       >
         <Pressable
           onPress={() => setActiveTab("routines")}
-          style={{ flex: 1, alignItems: "center", gap: 3 }}
+          style={{
+            width: 100,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 5,
+            paddingVertical: 8,
+            borderRadius: 8,
+            backgroundColor: activeTab === "routines" ? palette.ink : "transparent",
+          }}
         >
-          <NavIconDumbbell
-            color={activeTab === "routines" ? palette.blue : palette.muted}
-            size={21}
+          <IconPlanNative
+            color={activeTab === "routines" ? palette.inkText : palette.muted}
+            size={14}
           />
           <Text
             style={{
-              color: activeTab === "routines" ? palette.blue : palette.muted,
+              color: activeTab === "routines" ? palette.inkText : palette.muted,
               fontSize: 12,
               fontWeight: "600",
             }}
@@ -2011,21 +1754,58 @@ function CutBulkMobileScreen() {
         </Pressable>
 
         <Pressable
-          onPress={() => setActiveTab("today")}
-          style={{ flex: 1, alignItems: "center", gap: 3 }}
+          onPress={() => setActiveTab("meals")}
+          style={{
+            width: 100,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 5,
+            paddingVertical: 8,
+            borderRadius: 8,
+            backgroundColor: activeTab === "meals" ? palette.ink : "transparent",
+          }}
         >
-          <NavIconFlame
-            color={activeTab === "today" ? palette.blue : palette.muted}
-            size={21}
+          <IconFuelNative
+            color={activeTab === "meals" ? palette.inkText : palette.muted}
+            size={14}
           />
           <Text
             style={{
-              color: activeTab === "today" ? palette.blue : palette.muted,
+              color: activeTab === "meals" ? palette.inkText : palette.muted,
               fontSize: 12,
               fontWeight: "600",
             }}
           >
-            Today
+            Meals
+          </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={() => setActiveTab("weight")}
+          style={{
+            width: 100,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 5,
+            paddingVertical: 8,
+            borderRadius: 8,
+            backgroundColor: activeTab === "weight" ? palette.ink : "transparent",
+          }}
+        >
+          <IconScaleNative
+            color={activeTab === "weight" ? palette.inkText : palette.muted}
+            size={14}
+          />
+          <Text
+            style={{
+              color: activeTab === "weight" ? palette.inkText : palette.muted,
+              fontSize: 12,
+              fontWeight: "600",
+            }}
+          >
+            Weight
           </Text>
         </Pressable>
       </View>

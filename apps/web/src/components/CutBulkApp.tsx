@@ -52,25 +52,24 @@ import {
 } from "@cutbulk/shared";
 import { createBrowserCutBulkStore } from "@cutbulk/storage";
 import {
+  detectEquipmentFromTitle,
+  EquipmentGlyph,
+  FOCUS_GROUPS,
   IconCamera,
-  IconDumbbell,
-  IconFlame,
   IconGear,
   IconMoon,
+  IconNutrition,
+  IconPlan,
   IconPlus,
   IconScale,
   IconSearch,
   IconSun,
   IconSwap,
-  IconSync,
   IconTrash,
-  mapHevyMuscleToVisual,
-  MuscleSilhouetteSvg,
-  VISUAL_MUSCLE_GROUPS,
-  type VisualMuscleKey,
-} from "./MuscleIcons";
+  type FocusGroupKey,
+} from "./CutBulkIcons";
 
-type ActiveTab = "routines" | "today";
+type ActiveTab = "routines" | "meals" | "weight";
 
 interface EditableExerciseRow {
   templateId: string;
@@ -211,19 +210,13 @@ export default function CutBulkApp() {
   const [hevySyncing, setHevySyncing] = useState(false);
   const [savingRoutine, setSavingRoutine] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [showMuscleModal, setShowMuscleModal] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Routine Builder state (Lyfta-style minimal controls)
+  // CutBulk Phase & Focus Split Builder state
   const [routineSource, setRoutineSource] = useState<"builder" | "hevy">("builder");
   const [daysPerWeek, setDaysPerWeek] = useState<3 | 4 | 5>(4);
   const [durationMin, setDurationMin] = useState<45 | 60 | 75>(60);
-  const [selectedMuscles, setSelectedMuscles] = useState<VisualMuscleKey[]>([
-    "chest",
-    "back",
-    "quadriceps",
-    "glutes",
-  ]);
+  const [focusKey, setFocusKey] = useState<"all" | FocusGroupKey>("all");
   const [selectedDayIdx, setSelectedDayIdx] = useState(0);
   const [showAddExercise, setShowAddExercise] = useState(false);
   const [exerciseSearch, setExerciseSearch] = useState("");
@@ -239,13 +232,13 @@ export default function CutBulkApp() {
       phaseType: "cut",
       daysPerWeek: 4,
       sessionCapMinutes: 60,
-      priorityMuscles: ["chest", "upper_back", "quadriceps", "glutes"],
+      priorityMuscles: ["chest", "upper_back"],
       verifiedCatalog: CURATED_HEVY_EXERCISE_CATALOG,
     });
     return plansToEditableDays(compiled.plans, CURATED_HEVY_TEMPLATES_BY_ID);
   });
 
-  // Today Nutrition & Weight state
+  // Nutrition & Weight state
   const [foodComposerMode, setFoodComposerMode] = useState<"none" | "search" | "custom" | "draft">(
     "none"
   );
@@ -261,7 +254,6 @@ export default function CutBulkApp() {
   const [customCarbs, setCustomCarbs] = useState("");
   const [customFat, setCustomFat] = useState("");
 
-  const [chartMetric, setChartMetric] = useState<"weight" | "tdee">("weight");
   const [weightInput, setWeightInput] = useState("");
   const [showWeightList, setShowWeightList] = useState(false);
 
@@ -272,7 +264,7 @@ export default function CutBulkApp() {
     setToast(msg);
     setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 2600);
+    }, 2500);
   }
 
   useEffect(() => {
@@ -285,8 +277,10 @@ export default function CutBulkApp() {
 
     const params = new URLSearchParams(window.location.search);
     const tab = params.get("tab");
-    if (tab === "today" || tab === "fuel_log" || tab === "phase_hub") {
-      setActiveTab("today");
+    if (tab === "meals" || tab === "today" || tab === "fuel_log") {
+      setActiveTab("meals");
+    } else if (tab === "weight" || tab === "phase_hub") {
+      setActiveTab("weight");
     } else if (tab === "routines" || tab === "routine_ai") {
       setActiveTab("routines");
     }
@@ -375,54 +369,64 @@ export default function CutBulkApp() {
     });
   }
 
-  function rebuildBuilderPlans(
+  function rebuildSplit(
     nextPhase: PhaseType,
     nextDays: 3 | 4 | 5,
     nextDur: 45 | 60 | 75,
-    nextMuscles: VisualMuscleKey[]
+    nextFocus: "all" | FocusGroupKey
   ) {
-    const hevyMuscles: HevyMuscleGroup[] = nextMuscles.flatMap(
-      (mk) => VISUAL_MUSCLE_GROUPS.find((g) => g.key === mk)?.hevyMuscles.slice(0, 1) ?? []
-    );
+    const focusEntry = FOCUS_GROUPS.find((g) => g.key === nextFocus);
+    const priority: HevyMuscleGroup[] = focusEntry
+      ? focusEntry.hevyMuscles.slice(0, 2)
+      : ["chest", "upper_back"];
+
     const compiled = compileDeterministicSplit({
       phaseType: nextPhase,
       daysPerWeek: nextDays,
       sessionCapMinutes: nextDur,
-      priorityMuscles: hevyMuscles.length ? hevyMuscles : ["chest", "upper_back"],
+      priorityMuscles: priority,
       verifiedCatalog: exerciseCatalog,
     });
-    const nextEditable = plansToEditableDays(compiled.plans, templatesById);
-    // Filter or prioritize selected muscles if 1-3 specific muscles are chosen
-    if (nextMuscles.length >= 1 && nextMuscles.length <= 3) {
-      const allowedSet = new Set<HevyMuscleGroup>(
-        nextMuscles.flatMap(
-          (mk) => VISUAL_MUSCLE_GROUPS.find((g) => g.key === mk)?.hevyMuscles ?? []
-        )
-      );
-      const matchingPool = exerciseCatalog.filter((t) =>
-        allowedSet.has(t.primary_muscle_group)
-      );
-      const targetSets = nextPhase === "cut" ? 3 : 4;
-      const customSingle: EditableDayPlan = {
-        id: "gen_custom_focus",
-        title: `${nextMuscles.map((m) => m[0].toUpperCase() + m.slice(1)).join(" & ")} (${nextPhase === "cut" ? "Cut" : "Bulk"})`,
-        exercises: matchingPool.slice(0, nextDur <= 45 ? 5 : 7).map((tpl) => ({
+    const splitDays = plansToEditableDays(compiled.plans, templatesById);
+
+    if (focusEntry) {
+      const allowed = new Set<HevyMuscleGroup>(focusEntry.hevyMuscles);
+      const pool = exerciseCatalog.filter((t) => allowed.has(t.primary_muscle_group));
+      const sets = nextPhase === "cut" ? 3 : 4;
+      const focusedSession: EditableDayPlan = {
+        id: `focus_${focusEntry.key}`,
+        title: `${focusEntry.label} · ${nextPhase === "cut" ? "Cut" : nextPhase === "lean_bulk" ? "Bulk" : "Maintain"}`,
+        exercises: pool.slice(0, nextDur <= 45 ? 5 : 6).map((tpl) => ({
           templateId: tpl.id,
           title: tpl.title,
-          sets: targetSets,
-          repStart: 8,
-          repEnd: 10,
+          sets,
+          repStart: nextPhase === "cut" ? 6 : 8,
+          repEnd: nextPhase === "cut" ? 8 : 12,
           restSeconds: 120,
         })),
       };
-      if (customSingle.exercises.length > 0) {
-        setBuilderDays([customSingle, ...nextEditable.slice(1)]);
+      if (focusedSession.exercises.length > 0) {
+        setBuilderDays([focusedSession]);
         setSelectedDayIdx(0);
         return;
       }
     }
-    setBuilderDays(nextEditable);
+
+    setBuilderDays(splitDays);
     setSelectedDayIdx(0);
+  }
+
+  function handleSelectPhase(nextPhase: PhaseType) {
+    commitState((prev) => ({
+      ...prev,
+      phaseConfig: {
+        ...prev.phaseConfig,
+        phaseType: nextPhase,
+        targetWeeklyRatePctBW:
+          nextPhase === "cut" ? -0.5 : nextPhase === "lean_bulk" ? 0.25 : 0,
+      },
+    }));
+    rebuildSplit(nextPhase, daysPerWeek, durationMin, focusKey);
   }
 
   async function handleHevySync(seedState?: CutBulkAppState) {
@@ -499,7 +503,6 @@ export default function CutBulkApp() {
   const unit = appState.profile.weightUnit;
   const phase = appState.phaseConfig.phaseType;
 
-  // Calculations from real state only
   const tdee = useMemo(
     () =>
       computeAdaptiveTdee({
@@ -537,7 +540,6 @@ export default function CutBulkApp() {
   );
   const consumed = useMemo(() => aggregateDailyNutrients(todayMeals), [todayMeals]);
 
-  // Real synced strength drop swaps (zero fake flags when no workout history exists)
   const swapByTemplateId = useMemo(() => {
     const entriesCount = Object.values(exerciseHistoryById).reduce(
       (acc, arr) => acc + arr.length,
@@ -567,9 +569,7 @@ export default function CutBulkApp() {
       templatesById,
     });
     const map = new Map<string, NextSessionExerciseSwap>();
-    for (const sw of forecast.suggestedSwaps) {
-      map.set(sw.fromTemplateId, sw);
-    }
+    for (const sw of forecast.suggestedSwaps) map.set(sw.fromTemplateId, sw);
     return map;
   }, [exerciseHistoryById, appState.hevyRoutines, appState.phaseConfig, tdee, consumed.proteinG, templatesById]);
 
@@ -581,27 +581,7 @@ export default function CutBulkApp() {
   }, [routineSource, appState.hevyRoutines, builderDays]);
 
   const currentDay = activeDays[Math.min(selectedDayIdx, Math.max(0, activeDays.length - 1))];
-
-  const muscleSetCounts = useMemo(() => {
-    const counts: Record<VisualMuscleKey, number> = {
-      chest: 0,
-      back: 0,
-      shoulders: 0,
-      quadriceps: 0,
-      hamstrings: 0,
-      glutes: 0,
-      biceps: 0,
-      triceps: 0,
-      abdominals: 0,
-    };
-    for (const d of activeDays) {
-      for (const ex of d.exercises) {
-        const vm = mapHevyMuscleToVisual(templatesById[ex.templateId]?.primary_muscle_group);
-        counts[vm] += ex.sets;
-      }
-    }
-    return counts;
-  }, [activeDays, templatesById]);
+  const totalSessionSets = (currentDay?.exercises ?? []).reduce((sum, e) => sum + e.sets, 0);
 
   function mutateCurrentDayExercises(
     fn: (list: EditableExerciseRow[]) => EditableExerciseRow[]
@@ -688,13 +668,13 @@ export default function CutBulkApp() {
 
     const curMuscle = templatesById[row.templateId]?.primary_muscle_group;
     const usedIds = new Set(currentDay.exercises.map((e) => e.templateId));
-    const candidates = exerciseCatalog.filter(
-      (t) => t.primary_muscle_group === curMuscle && !usedIds.has(t.id)
-    );
-    const fallback = exerciseCatalog.filter(
-      (t) => t.primary_muscle_group === curMuscle && t.id !== row.templateId
-    );
-    const pick = candidates[0] ?? fallback[0];
+    const pick =
+      exerciseCatalog.find(
+        (t) => t.primary_muscle_group === curMuscle && !usedIds.has(t.id)
+      ) ??
+      exerciseCatalog.find(
+        (t) => t.primary_muscle_group === curMuscle && t.id !== row.templateId
+      );
     if (!pick) return;
     mutateCurrentDayExercises((list) =>
       list.map((it, i) =>
@@ -778,11 +758,10 @@ export default function CutBulkApp() {
               : [...(json.syncedRoutines ?? []), ...prev.hevyRoutines],
           routineSnapshots: [...(json.createdSnapshots ?? []), ...prev.routineSnapshots],
         }));
-        showNotice("Saved to Hevy");
+        showNotice("Synced routine to Hevy");
         return;
       }
 
-      // Save locally into user's routine list
       const localId = currentDay.sourceHevyId ?? `local_rt_${Date.now()}`;
       const newRoutine: HevyRoutine = {
         id: localId,
@@ -814,7 +793,7 @@ export default function CutBulkApp() {
       });
       setRoutineSource("hevy");
       setSelectedDayIdx(0);
-      showNotice("Routine saved");
+      showNotice("Saved routine");
     } finally {
       setSavingRoutine(false);
     }
@@ -1050,13 +1029,6 @@ export default function CutBulkApp() {
     ).slice(0, 16);
   }, [foodQuery]);
 
-  // Calorie Ring math
-  const ringRadius = 42;
-  const ringCirc = 2 * Math.PI * ringRadius;
-  const kcalPct = Math.min(1, Math.max(0, consumed.calories / Math.max(1, fuel.netTargetKcal)));
-  const ringOffset = ringCirc * (1 - kcalPct);
-
-  // Sparkline points for real weigh-ins
   const sparkPoints = useMemo(() => {
     const entries = appState.scaleEntries.slice(-14);
     if (entries.length < 2) return "";
@@ -1066,214 +1038,132 @@ export default function CutBulkApp() {
     const span = Math.max(0.5, maxV - minV);
     return vals
       .map((v, idx) => {
-        const x = 16 + (idx / (vals.length - 1)) * 288;
-        const y = 62 - ((v - minV) / span) * 44;
+        const x = 12 + (idx / (vals.length - 1)) * 296;
+        const y = 54 - ((v - minV) / span) * 38;
         return `${round1(x)},${round1(y)}`;
       })
       .join(" ");
   }, [appState.scaleEntries, unit]);
 
+  const remainingKcal = Math.max(0, Math.round(fuel.netTargetKcal - consumed.calories));
+
   return (
     <div className="cb-app">
       {toast && <div className="cb-toast">{toast}</div>}
 
-      {/* Minimal Header */}
+      {/* Minimal Editorial Header — Only Brand + Single Settings Icon */}
       <header className="cb-header">
         <div className="cb-brand">
-          <span className="cb-logo-dot">
-            <IconDumbbell size={15} />
-          </span>
+          <span className="cb-mark">CB</span>
           <span>CutBulk</span>
         </div>
 
         <div className="cb-header-actions">
-          {hevyConnected ? (
-            <button
-              type="button"
-              className="cb-btn-pill"
-              onClick={() => void handleHevySync()}
-              disabled={hevySyncing}
-              title="Sync Hevy"
-            >
-              <span
-                style={{
-                  width: 7,
-                  height: 7,
-                  borderRadius: 99,
-                  background: "var(--shield-emerald)",
-                }}
-              />
-              <span>@{appState.profile.hevyUsername || "hevy"}</span>
-              <IconSync size={13} />
-            </button>
-          ) : (
-            <a href="/api/hevy/oauth/start" className="cb-btn-pill" data-primary="true">
-              Connect Hevy
-            </a>
-          )}
-
           <button
             type="button"
-            className="cb-icon-circle"
-            aria-label="Toggle theme"
-            onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
-          >
-            {theme === "light" ? <IconMoon size={16} /> : <IconSun size={16} />}
-          </button>
-
-          <button
-            type="button"
-            className="cb-icon-circle"
+            className="cb-icon-btn"
+            style={{ position: "relative" }}
             aria-label="Settings"
             onClick={() => setShowSettings(true)}
           >
             <IconGear size={16} />
+            {hevyConnected && (
+              <span
+                className="cb-dot"
+                style={{
+                  position: "absolute",
+                  top: 5,
+                  right: 5,
+                  background: "var(--ok-green)",
+                }}
+              />
+            )}
           </button>
         </div>
       </header>
 
+      {/* CutBulk Signature: Synchronized 3-Way Metabolic Phase Bar */}
+      <div className="cb-phase-bar" role="tablist" aria-label="Metabolic phase">
+        {(
+          [
+            ["cut", "Cut", "var(--phase-cut)"],
+            ["recomp", "Maintain", "var(--text-muted)"],
+            ["lean_bulk", "Bulk", "var(--phase-bulk)"],
+          ] as const
+        ).map(([pId, label, dotColor]) => (
+          <button
+            key={pId}
+            type="button"
+            className="cb-phase-seg"
+            data-active={phase === pId}
+            onClick={() => handleSelectPhase(pId)}
+          >
+            <span className="cb-dot" style={{ background: dotColor }} />
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
+
       {/* ===================================================================== */}
-      {/* TAB 1: ROUTINES (Lyfta-style Visual Muscle Selector & Workout List)   */}
+      {/* TAB 1: PLAN (Phase-Calibrated Split & Equipment-Coded Routine Table)  */}
       {/* ===================================================================== */}
       {activeTab === "routines" && (
         <>
-          {/* Compact Top Filter Chips */}
-          <div className="cb-chip-row">
+          {/* Rectangular Split & Focus Filter Tags */}
+          <div className="cb-tag-row">
             {appState.hevyRoutines.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  className="cb-chip"
-                  data-active={routineSource === "hevy"}
-                  onClick={() => {
-                    setRoutineSource("hevy");
-                    setSelectedDayIdx(0);
-                  }}
-                >
-                  My Routines ({appState.hevyRoutines.length})
-                </button>
-                <button
-                  type="button"
-                  className="cb-chip"
-                  data-active={routineSource === "builder"}
-                  onClick={() => {
-                    setRoutineSource("builder");
-                    setSelectedDayIdx(0);
-                  }}
-                >
-                  Generate
-                </button>
-              </>
+              <button
+                type="button"
+                className="cb-tag"
+                data-active={routineSource === "hevy"}
+                onClick={() => {
+                  setRoutineSource("hevy");
+                  setSelectedDayIdx(0);
+                }}
+              >
+                Hevy ({appState.hevyRoutines.length})
+              </button>
             )}
 
             <button
               type="button"
-              className="cb-chip"
-              data-active={phase === "cut"}
+              className="cb-tag"
+              data-active={routineSource === "builder" && focusKey === "all"}
               onClick={() => {
-                const nextPhase: PhaseType = phase === "cut" ? "lean_bulk" : "cut";
-                commitState((prev) => ({
-                  ...prev,
-                  phaseConfig: {
-                    ...prev.phaseConfig,
-                    phaseType: nextPhase,
-                    targetWeeklyRatePctBW: nextPhase === "cut" ? -0.5 : 0.25,
-                  },
-                }));
-                rebuildBuilderPlans(nextPhase, daysPerWeek, durationMin, selectedMuscles);
+                setRoutineSource("builder");
+                setFocusKey("all");
+                rebuildSplit(phase, daysPerWeek, durationMin, "all");
               }}
             >
-              {phase === "cut" ? "Cut ▾" : "Bulk ▾"}
+              {daysPerWeek}-Day Split
             </button>
 
-            {routineSource === "builder" && (
-              <>
-                <button
-                  type="button"
-                  className="cb-chip"
-                  onClick={() => {
-                    const nextDays: 3 | 4 | 5 =
-                      daysPerWeek === 3 ? 4 : daysPerWeek === 4 ? 5 : 3;
-                    setDaysPerWeek(nextDays);
-                    rebuildBuilderPlans(phase, nextDays, durationMin, selectedMuscles);
-                  }}
-                >
-                  {daysPerWeek} Days ▾
-                </button>
-
-                <button
-                  type="button"
-                  className="cb-chip"
-                  onClick={() => {
-                    const nextDur: 45 | 60 | 75 =
-                      durationMin === 45 ? 60 : durationMin === 60 ? 75 : 45;
-                    setDurationMin(nextDur);
-                    rebuildBuilderPlans(phase, daysPerWeek, nextDur, selectedMuscles);
-                  }}
-                >
-                  {durationMin} min ▾
-                </button>
-              </>
-            )}
+            {FOCUS_GROUPS.map((fg) => (
+              <button
+                key={fg.key}
+                type="button"
+                className="cb-tag"
+                data-active={routineSource === "builder" && focusKey === fg.key}
+                onClick={() => {
+                  setRoutineSource("builder");
+                  setFocusKey(fg.key);
+                  rebuildSplit(phase, daysPerWeek, durationMin, fg.key);
+                }}
+              >
+                {fg.label}
+              </button>
+            ))}
           </div>
 
-          {/* Target Muscles Card (Visual Anatomical Icons) */}
-          <section className="cb-card">
-            <div className="cb-row-between" style={{ marginBottom: 10 }}>
-              <h2 className="cb-section-title">Target muscles</h2>
-              <button
-                type="button"
-                className="cb-icon-circle"
-                style={{ width: 30, height: 30 }}
-                aria-label="Choose muscle groups"
-                onClick={() => setShowMuscleModal(true)}
-              >
-                <IconPlus size={15} />
-              </button>
-            </div>
-
-            <div className="cb-muscle-strip">
-              {VISUAL_MUSCLE_GROUPS.map((mg) => {
-                const isSelected = selectedMuscles.includes(mg.key);
-                const setsCount = muscleSetCounts[mg.key];
-                return (
-                  <button
-                    key={mg.key}
-                    type="button"
-                    className="cb-muscle-item"
-                    data-selected={isSelected}
-                    onClick={() => {
-                      const exists = selectedMuscles.includes(mg.key);
-                      const next = exists
-                        ? selectedMuscles.length > 1
-                          ? selectedMuscles.filter((k) => k !== mg.key)
-                          : selectedMuscles
-                        : [...selectedMuscles, mg.key];
-                      setSelectedMuscles(next);
-                      setRoutineSource("builder");
-                      rebuildBuilderPlans(phase, daysPerWeek, durationMin, next);
-                    }}
-                  >
-                    <div className="cb-muscle-avatar">
-                      <MuscleSilhouetteSvg muscle={mg.key} size={42} />
-                    </div>
-                    <span className="cb-muscle-name">{mg.label}</span>
-                    <span className="cb-muscle-badge">{setsCount}s</span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Workout / Routine Exercise List */}
+          {/* Routine Card */}
           <section className="cb-card">
             {activeDays.length > 1 && (
-              <div className="cb-chip-row" style={{ marginBottom: 12 }}>
+              <div className="cb-tag-row" style={{ marginBottom: 12 }}>
                 {activeDays.map((d, idx) => (
                   <button
                     key={d.id}
                     type="button"
-                    className="cb-chip"
+                    className="cb-tag"
                     data-active={idx === selectedDayIdx}
                     onClick={() => setSelectedDayIdx(idx)}
                   >
@@ -1283,26 +1173,49 @@ export default function CutBulkApp() {
               </div>
             )}
 
-            <div className="cb-row-between" style={{ marginBottom: 10 }}>
-              <h2 className="cb-section-title">
-                {currentDay ? `${currentDay.exercises.length} Exercises` : "0 Exercises"}
-              </h2>
-              <button
-                type="button"
-                className="cb-btn-pill"
-                onClick={() => setShowAddExercise((v) => !v)}
-              >
-                <IconPlus size={13} />
-                <span>Add</span>
-              </button>
+            <div className="cb-row-between" style={{ marginBottom: 8 }}>
+              <div>
+                <h2 className="cb-section-title">
+                  {currentDay ? currentDay.title.replace(/^\[.*?\]\s*/, "") : "Routine"}
+                </h2>
+                <div className="cb-muted">
+                  {totalSessionSets} sets · ~{durationMin}m ·{" "}
+                  {phase === "cut" ? "Cut MEV" : phase === "lean_bulk" ? "Bulk MAV" : "Maintenance"}
+                </div>
+              </div>
+
+              <div style={{ display: "inline-flex", gap: 6 }}>
+                {routineSource === "builder" && focusKey === "all" && (
+                  <button
+                    type="button"
+                    className="cb-action-btn"
+                    onClick={() => {
+                      const nextD: 3 | 4 | 5 =
+                        daysPerWeek === 3 ? 4 : daysPerWeek === 4 ? 5 : 3;
+                      setDaysPerWeek(nextD);
+                      rebuildSplit(phase, nextD, durationMin, focusKey);
+                    }}
+                  >
+                    {daysPerWeek}d/wk
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="cb-action-btn"
+                  onClick={() => setShowAddExercise((v) => !v)}
+                >
+                  <IconPlus size={13} />
+                  <span>Movement</span>
+                </button>
+              </div>
             </div>
 
             {showAddExercise && (
               <div
                 style={{
-                  marginBottom: 12,
+                  marginBottom: 10,
                   padding: 10,
-                  borderRadius: 12,
+                  borderRadius: 8,
                   background: "var(--bg-subtle)",
                   display: "flex",
                   flexDirection: "column",
@@ -1312,17 +1225,25 @@ export default function CutBulkApp() {
                 <input
                   type="text"
                   className="cb-input"
-                  placeholder="Search Hevy exercises..."
+                  placeholder="Search Hevy catalog..."
                   value={exerciseSearch}
                   onChange={(e) => setExerciseSearch(e.target.value)}
                 />
-                <div style={{ maxHeight: 180, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
+                <div
+                  style={{
+                    maxHeight: 170,
+                    overflowY: "auto",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 4,
+                  }}
+                >
                   {filteredCatalog.map((tpl) => (
                     <button
                       key={tpl.id}
                       type="button"
-                      className="cb-btn-pill"
-                      style={{ justifyContent: "space-between", borderRadius: 10 }}
+                      className="cb-action-btn"
+                      style={{ justifyContent: "space-between" }}
                       onClick={() => {
                         mutateCurrentDayExercises((list) => [
                           ...list,
@@ -1340,7 +1261,7 @@ export default function CutBulkApp() {
                       }}
                     >
                       <span>{tpl.title}</span>
-                      <IconPlus size={13} />
+                      <IconPlus size={12} />
                     </button>
                   ))}
                 </div>
@@ -1349,34 +1270,42 @@ export default function CutBulkApp() {
 
             <div className="cb-list">
               {(currentDay?.exercises ?? []).map((ex, idx) => {
-                const visualMuscle = mapHevyMuscleToVisual(
-                  templatesById[ex.templateId]?.primary_muscle_group
-                );
+                const eqKind = detectEquipmentFromTitle(ex.title);
                 const strengthDropSwap = swapByTemplateId.get(ex.templateId);
 
                 return (
                   <div key={`${ex.templateId}_${idx}`} className="cb-list-row">
-                    <div className="cb-tile">
-                      <MuscleSilhouetteSvg muscle={visualMuscle} size={36} />
+                    <div className="cb-glyph-box" title={eqKind}>
+                      <EquipmentGlyph kind={eqKind} size={17} />
                     </div>
 
                     <div className="cb-row-main">
                       <div className="cb-row-title">{ex.title}</div>
-                      <div className="cb-row-sub">
-                        {ex.sets} Set{ex.sets > 1 ? "s" : ""} · {ex.repStart}–{ex.repEnd} reps
+                      <div className="cb-row-meta">
+                        <span className="cb-set-pips" aria-hidden="true">
+                          {Array.from({ length: ex.sets }).map((_, pi) => (
+                            <span
+                              key={pi}
+                              className="cb-set-pip"
+                              data-bulk={phase === "lean_bulk"}
+                            />
+                          ))}
+                        </span>
+                        <span>
+                          {ex.sets} × {ex.repStart}–{ex.repEnd}
+                        </span>
                         {strengthDropSwap && (
                           <button
                             type="button"
                             onClick={() => handleQuickSwapExercise(idx)}
                             style={{
-                              marginLeft: 8,
-                              border: "none",
-                              borderRadius: 99,
-                              padding: "1px 8px",
-                              fontSize: "0.7rem",
+                              border: "1px solid var(--phase-cut)",
+                              borderRadius: 5,
+                              padding: "1px 6px",
+                              fontSize: "0.68rem",
                               fontWeight: 600,
-                              background: "var(--warn-amber-bg)",
-                              color: "var(--warn-amber)",
+                              background: "var(--phase-cut-bg)",
+                              color: "var(--phase-cut)",
                               cursor: "pointer",
                             }}
                           >
@@ -1389,7 +1318,7 @@ export default function CutBulkApp() {
                     <div className="cb-row-actions">
                       <button
                         type="button"
-                        className="cb-mini-btn"
+                        className="cb-step-btn"
                         aria-label="Decrease sets"
                         onClick={() =>
                           mutateCurrentDayExercises((list) =>
@@ -1403,7 +1332,7 @@ export default function CutBulkApp() {
                       </button>
                       <button
                         type="button"
-                        className="cb-mini-btn"
+                        className="cb-step-btn"
                         aria-label="Increase sets"
                         onClick={() =>
                           mutateCurrentDayExercises((list) =>
@@ -1417,23 +1346,23 @@ export default function CutBulkApp() {
                       </button>
                       <button
                         type="button"
-                        className="cb-mini-btn"
-                        title="Swap exercise"
-                        aria-label="Swap exercise"
+                        className="cb-step-btn"
+                        title="Swap movement"
+                        aria-label="Swap movement"
                         onClick={() => handleQuickSwapExercise(idx)}
                       >
-                        <IconSwap size={13} />
+                        <IconSwap size={12} />
                       </button>
                       <button
                         type="button"
-                        className="cb-mini-btn"
+                        className="cb-step-btn"
                         title="Remove"
-                        aria-label="Remove exercise"
+                        aria-label="Remove movement"
                         onClick={() =>
                           mutateCurrentDayExercises((list) => list.filter((_, i) => i !== idx))
                         }
                       >
-                        <IconTrash size={13} />
+                        <IconTrash size={12} />
                       </button>
                     </div>
                   </div>
@@ -1441,17 +1370,17 @@ export default function CutBulkApp() {
               })}
             </div>
 
-            <div style={{ marginTop: 16 }}>
+            <div style={{ marginTop: 14 }}>
               <button
                 type="button"
-                className="cb-primary-pill"
+                className="cb-cta-block"
                 disabled={savingRoutine || !currentDay || currentDay.exercises.length === 0}
                 onClick={() => void handleSaveRoutineToHevy()}
               >
                 {savingRoutine
                   ? "Saving..."
                   : hevyConnected
-                    ? "Save to Hevy"
+                    ? "Sync Routine to Hevy"
                     : "Save Routine"}
               </button>
             </div>
@@ -1460,111 +1389,81 @@ export default function CutBulkApp() {
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 2: TODAY (Minimal Calorie Ring, Dish/Food Log & Weight Trend)     */}
+      {/* TAB 2: MEALS (Editorial Calorie Meter & Dish/Food Log)                */}
       {/* ===================================================================== */}
-      {activeTab === "today" && (
+      {activeTab === "meals" && (
         <>
-          {/* Macros Ring & Slim Bars */}
+          {/* Editorial Energy & 3-Tile Macro Split */}
           <section className="cb-card">
-            <div className="cb-row-between" style={{ marginBottom: 12 }}>
-              <h2 className="cb-section-title">Macros</h2>
-              <span className="cb-muted">
-                {phase === "cut" ? "Cut" : phase === "lean_bulk" ? "Bulk" : "Maintain"}
-                {fuel.liftDayDeltaKcal !== 0
-                  ? ` · ${fuel.liftDayDeltaKcal > 0 ? "+" : ""}${fuel.liftDayDeltaKcal} kcal lift`
-                  : ""}
-              </span>
-            </div>
-
-            <div className="cb-macro-hero">
-              <div style={{ position: "relative", width: 104, height: 104, flexShrink: 0 }}>
-                <svg width="104" height="104" viewBox="0 0 104 104">
-                  <circle
-                    cx="52"
-                    cy="52"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="var(--bg-subtle)"
-                    strokeWidth="9"
-                  />
-                  <circle
-                    cx="52"
-                    cy="52"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="var(--hevy-cobalt)"
-                    strokeWidth="9"
-                    strokeLinecap="round"
-                    strokeDasharray={ringCirc}
-                    strokeDashoffset={ringOffset}
-                    transform="rotate(-90 52 52)"
-                  />
-                </svg>
-                <div
-                  style={{
-                    position: "absolute",
-                    inset: 0,
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <span style={{ fontSize: "1.1rem", fontWeight: 700 }}>
-                    {Math.round(consumed.calories)}
-                  </span>
-                  <span style={{ fontSize: "0.68rem", color: "var(--text-muted)" }}>
-                    / {fuel.netTargetKcal}
+            <div className="cb-row-between">
+              <div>
+                <div className="cb-muted">Daily Intake</div>
+                <div style={{ fontSize: "1.65rem", fontWeight: 700, letterSpacing: "-0.02em" }}>
+                  {Math.round(consumed.calories)}{" "}
+                  <span style={{ fontSize: "0.95rem", fontWeight: 500, color: "var(--text-muted)" }}>
+                    / {fuel.netTargetKcal} kcal
                   </span>
                 </div>
               </div>
-
-              <div className="cb-macro-bars">
-                {[
-                  {
-                    label: "Protein",
-                    val: Math.round(consumed.proteinG),
-                    target: Math.round(fuel.targets.proteinG),
-                    color: "var(--macro-protein)",
-                  },
-                  {
-                    label: "Carbs",
-                    val: Math.round(consumed.carbsG),
-                    target: Math.round(fuel.targets.carbsG),
-                    color: "var(--macro-carbs)",
-                  },
-                  {
-                    label: "Fat",
-                    val: Math.round(consumed.fatG),
-                    target: Math.round(fuel.targets.fatG),
-                    color: "var(--macro-fat)",
-                  },
-                ].map((m) => (
-                  <div key={m.label}>
-                    <div className="cb-row-between" style={{ fontSize: "0.78rem" }}>
-                      <span style={{ fontWeight: 600 }}>{m.label}</span>
-                      <span style={{ color: "var(--text-muted)" }}>
-                        {m.val} / {m.target}g
-                      </span>
-                    </div>
-                    <div className="cb-bar-track">
-                      <div
-                        className="cb-bar-fill"
-                        style={{
-                          width: `${Math.min(100, Math.round((m.val / Math.max(1, m.target)) * 100))}%`,
-                          background: m.color,
-                        }}
-                      />
-                    </div>
+              <div style={{ textAlign: "right" }}>
+                <div style={{ fontSize: "0.86rem", fontWeight: 600 }}>
+                  {remainingKcal} left
+                </div>
+                {fuel.liftDayDeltaKcal !== 0 && (
+                  <div className="cb-muted">
+                    {fuel.liftDayDeltaKcal > 0 ? "+" : ""}
+                    {fuel.liftDayDeltaKcal} training shift
                   </div>
-                ))}
+                )}
               </div>
+            </div>
+
+            <div className="cb-macro-tiles">
+              {[
+                {
+                  label: "Protein",
+                  val: Math.round(consumed.proteinG),
+                  target: Math.round(fuel.targets.proteinG),
+                  color: "var(--macro-protein)",
+                },
+                {
+                  label: "Carbs",
+                  val: Math.round(consumed.carbsG),
+                  target: Math.round(fuel.targets.carbsG),
+                  color: "var(--macro-carbs)",
+                },
+                {
+                  label: "Fat",
+                  val: Math.round(consumed.fatG),
+                  target: Math.round(fuel.targets.fatG),
+                  color: "var(--macro-fat)",
+                },
+              ].map((m) => (
+                <div key={m.label} className="cb-macro-tile">
+                  <div className="cb-muted">{m.label}</div>
+                  <div style={{ fontSize: "0.9rem", fontWeight: 700, marginTop: 2 }}>
+                    {m.val}
+                    <span style={{ fontWeight: 500, color: "var(--text-muted)" }}>
+                      /{m.target}g
+                    </span>
+                  </div>
+                  <div className="cb-bar-track">
+                    <div
+                      className="cb-bar-fill"
+                      style={{
+                        width: `${Math.min(100, Math.round((m.val / Math.max(1, m.target)) * 100))}%`,
+                        background: m.color,
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
             </div>
           </section>
 
           {/* Meals Card */}
           <section className="cb-card">
-            <div className="cb-row-between" style={{ marginBottom: 12 }}>
+            <div className="cb-row-between" style={{ marginBottom: 10 }}>
               <h2 className="cb-section-title">Meals</h2>
 
               <div style={{ display: "inline-flex", gap: 6 }}>
@@ -1582,7 +1481,7 @@ export default function CutBulkApp() {
                 />
                 <button
                   type="button"
-                  className="cb-btn-pill"
+                  className="cb-action-btn"
                   onClick={() => photoInputRef.current?.click()}
                 >
                   <IconCamera size={14} />
@@ -1590,7 +1489,7 @@ export default function CutBulkApp() {
                 </button>
                 <button
                   type="button"
-                  className="cb-btn-pill"
+                  className="cb-action-btn"
                   onClick={() =>
                     setFoodComposerMode((m) => (m === "search" ? "none" : "search"))
                   }
@@ -1600,7 +1499,7 @@ export default function CutBulkApp() {
                 </button>
                 <button
                   type="button"
-                  className="cb-btn-pill"
+                  className="cb-action-btn"
                   onClick={() =>
                     setFoodComposerMode((m) => (m === "custom" ? "none" : "custom"))
                   }
@@ -1610,13 +1509,12 @@ export default function CutBulkApp() {
               </div>
             </div>
 
-            {/* Food Search Picker */}
             {foodComposerMode === "search" && (
               <div
                 style={{
-                  marginBottom: 12,
+                  marginBottom: 10,
                   padding: 10,
-                  borderRadius: 12,
+                  borderRadius: 8,
                   background: "var(--bg-subtle)",
                   display: "flex",
                   flexDirection: "column",
@@ -1630,15 +1528,23 @@ export default function CutBulkApp() {
                   value={foodQuery}
                   onChange={(e) => setFoodQuery(e.target.value)}
                 />
-                <div style={{ maxHeight: 190, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
+                <div
+                  style={{
+                    maxHeight: 180,
+                    overflowY: "auto",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 4,
+                  }}
+                >
                   {filteredFoods.map((f) => {
                     const g = f.unitWeightsG.serving ?? Object.values(f.unitWeightsG)[0] ?? 100;
                     return (
                       <button
                         key={f.id}
                         type="button"
-                        className="cb-btn-pill"
-                        style={{ justifyContent: "space-between", borderRadius: 10 }}
+                        className="cb-action-btn"
+                        style={{ justifyContent: "space-between" }}
                         onClick={() => handlePickUsdaFood(f.id)}
                       >
                         <span>{f.name}</span>
@@ -1652,13 +1558,12 @@ export default function CutBulkApp() {
               </div>
             )}
 
-            {/* Custom Food Inline Adder */}
             {foodComposerMode === "custom" && (
               <div
                 style={{
-                  marginBottom: 12,
+                  marginBottom: 10,
                   padding: 10,
-                  borderRadius: 12,
+                  borderRadius: 8,
                   background: "var(--bg-subtle)",
                   display: "flex",
                   flexDirection: "column",
@@ -1702,24 +1607,18 @@ export default function CutBulkApp() {
                     onChange={(e) => setCustomFat(e.target.value)}
                   />
                 </div>
-                <button
-                  type="button"
-                  className="cb-btn-pill"
-                  data-primary="true"
-                  onClick={handleSaveCustomMeal}
-                >
+                <button type="button" className="cb-cta-block" onClick={handleSaveCustomMeal}>
                   Add Meal
                 </button>
               </div>
             )}
 
-            {/* Photo / Food Draft Confirmation */}
             {foodComposerMode === "draft" && (
               <div
                 style={{
-                  marginBottom: 12,
-                  padding: 12,
-                  borderRadius: 14,
+                  marginBottom: 10,
+                  padding: 10,
+                  borderRadius: 8,
                   background: "var(--bg-subtle)",
                   display: "flex",
                   flexDirection: "column",
@@ -1728,7 +1627,7 @@ export default function CutBulkApp() {
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                   {draftPhotoUrl && (
-                    <div className="cb-tile">
+                    <div className="cb-glyph-box">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={draftPhotoUrl} alt="Dish preview" />
                     </div>
@@ -1749,7 +1648,7 @@ export default function CutBulkApp() {
                   <div className="cb-muted">Analyzing dish...</div>
                 ) : (
                   draftItems.map((it, idx) => (
-                    <div key={it.id} className="cb-row-between" style={{ fontSize: "0.84rem" }}>
+                    <div key={it.id} className="cb-row-between" style={{ fontSize: "0.82rem" }}>
                       <div style={{ minWidth: 0, flex: 1 }}>
                         <div style={{ fontWeight: 600 }}>{it.name}</div>
                         <div className="cb-muted">
@@ -1760,7 +1659,7 @@ export default function CutBulkApp() {
                       <div className="cb-row-actions">
                         <button
                           type="button"
-                          className="cb-mini-btn"
+                          className="cb-step-btn"
                           onClick={() =>
                             setDraftItems((list) =>
                               list.map((row, i) =>
@@ -1780,7 +1679,7 @@ export default function CutBulkApp() {
                         </button>
                         <button
                           type="button"
-                          className="cb-mini-btn"
+                          className="cb-step-btn"
                           onClick={() =>
                             setDraftItems((list) =>
                               list.map((row, i) =>
@@ -1806,8 +1705,7 @@ export default function CutBulkApp() {
                 <div style={{ display: "flex", gap: 8 }}>
                   <button
                     type="button"
-                    className="cb-btn-pill"
-                    data-primary="true"
+                    className="cb-cta-block"
                     style={{ flex: 1 }}
                     disabled={analyzingPhoto || draftItems.length === 0}
                     onClick={handleSaveDraftMeal}
@@ -1816,7 +1714,7 @@ export default function CutBulkApp() {
                   </button>
                   <button
                     type="button"
-                    className="cb-btn-pill"
+                    className="cb-action-btn"
                     onClick={() => {
                       setDraftItems([]);
                       setDraftPhotoUrl(undefined);
@@ -1829,38 +1727,39 @@ export default function CutBulkApp() {
               </div>
             )}
 
-            {/* Today's Logged Meals */}
             {todayMeals.length === 0 ? (
-              <div className="cb-muted" style={{ padding: "8px 0" }}>
+              <div className="cb-muted" style={{ padding: "4px 0" }}>
                 No meals logged today.
               </div>
             ) : (
               <div className="cb-list">
                 {todayMeals.map((meal) => (
                   <div key={meal.id} className="cb-list-row">
-                    <div className="cb-tile">
+                    <div className="cb-glyph-box">
                       {meal.photoDataUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={meal.photoDataUrl} alt="Meal" />
                       ) : (
-                        <IconFlame size={18} />
+                        <IconNutrition size={16} />
                       )}
                     </div>
                     <div className="cb-row-main">
                       <div className="cb-row-title">
                         {meal.items.map((i) => i.name).join(" + ")}
                       </div>
-                      <div className="cb-row-sub">
-                        {Math.round(meal.totalNutrients.calories)} kcal ·{" "}
-                        {Math.round(meal.totalNutrients.proteinG)}g P ·{" "}
-                        {Math.round(meal.totalNutrients.carbsG)}g C ·{" "}
-                        {Math.round(meal.totalNutrients.fatG)}g F
+                      <div className="cb-row-meta">
+                        <span>
+                          {Math.round(meal.totalNutrients.calories)} kcal ·{" "}
+                          {Math.round(meal.totalNutrients.proteinG)}g P ·{" "}
+                          {Math.round(meal.totalNutrients.carbsG)}g C ·{" "}
+                          {Math.round(meal.totalNutrients.fatG)}g F
+                        </span>
                       </div>
                     </div>
                     <div className="cb-row-actions">
                       <button
                         type="button"
-                        className="cb-mini-btn"
+                        className="cb-step-btn"
                         title="Smaller portion"
                         onClick={() => handleScaleMeal(meal.id, 0.8)}
                       >
@@ -1868,7 +1767,7 @@ export default function CutBulkApp() {
                       </button>
                       <button
                         type="button"
-                        className="cb-mini-btn"
+                        className="cb-step-btn"
                         title="Larger portion"
                         onClick={() => handleScaleMeal(meal.id, 1.25)}
                       >
@@ -1876,11 +1775,11 @@ export default function CutBulkApp() {
                       </button>
                       <button
                         type="button"
-                        className="cb-mini-btn"
+                        className="cb-step-btn"
                         aria-label="Delete meal"
                         onClick={() => handleDeleteMeal(meal.id)}
                       >
-                        <IconTrash size={13} />
+                        <IconTrash size={12} />
                       </button>
                     </div>
                   </div>
@@ -1888,39 +1787,29 @@ export default function CutBulkApp() {
               </div>
             )}
           </section>
+        </>
+      )}
 
-          {/* Weight & TDEE Sparkline Card */}
-          <section className="cb-card">
-            <div className="cb-row-between" style={{ marginBottom: 10 }}>
-              <div className="cb-chip-row">
-                <button
-                  type="button"
-                  className="cb-chip"
-                  data-active={chartMetric === "weight"}
-                  onClick={() => setChartMetric("weight")}
-                >
-                  <IconScale size={14} />
-                  <span>
-                    {appState.scaleEntries.length > 0
-                      ? formatWeight(tdee.currentTrendWeightKg, unit)
-                      : "Weight"}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="cb-chip"
-                  data-active={chartMetric === "tdee"}
-                  onClick={() => setChartMetric("tdee")}
-                >
-                  <IconFlame size={14} />
-                  <span>{Math.round(tdee.estimatedTdeeKcal)} kcal TDEE</span>
-                </button>
+      {/* ===================================================================== */}
+      {/* TAB 3: WEIGHT (Scale Trend & Adaptive TDEE)                           */}
+      {/* ===================================================================== */}
+      {activeTab === "weight" && (
+        <section className="cb-card">
+            <div className="cb-row-between" style={{ marginBottom: 8 }}>
+              <div>
+                <h2 className="cb-section-title">Scale & Expenditure</h2>
+                <div className="cb-muted">
+                  {appState.scaleEntries.length > 0
+                    ? `${formatWeight(tdee.currentTrendWeightKg, unit)} trend · `
+                    : ""}
+                  ~{Math.round(tdee.estimatedTdeeKcal)} kcal/d TDEE
+                </div>
               </div>
 
               {appState.scaleEntries.length > 0 && (
                 <button
                   type="button"
-                  className="cb-btn-pill"
+                  className="cb-action-btn"
                   onClick={() => setShowWeightList((v) => !v)}
                 >
                   {showWeightList ? "Hide" : "History"}
@@ -1928,28 +1817,22 @@ export default function CutBulkApp() {
               )}
             </div>
 
-            {appState.scaleEntries.length >= 2 ? (
+            {appState.scaleEntries.length >= 2 && (
               <svg
                 width="100%"
-                height="74"
-                viewBox="0 0 320 74"
+                height="64"
+                viewBox="0 0 320 64"
                 style={{ display: "block", marginBottom: 8 }}
               >
                 <polyline
                   fill="none"
-                  stroke="var(--hevy-cobalt)"
-                  strokeWidth="2.4"
+                  stroke="var(--text-primary)"
+                  strokeWidth="2"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   points={sparkPoints}
                 />
               </svg>
-            ) : (
-              <div className="cb-muted" style={{ marginBottom: 10 }}>
-                {appState.scaleEntries.length === 0
-                  ? "Log your current weight to calibrate daily targets."
-                  : "Log 1 more weigh-in to plot your trend line."}
-              </div>
             )}
 
             <div style={{ display: "flex", gap: 8 }}>
@@ -1958,14 +1841,13 @@ export default function CutBulkApp() {
                 step="0.1"
                 className="cb-input"
                 style={{ flex: 1 }}
-                placeholder={`Weight (${unit})`}
+                placeholder={`Current weight (${unit})`}
                 value={weightInput}
                 onChange={(e) => setWeightInput(e.target.value)}
               />
               <button
                 type="button"
-                className="cb-btn-pill"
-                data-primary="true"
+                className="cb-action-btn"
                 onClick={() => void handleSaveWeight()}
               >
                 Log
@@ -1973,19 +1855,23 @@ export default function CutBulkApp() {
             </div>
 
             {showWeightList && appState.scaleEntries.length > 0 && (
-              <div className="cb-list" style={{ marginTop: 12 }}>
+              <div className="cb-list" style={{ marginTop: 10 }}>
                 {appState.scaleEntries
                   .slice()
                   .reverse()
                   .slice(0, 10)
                   .map((entry) => (
-                    <div key={entry.dateKey} className="cb-row-between" style={{ fontSize: "0.82rem" }}>
+                    <div
+                      key={entry.dateKey}
+                      className="cb-row-between"
+                      style={{ padding: "5px 0", fontSize: "0.8rem" }}
+                    >
                       <span>
                         {entry.dateKey} · <strong>{formatWeight(entry.weightKg, unit)}</strong>
                       </span>
                       <button
                         type="button"
-                        className="cb-mini-btn"
+                        className="cb-step-btn"
                         aria-label="Delete weigh-in"
                         onClick={() =>
                           commitState((prev) => ({
@@ -2002,133 +1888,97 @@ export default function CutBulkApp() {
                   ))}
               </div>
             )}
-          </section>
-        </>
+        </section>
       )}
 
       {/* ===================================================================== */}
-      {/* FULL 3x3 MUSCLE GROUPS PICKER MODAL (Lyfta Image 7 Style)             */}
-      {/* ===================================================================== */}
-      {showMuscleModal && (
-        <div className="cb-modal-backdrop" onClick={() => setShowMuscleModal(false)}>
-          <div className="cb-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="cb-row-between">
-              <div>
-                <h3 style={{ margin: 0, fontSize: "1.12rem" }}>Muscle Groups</h3>
-                <div className="cb-muted">Select which muscle groups to target</div>
-              </div>
-              <button
-                type="button"
-                className="cb-icon-circle"
-                onClick={() => setShowMuscleModal(false)}
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="cb-muscle-grid">
-              {VISUAL_MUSCLE_GROUPS.map((mg) => {
-                const isSelected = selectedMuscles.includes(mg.key);
-                return (
-                  <button
-                    key={mg.key}
-                    type="button"
-                    className="cb-muscle-item"
-                    data-selected={isSelected}
-                    onClick={() => {
-                      const next = isSelected
-                        ? selectedMuscles.length > 1
-                          ? selectedMuscles.filter((k) => k !== mg.key)
-                          : selectedMuscles
-                        : [...selectedMuscles, mg.key];
-                      setSelectedMuscles(next);
-                      setRoutineSource("builder");
-                      rebuildBuilderPlans(phase, daysPerWeek, durationMin, next);
-                    }}
-                  >
-                    <div className="cb-muscle-avatar">
-                      <MuscleSilhouetteSvg muscle={mg.key} size={44} />
-                    </div>
-                    <span className="cb-muscle-name">{mg.label}</span>
-                    <span className="cb-muscle-badge">{muscleSetCounts[mg.key]}s</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              className="cb-primary-pill"
-              onClick={() => setShowMuscleModal(false)}
-            >
-              Done
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ===================================================================== */}
-      {/* MINIMAL SETTINGS SHEET                                                */}
+      {/* SETTINGS & ONBOARDING SHEET (Behind Single Settings Icon)             */}
       {/* ===================================================================== */}
       {showSettings && (
         <div className="cb-modal-backdrop" onClick={() => setShowSettings(false)}>
           <div className="cb-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="cb-row-between">
-              <h3 style={{ margin: 0, fontSize: "1.05rem" }}>Settings</h3>
+              <h3 style={{ margin: 0, fontSize: "0.98rem" }}>Settings</h3>
               <button
                 type="button"
-                className="cb-icon-circle"
+                className="cb-icon-btn"
                 onClick={() => setShowSettings(false)}
               >
                 ✕
               </button>
             </div>
 
-            <div>
-              <div className="cb-muted" style={{ marginBottom: 6 }}>
-                Goal
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
-                {(
-                  [
-                    ["cut", "Cut"],
-                    ["recomp", "Maintain"],
-                    ["lean_bulk", "Bulk"],
-                  ] as const
-                ).map(([pId, label]) => (
+            <div className="cb-row-between">
+              <span style={{ fontSize: "0.84rem", fontWeight: 600 }}>Hevy Account</span>
+              {hevyConnected ? (
+                <div style={{ display: "inline-flex", gap: 6 }}>
                   <button
-                    key={pId}
                     type="button"
-                    className="cb-chip"
-                    style={{ justifyContent: "center" }}
-                    data-active={phase === pId}
-                    onClick={() => {
-                      commitState((prev) => ({
-                        ...prev,
-                        phaseConfig: {
-                          ...prev.phaseConfig,
-                          phaseType: pId,
-                          targetWeeklyRatePctBW:
-                            pId === "cut" ? -0.5 : pId === "lean_bulk" ? 0.25 : 0,
-                        },
-                      }));
-                      rebuildBuilderPlans(pId, daysPerWeek, durationMin, selectedMuscles);
+                    className="cb-action-btn"
+                    disabled={hevySyncing}
+                    onClick={() => void handleHevySync()}
+                  >
+                    {hevySyncing ? "Syncing..." : `Sync @${appState.profile.hevyUsername || "hevy"}`}
+                  </button>
+                  <button
+                    type="button"
+                    className="cb-action-btn"
+                    onClick={async () => {
+                      await fetch("/api/hevy/disconnect", { method: "POST" }).catch(() => {});
+                      setHevyConnected(false);
+                      showNotice("Disconnected Hevy");
                     }}
                   >
-                    {label}
+                    Disconnect
+                  </button>
+                </div>
+              ) : (
+                <a href="/api/hevy/oauth/start" className="cb-action-btn" data-hevy="true">
+                  Connect Hevy
+                </a>
+              )}
+            </div>
+
+            <div className="cb-row-between">
+              <span style={{ fontSize: "0.84rem", fontWeight: 600 }}>Appearance</span>
+              <button
+                type="button"
+                className="cb-action-btn"
+                onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+              >
+                {theme === "light" ? <IconMoon size={14} /> : <IconSun size={14} />}
+                <span>{theme === "light" ? "Dark Mode" : "Light Mode"}</span>
+              </button>
+            </div>
+
+            <div className="cb-row-between">
+              <span style={{ fontSize: "0.84rem", fontWeight: 600 }}>Session Length</span>
+              <div style={{ display: "inline-flex", gap: 6 }}>
+                {([45, 60, 75] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className="cb-tag"
+                    data-active={durationMin === m}
+                    onClick={() => {
+                      setDurationMin(m);
+                      rebuildSplit(phase, daysPerWeek, m, focusKey);
+                    }}
+                  >
+                    {m}m
                   </button>
                 ))}
               </div>
             </div>
 
             <div className="cb-row-between">
-              <span style={{ fontSize: "0.88rem", fontWeight: 600 }}>Units</span>
+              <span style={{ fontSize: "0.84rem", fontWeight: 600 }}>Units</span>
               <div style={{ display: "inline-flex", gap: 6 }}>
                 {(["kg", "lbs"] as const).map((u) => (
                   <button
                     key={u}
                     type="button"
-                    className="cb-chip"
+                    className="cb-tag"
                     data-active={unit === u}
                     onClick={() =>
                       commitState((prev) => ({
@@ -2143,51 +1993,21 @@ export default function CutBulkApp() {
               </div>
             </div>
 
-            <div className="cb-row-between">
-              <span style={{ fontSize: "0.88rem", fontWeight: 600 }}>Hevy</span>
-              {hevyConnected ? (
-                <div style={{ display: "inline-flex", gap: 6 }}>
-                  <button
-                    type="button"
-                    className="cb-btn-pill"
-                    onClick={() => void handleHevySync()}
-                  >
-                    Sync Now
-                  </button>
-                  <button
-                    type="button"
-                    className="cb-btn-pill"
-                    onClick={async () => {
-                      await fetch("/api/hevy/disconnect", { method: "POST" }).catch(() => {});
-                      setHevyConnected(false);
-                      showNotice("Disconnected Hevy");
-                    }}
-                  >
-                    Disconnect
-                  </button>
-                </div>
-              ) : (
-                <a href="/api/hevy/oauth/start" className="cb-btn-pill" data-primary="true">
-                  Connect Hevy
-                </a>
-              )}
-            </div>
-
             {appState.routineSnapshots.length > 0 && (
               <div>
                 <div className="cb-muted" style={{ marginBottom: 6 }}>
-                  Routine Backups ({appState.routineSnapshots.length})
+                  Backups ({appState.routineSnapshots.length})
                 </div>
                 {appState.routineSnapshots.slice(0, 3).map((snap) => (
                   <div
                     key={snap.snapshotId}
                     className="cb-row-between"
-                    style={{ padding: "4px 0", fontSize: "0.82rem" }}
+                    style={{ padding: "4px 0", fontSize: "0.8rem" }}
                   >
                     <span>{snap.routineTitle}</span>
                     <button
                       type="button"
-                      className="cb-btn-pill"
+                      className="cb-action-btn"
                       onClick={async () => {
                         if (hevyConnected) {
                           await fetch("/api/hevy/routines/restore", {
@@ -2220,7 +2040,7 @@ export default function CutBulkApp() {
               style={{
                 borderTop: "1px solid var(--border-line)",
                 paddingTop: 12,
-                fontSize: "0.78rem",
+                fontSize: "0.76rem",
               }}
             >
               <div style={{ display: "inline-flex", gap: 12 }}>
@@ -2233,7 +2053,7 @@ export default function CutBulkApp() {
               </div>
               <button
                 type="button"
-                className="cb-btn-pill"
+                className="cb-action-btn"
                 onClick={() => {
                   const fresh = createCleanAppState({ todayDateKey: todayKey });
                   setAppState(fresh);
@@ -2249,30 +2069,35 @@ export default function CutBulkApp() {
         </div>
       )}
 
-      {/* ===================================================================== */}
-      {/* MINIMAL 2-TAB BOTTOM NAVIGATION BAR (Icons + Short Labels)            */}
-      {/* ===================================================================== */}
-      <nav className="cb-bottom-bar" aria-label="Main navigation">
-        <div className="cb-bottom-bar-inner">
-          <button
-            type="button"
-            className="cb-nav-tab"
-            data-active={activeTab === "routines"}
-            onClick={() => setActiveTab("routines")}
-          >
-            <IconDumbbell size={20} />
-            <span>Routines</span>
-          </button>
-          <button
-            type="button"
-            className="cb-nav-tab"
-            data-active={activeTab === "today"}
-            onClick={() => setActiveTab("today")}
-          >
-            <IconFlame size={20} />
-            <span>Today</span>
-          </button>
-        </div>
+      {/* Floating Segmented 3-Tab Main Navigation (Routines | Meals | Weight) */}
+      <nav className="cb-bottom-dock" aria-label="Main navigation">
+        <button
+          type="button"
+          className="cb-dock-btn"
+          data-active={activeTab === "routines"}
+          onClick={() => setActiveTab("routines")}
+        >
+          <IconPlan size={15} />
+          <span>Routines</span>
+        </button>
+        <button
+          type="button"
+          className="cb-dock-btn"
+          data-active={activeTab === "meals"}
+          onClick={() => setActiveTab("meals")}
+        >
+          <IconNutrition size={15} />
+          <span>Meals</span>
+        </button>
+        <button
+          type="button"
+          className="cb-dock-btn"
+          data-active={activeTab === "weight"}
+          onClick={() => setActiveTab("weight")}
+        >
+          <IconScale size={15} />
+          <span>Weight</span>
+        </button>
       </nav>
     </div>
   );
