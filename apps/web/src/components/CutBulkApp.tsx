@@ -4,8 +4,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   analyzeMealOfflineSmart,
-  analyzeMealWithGemini,
-  analyzeMealWithOpenAI,
   compileDeterministicSplit,
 } from "@cutbulk/ai-vision";
 import { updateHabitsFromMeal } from "@cutbulk/habit-engine";
@@ -16,32 +14,18 @@ import {
 import {
   aggregateDailyNutrients,
   aggregateMealNutrients,
-  buildLifterQuickCombos,
   calculateReferenceServing,
   createCleanAppState,
   findFoodReferenceById,
   FOOD_REFERENCE_DB,
-  getPantryPackBundle,
-  solveMacroGapFromPantry,
 } from "@cutbulk/nutrition-engine";
 import {
   analyzeCompoundExerciseHistory,
-  analyzeHevyWorkoutEnergy,
-  analyzeWorkoutNotesAgainst36hNutrients,
-  applyCutShieldTrimToRoutine,
   applyExerciseSwapToRoutine,
-  auditWeeklyMuscleVolume,
-  classifyHevyWorkoutDemand,
   computeAdaptiveTdee,
   computeDailyFuelTarget,
-  computeEwmaWeightSeries,
-  convertRoutinesForPhase,
-  createSampleDemoState,
-  evaluatePhaseHealth,
   forecastMuscleRetentionAndSwaps,
-  SAMPLE_DEMO_REFERENCE_DATE_KEY,
   type NextSessionExerciseSwap,
-  type SampleDemoScenario,
 } from "@cutbulk/phase-engine";
 import {
   CUTBULK_NAMESPACE,
@@ -58,43 +42,65 @@ import {
   type HevyExerciseTemplate,
   type HevyMuscleGroup,
   type HevyRoutine,
-  type HevyWorkout,
   type HouseholdBrand,
   type MealLog,
   type MealLogItem,
   type MealSlot,
-  type PantryPackId,
   type PhaseType,
   type RoutineConversionPlan,
   type RoutineSnapshotRecord,
 } from "@cutbulk/shared";
 import { createBrowserCutBulkStore } from "@cutbulk/storage";
-import { ScaleTdeeChart } from "./ScaleTdeeChart";
+import {
+  IconCamera,
+  IconDumbbell,
+  IconFlame,
+  IconGear,
+  IconMoon,
+  IconPlus,
+  IconScale,
+  IconSearch,
+  IconSun,
+  IconSwap,
+  IconSync,
+  IconTrash,
+  mapHevyMuscleToVisual,
+  MuscleSilhouetteSvg,
+  VISUAL_MUSCLE_GROUPS,
+  type VisualMuscleKey,
+} from "./MuscleIcons";
 
-type MainTab = "phase_hub" | "routine_ai" | "fuel_log" | "pantry_sync";
-type RoutineSubMode = "convert" | "edit_direct" | "architect" | "snapshots";
-type ClientAiMode = "server_shield" | "offline_zero" | "byok_gemini" | "byok_openai";
+type ActiveTab = "routines" | "today";
 
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+interface EditableExerciseRow {
+  templateId: string;
+  title: string;
+  sets: number;
+  repStart: number;
+  repEnd: number;
+  restSeconds: number;
 }
 
-async function compressMealImageInBrowser(file: File, maxDim = 920): Promise<string> {
+interface EditableDayPlan {
+  id: string;
+  title: string;
+  sourceHevyId?: string;
+  exercises: EditableExerciseRow[];
+}
+
+async function compressMealImage(file: File, maxDim = 840): Promise<string> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
     reader.onerror = reject;
     reader.readAsDataURL(file);
   });
-
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
     el.onload = () => resolve(el);
     el.onerror = reject;
     el.src = dataUrl;
   });
-
   const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(img.width * scale);
@@ -102,11 +108,11 @@ async function compressMealImageInBrowser(file: File, maxDim = 920): Promise<str
   const ctx = canvas.getContext("2d");
   if (!ctx) return dataUrl;
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/jpeg", 0.78);
+  return canvas.toDataURL("image/jpeg", 0.76);
 }
 
-function rescaleMealItemQuantity(item: MealLogItem, nextQty: number): MealLogItem {
-  const safeQty = Math.max(0.1, round2(nextQty));
+function rescaleItemQty(item: MealLogItem, nextQty: number): MealLogItem {
+  const safeQty = Math.max(0.25, round2(nextQty));
   if (item.sourceType === "reference") {
     const ref = findFoodReferenceById(item.sourceId);
     if (ref) {
@@ -131,196 +137,179 @@ function rescaleMealItemQuantity(item: MealLogItem, nextQty: number): MealLogIte
   };
 }
 
-const PRIORITY_MUSCLE_CHOICES: Array<{ id: HevyMuscleGroup; label: string }> = [
-  { id: "chest", label: "Chest" },
-  { id: "upper_back", label: "Upper Back" },
-  { id: "lats", label: "Lats" },
-  { id: "shoulders", label: "Shoulders" },
-  { id: "quadriceps", label: "Quads" },
-  { id: "hamstrings", label: "Hamstrings" },
-  { id: "glutes", label: "Glutes" },
-  { id: "biceps", label: "Biceps" },
-  { id: "triceps", label: "Triceps" },
-];
+function isLegacySampleState(s: CutBulkAppState | null | undefined): boolean {
+  if (!s) return true;
+  if (s.profile.userId.includes("demo") || s.profile.userId.includes("sample")) return true;
+  if (s.mealLogs.some((m) => m.id.startsWith("demo_") || m.id.startsWith("sample_"))) return true;
+  if (s.hevyRoutines.some((r) => r.id.startsWith("routine_upper_a") || r.id.startsWith("demo_"))) {
+    return true;
+  }
+  return false;
+}
+
+function plansToEditableDays(
+  plans: RoutineConversionPlan[],
+  templatesById: Record<string, HevyExerciseTemplate>
+): EditableDayPlan[] {
+  return plans.map((p, idx) => ({
+    id: `gen_day_${idx}`,
+    title: p.hevyWritePayload.routine.title,
+    exercises: p.hevyWritePayload.routine.exercises.map((ex) => {
+      const working = ex.sets.filter((s) => s.type !== "warmup");
+      const firstRange = working[0]?.rep_range;
+      const reps = working[0]?.reps ?? 10;
+      return {
+        templateId: ex.exercise_template_id,
+        title: templatesById[ex.exercise_template_id]?.title ?? ex.exercise_template_id,
+        sets: Math.max(1, working.length),
+        repStart: firstRange?.start ?? Math.max(6, reps - 2),
+        repEnd: firstRange?.end ?? reps,
+        restSeconds: ex.rest_seconds ?? 120,
+      };
+    }),
+  }));
+}
+
+function hevyRoutinesToEditableDays(routines: HevyRoutine[]): EditableDayPlan[] {
+  return routines.map((r) => ({
+    id: r.id,
+    title: r.title,
+    sourceHevyId: r.id,
+    exercises: r.exercises.map((ex) => {
+      const working = ex.sets.filter((s) => s.type !== "warmup");
+      const firstRange = working[0]?.rep_range;
+      const reps = working[0]?.reps ?? 10;
+      return {
+        templateId: ex.exercise_template_id,
+        title: ex.title ?? ex.exercise_template_id,
+        sets: Math.max(1, working.length || ex.sets.length || 3),
+        repStart: firstRange?.start ?? reps,
+        repEnd: firstRange?.end ?? reps,
+        restSeconds: ex.rest_seconds ?? 120,
+      };
+    }),
+  }));
+}
 
 export default function CutBulkApp() {
   const localStore = useMemo(() => createBrowserCutBulkStore(), []);
-  const initialDemo = useMemo(() => createSampleDemoState("baseline_cut"), []);
 
-  const [isDemoMode, setIsDemoMode] = useState<boolean>(true);
-  const [demoScenario, setDemoScenario] = useState<SampleDemoScenario>("baseline_cut");
-  const [appState, setAppState] = useState<CutBulkAppState>(() => initialDemo);
-  const [exerciseHistoryById, setExerciseHistoryById] = useState<
-    Record<string, HevyExerciseHistoryEntry[]>
-  >(() => initialDemo.demoExerciseHistory);
+  const [mounted, setMounted] = useState(false);
+  const [activeTab, setActiveTab] = useState<ActiveTab>("routines");
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [appState, setAppState] = useState<CutBulkAppState>(() =>
+    createCleanAppState({ todayDateKey: "2026-12-25" })
+  );
   const [exerciseCatalog, setExerciseCatalog] = useState<HevyExerciseTemplate[]>(
     CURATED_HEVY_EXERCISE_CATALOG
   );
-
-  const [activeTab, setActiveTab] = useState<MainTab>("phase_hub");
-  const [routineSubMode, setRoutineSubMode] = useState<RoutineSubMode>("convert");
-  const [theme, setTheme] = useState<"dark" | "light">("light");
-  const [hevyConnected, setHevyConnected] = useState<boolean>(false);
-  const [hevySyncing, setHevySyncing] = useState<boolean>(false);
-  const [devApiKey, setDevApiKey] = useState<string>("");
-  const [toast, setToast] = useState<{ text: string; tone?: "info" | "warn" | "ok" } | null>(
-    null
-  );
-
-  // Weigh-in CRUD state
-  const [weightDateVal, setWeightDateVal] = useState<string>(SAMPLE_DEMO_REFERENCE_DATE_KEY);
-  const [weightInputVal, setWeightInputVal] = useState<string>("");
-  const [weightFatPctVal, setWeightFatPctVal] = useState<string>("");
-  const [showWeighInHistory, setShowWeighInHistory] = useState<boolean>(false);
-  const [editingScaleDate, setEditingScaleDate] = useState<string | null>(null);
-  const [editingScaleWeight, setEditingScaleWeight] = useState<string>("");
-
-  // Workout CRUD state
-  const [showAddWorkoutForm, setShowAddWorkoutForm] = useState<boolean>(false);
-  const [newWorkoutTitle, setNewWorkoutTitle] = useState<string>("Upper Strength Session");
-  const [newWorkoutTemplateId, setNewWorkoutTemplateId] = useState<string>("79D0BB3A");
-  const [newWorkoutSets, setNewWorkoutSets] = useState<string>("3");
-  const [newWorkoutWeight, setNewWorkoutWeight] = useState<string>("90");
-  const [newWorkoutReps, setNewWorkoutReps] = useState<string>("7");
-  const [newWorkoutDurationMin, setNewWorkoutDurationMin] = useState<string>("50");
-  const [newWorkoutNotes, setNewWorkoutNotes] = useState<string>("");
-  const [editingWorkoutId, setEditingWorkoutId] = useState<string | null>(null);
-  const [editingWorkoutTitle, setEditingWorkoutTitle] = useState<string>("");
-  const [editingWorkoutNote, setEditingWorkoutNote] = useState<string>("");
-
-  // Routine AI & Direct Routine Editor state
-  const [convertTargetPhase, setConvertTargetPhase] = useState<PhaseType>("cut");
-  const [syncRoutineMode, setSyncRoutineMode] = useState<"create_folder" | "update_in_place">(
-    "update_in_place"
-  );
-  const [showPayloadJson, setShowPayloadJson] = useState<boolean>(false);
-  const [addExerciseTemplateByRoutine, setAddExerciseTemplateByRoutine] = useState<
-    Record<string, string>
+  const [exerciseHistoryById, setExerciseHistoryById] = useState<
+    Record<string, HevyExerciseHistoryEntry[]>
   >({});
-  const [archPhase, setArchPhase] = useState<PhaseType>("cut");
-  const [archDays, setArchDays] = useState<3 | 4 | 5 | 6>(4);
-  const [archCapMin, setArchCapMin] = useState<number>(60);
-  const [archPriority, setArchPriority] = useState<HevyMuscleGroup[]>(["chest", "upper_back"]);
-  const [archPrefNote, setArchPrefNote] = useState<string>("");
-  const [generatedPlans, setGeneratedPlans] = useState<RoutineConversionPlan[]>(() =>
-    compileDeterministicSplit({
+
+  const [hevyConnected, setHevyConnected] = useState(false);
+  const [hevySyncing, setHevySyncing] = useState(false);
+  const [savingRoutine, setSavingRoutine] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showMuscleModal, setShowMuscleModal] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Routine Builder state (Lyfta-style minimal controls)
+  const [routineSource, setRoutineSource] = useState<"builder" | "hevy">("builder");
+  const [daysPerWeek, setDaysPerWeek] = useState<3 | 4 | 5>(4);
+  const [durationMin, setDurationMin] = useState<45 | 60 | 75>(60);
+  const [selectedMuscles, setSelectedMuscles] = useState<VisualMuscleKey[]>([
+    "chest",
+    "back",
+    "quadriceps",
+    "glutes",
+  ]);
+  const [selectedDayIdx, setSelectedDayIdx] = useState(0);
+  const [showAddExercise, setShowAddExercise] = useState(false);
+  const [exerciseSearch, setExerciseSearch] = useState("");
+
+  const templatesById = useMemo(() => {
+    const map: Record<string, HevyExerciseTemplate> = { ...CURATED_HEVY_TEMPLATES_BY_ID };
+    for (const t of exerciseCatalog) map[t.id] = t;
+    return map;
+  }, [exerciseCatalog]);
+
+  const [builderDays, setBuilderDays] = useState<EditableDayPlan[]>(() => {
+    const compiled = compileDeterministicSplit({
       phaseType: "cut",
       daysPerWeek: 4,
       sessionCapMinutes: 60,
-      priorityMuscles: ["chest", "upper_back"],
+      priorityMuscles: ["chest", "upper_back", "quadriceps", "glutes"],
       verifiedCatalog: CURATED_HEVY_EXERCISE_CATALOG,
-    }).plans
+    });
+    return plansToEditableDays(compiled.plans, CURATED_HEVY_TEMPLATES_BY_ID);
+  });
+
+  // Today Nutrition & Weight state
+  const [foodComposerMode, setFoodComposerMode] = useState<"none" | "search" | "custom" | "draft">(
+    "none"
   );
-  const [generatingSplit, setGeneratingSplit] = useState<boolean>(false);
-
-  // Nutrition Log, Dish Upload & Meal CRUD state
+  const [foodQuery, setFoodQuery] = useState("");
   const [mealSlot, setMealSlot] = useState<MealSlot>("lunch");
-  const [mealHintText, setMealHintText] = useState<string>("");
-  const [mealPhotoDataUrl, setMealPhotoDataUrl] = useState<string | undefined>(undefined);
-  const [mealPhotoFileName, setMealPhotoFileName] = useState<string>("");
+  const [draftPhotoUrl, setDraftPhotoUrl] = useState<string | undefined>(undefined);
   const [draftItems, setDraftItems] = useState<MealLogItem[]>([]);
-  const [draftReason, setDraftReason] = useState<string>("");
-  const [draftAddRefId, setDraftAddRefId] = useState<string>("usda_chicken_breast_cooked");
-  const [draftAddGrams, setDraftAddGrams] = useState<string>("150");
-  const [analyzingMeal, setAnalyzingMeal] = useState<boolean>(false);
-  const [editingMealId, setEditingMealId] = useState<string | null>(null);
-  const [editingMealSlot, setEditingMealSlot] = useState<MealSlot>("lunch");
-  const [editingMealItems, setEditingMealItems] = useState<MealLogItem[]>([]);
-  const [editingMealNotes, setEditingMealNotes] = useState<string>("");
+  const [analyzingPhoto, setAnalyzingPhoto] = useState(false);
 
-  // Custom Food / Dish CRUD & Barcode / Label OCR state
-  const [aiMode, setAiMode] = useState<ClientAiMode>("server_shield");
-  const [byokKey, setByokKey] = useState<string>("");
-  const [barcodeInput, setBarcodeInput] = useState<string>("");
-  const [customFoodName, setCustomFoodName] = useState<string>("");
-  const [customFoodServingG, setCustomFoodServingG] = useState<string>("250");
-  const [customFoodKcal, setCustomFoodKcal] = useState<string>("");
-  const [customFoodProtein, setCustomFoodProtein] = useState<string>("");
-  const [customFoodCarbs, setCustomFoodCarbs] = useState<string>("");
-  const [customFoodFat, setCustomFoodFat] = useState<string>("");
-  const [editingBrandId, setEditingBrandId] = useState<string | null>(null);
-  const [editBrandName, setEditBrandName] = useState<string>("");
-  const [editBrandGrams, setEditBrandGrams] = useState<string>("");
-  const [editBrandKcal, setEditBrandKcal] = useState<string>("");
-  const [editBrandProtein, setEditBrandProtein] = useState<string>("");
-  const [editBrandCarbs, setEditBrandCarbs] = useState<string>("");
-  const [editBrandFat, setEditBrandFat] = useState<string>("");
-  const [editingRecipeId, setEditingRecipeId] = useState<string | null>(null);
-  const [editRecipeName, setEditRecipeName] = useState<string>("");
+  const [customName, setCustomName] = useState("");
+  const [customKcal, setCustomKcal] = useState("");
+  const [customProtein, setCustomProtein] = useState("");
+  const [customCarbs, setCustomCarbs] = useState("");
+  const [customFat, setCustomFat] = useState("");
 
-  // Share Card Modal & PWA Install Modal
-  const [sharePreviewUrl, setSharePreviewUrl] = useState<string | null>(null);
-  const [shareWorkoutId, setShareWorkoutId] = useState<string | undefined>(undefined);
-  const [shareLoading, setShareLoading] = useState<boolean>(false);
-  const [showInstallModal, setShowInstallModal] = useState<boolean>(false);
-  const [deferredInstallPrompt, setDeferredInstallPrompt] =
-    useState<BeforeInstallPromptEvent | null>(null);
-  const [isStandalonePwa, setIsStandalonePwa] = useState<boolean>(false);
+  const [chartMetric, setChartMetric] = useState<"weight" | "tdee">("weight");
+  const [weightInput, setWeightInput] = useState("");
+  const [showWeightList, setShowWeightList] = useState(false);
 
   const cloudSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+
+  function showNotice(msg: string) {
+    setToast(msg);
+    setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 2600);
+  }
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
   useEffect(() => {
+    setMounted(true);
     if (typeof window === "undefined") return;
+
     const params = new URLSearchParams(window.location.search);
-    const tabParam = params.get("tab");
-    if (
-      tabParam === "phase_hub" ||
-      tabParam === "routine_ai" ||
-      tabParam === "fuel_log" ||
-      tabParam === "pantry_sync"
-    ) {
-      setActiveTab(tabParam);
+    const tab = params.get("tab");
+    if (tab === "today" || tab === "fuel_log" || tab === "phase_hub") {
+      setActiveTab("today");
+    } else if (tab === "routines" || tab === "routine_ai") {
+      setActiveTab("routines");
     }
 
     if ("serviceWorker" in window.navigator) {
       window.navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
 
-    const standalone =
-      window.matchMedia?.("(display-mode: standalone)").matches ||
-      Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone);
-    setIsStandalonePwa(standalone);
-
-    const onBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
-    };
-    const onInstalled = () => {
-      setIsStandalonePwa(true);
-      setDeferredInstallPrompt(null);
-      setShowInstallModal(false);
-    };
-
-    window.addEventListener("beforeinstallprompt", onBeforeInstall);
-    window.addEventListener("appinstalled", onInstalled);
-    return () => {
-      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
-      window.removeEventListener("appinstalled", onInstalled);
-    };
-  }, []);
-
-  useEffect(() => {
     let cancelled = false;
-
-    const savedByok =
-      typeof window !== "undefined"
-        ? window.localStorage.getItem(CUTBULK_NAMESPACE.localStorage.byokAi)
-        : null;
-    if (savedByok) {
-      try {
-        const parsed = JSON.parse(savedByok) as { mode?: ClientAiMode; key?: string };
-        if (parsed.mode) setAiMode(parsed.mode);
-        if (parsed.key) setByokKey(parsed.key);
-      } catch {
-        // Ignore
-      }
-    }
-
     (async () => {
+      const localSaved = await localStore.loadState();
+      const cleanLocal =
+        localSaved && !isLegacySampleState(localSaved)
+          ? localSaved
+          : createCleanAppState({ todayDateKey: toLocalDateKey(new Date()) });
+
+      if (!cancelled) {
+        setAppState(cleanLocal);
+        if (cleanLocal.hevyRoutines.length > 0) {
+          setRoutineSource("hevy");
+        }
+      }
+
       try {
         const res = await fetch("/api/state");
         if (!res.ok) return;
@@ -337,30 +326,28 @@ export default function CutBulkApp() {
         if (cancelled || !json.authenticated || !json.session) return;
 
         setHevyConnected(true);
-        setIsDemoMode(false);
-        setWeightDateVal(toLocalDateKey(new Date()));
+        const remoteClean =
+          json.state && !isLegacySampleState(json.state) ? json.state : cleanLocal;
+        const merged: CutBulkAppState = {
+          ...remoteClean,
+          profile: {
+            ...remoteClean.profile,
+            hevyUserId: json.session.hevyUserId,
+            hevyUsername: json.session.username,
+            weightUnit: json.session.weightUnit,
+            isHevyPro: json.session.isPro,
+          },
+        };
+        setAppState(merged);
+        await localStore.saveState(merged);
 
-        const localSaved = await localStore.loadState();
-        const base =
-          json.state ??
-          localSaved ??
-          createCleanAppState({
-            userId: json.session.hevyUserId,
-            displayName: json.session.username,
-          });
-
-        base.profile.hevyUserId = json.session.hevyUserId;
-        base.profile.hevyUsername = json.session.username;
-        base.profile.weightUnit = json.session.weightUnit;
-        base.profile.isHevyPro = json.session.isPro;
-        setAppState(base);
-
-        const params = new URLSearchParams(window.location.search);
-        if (params.get("hevy_connected") === "1" || base.hevyRoutines.length === 0) {
-          void handleHevySync(base);
+        if (params.get("hevy_connected") === "1" || merged.hevyRoutines.length === 0) {
+          void handleHevySync(merged);
+        } else {
+          setRoutineSource("hevy");
         }
       } catch {
-        // Stay in Sample Demo Mode
+        // Offline local mode
       }
     })();
 
@@ -370,53 +357,81 @@ export default function CutBulkApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function updateState(updater: (prev: CutBulkAppState) => CutBulkAppState) {
+  function commitState(updater: (prev: CutBulkAppState) => CutBulkAppState) {
     setAppState((prev) => {
       const next = updater(prev);
-      if (!isDemoMode) {
-        void localStore.saveState(next);
-        if (hevyConnected) {
-          if (cloudSyncTimerRef.current) clearTimeout(cloudSyncTimerRef.current);
-          cloudSyncTimerRef.current = setTimeout(() => {
-            void fetch("/api/state", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ state: next }),
-            }).catch(() => {});
-          }, CUTBULK_NAMESPACE.quotaGuardrails.clientSyncDebounceMs);
-        }
+      void localStore.saveState(next);
+      if (hevyConnected) {
+        if (cloudSyncTimerRef.current) clearTimeout(cloudSyncTimerRef.current);
+        cloudSyncTimerRef.current = setTimeout(() => {
+          void fetch("/api/state", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ state: next }),
+          }).catch(() => {});
+        }, CUTBULK_NAMESPACE.quotaGuardrails.clientSyncDebounceMs);
       }
       return next;
     });
   }
 
-  function switchDemoScenario(scenario: SampleDemoScenario) {
-    const nextDemo = createSampleDemoState(scenario);
-    setIsDemoMode(true);
-    setDemoScenario(scenario);
-    setAppState(nextDemo);
-    setExerciseHistoryById(nextDemo.demoExerciseHistory);
-    setConvertTargetPhase(nextDemo.phaseConfig.phaseType);
-    setWeightDateVal(SAMPLE_DEMO_REFERENCE_DATE_KEY);
-    const labelMap: Record<SampleDemoScenario, string> = {
-      baseline_cut: "Loaded Week 4 Cut baseline (strength steady, -0.62% bodyweight/wk).",
-      heavy_leg_webhook:
-        "Loaded Heavy Leg Session: training-day carb shift applied & 36h cramp/fatigue note analyzed.",
-      cut_shield_alert:
-        "Loaded Muscle-Loss Drop scenario: Bench & Row strength dropping at -1.08% BW/wk — exercise swaps ready.",
-      lean_bulk_unlock:
-        "Loaded Lean Bulk scenario (+0.24% BW/wk): recovery supports +1 set on priority muscles.",
-    };
-    setToast({ text: labelMap[scenario], tone: scenario === "cut_shield_alert" ? "warn" : "ok" });
+  function rebuildBuilderPlans(
+    nextPhase: PhaseType,
+    nextDays: 3 | 4 | 5,
+    nextDur: 45 | 60 | 75,
+    nextMuscles: VisualMuscleKey[]
+  ) {
+    const hevyMuscles: HevyMuscleGroup[] = nextMuscles.flatMap(
+      (mk) => VISUAL_MUSCLE_GROUPS.find((g) => g.key === mk)?.hevyMuscles.slice(0, 1) ?? []
+    );
+    const compiled = compileDeterministicSplit({
+      phaseType: nextPhase,
+      daysPerWeek: nextDays,
+      sessionCapMinutes: nextDur,
+      priorityMuscles: hevyMuscles.length ? hevyMuscles : ["chest", "upper_back"],
+      verifiedCatalog: exerciseCatalog,
+    });
+    const nextEditable = plansToEditableDays(compiled.plans, templatesById);
+    // Filter or prioritize selected muscles if 1-3 specific muscles are chosen
+    if (nextMuscles.length >= 1 && nextMuscles.length <= 3) {
+      const allowedSet = new Set<HevyMuscleGroup>(
+        nextMuscles.flatMap(
+          (mk) => VISUAL_MUSCLE_GROUPS.find((g) => g.key === mk)?.hevyMuscles ?? []
+        )
+      );
+      const matchingPool = exerciseCatalog.filter((t) =>
+        allowedSet.has(t.primary_muscle_group)
+      );
+      const targetSets = nextPhase === "cut" ? 3 : 4;
+      const customSingle: EditableDayPlan = {
+        id: "gen_custom_focus",
+        title: `${nextMuscles.map((m) => m[0].toUpperCase() + m.slice(1)).join(" & ")} (${nextPhase === "cut" ? "Cut" : "Bulk"})`,
+        exercises: matchingPool.slice(0, nextDur <= 45 ? 5 : 7).map((tpl) => ({
+          templateId: tpl.id,
+          title: tpl.title,
+          sets: targetSets,
+          repStart: 8,
+          repEnd: 10,
+          restSeconds: 120,
+        })),
+      };
+      if (customSingle.exercises.length > 0) {
+        setBuilderDays([customSingle, ...nextEditable.slice(1)]);
+        setSelectedDayIdx(0);
+        return;
+      }
+    }
+    setBuilderDays(nextEditable);
+    setSelectedDayIdx(0);
   }
 
-  async function handleHevySync(overrideBase?: CutBulkAppState) {
+  async function handleHevySync(seedState?: CutBulkAppState) {
     setHevySyncing(true);
     try {
       const res = await fetch("/api/hevy/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ devApiKey: devApiKey || undefined }),
+        body: JSON.stringify({}),
       });
       const json = (await res.json()) as {
         ok?: boolean;
@@ -435,69 +450,57 @@ export default function CutBulkApp() {
         syncedAt?: string;
       };
       if (!res.ok || !json.ok) {
-        setToast({ text: json.error || "Hevy sync failed", tone: "warn" });
+        showNotice(json.error || "Sync failed");
         return;
       }
-
-      setIsDemoMode(false);
       setHevyConnected(true);
       if (json.exerciseTemplates?.length) setExerciseCatalog(json.exerciseTemplates);
       if (json.exerciseHistoryById) setExerciseHistoryById(json.exerciseHistoryById);
 
-      const seed = overrideBase ?? (isDemoMode ? createCleanAppState() : appState);
-      const mergedScale = new Map(seed.scaleEntries.map((e) => [e.dateKey, e]));
-      for (const se of json.scaleEntries ?? []) {
-        mergedScale.set(se.dateKey, se);
-      }
+      const base = seedState ?? appState;
+      const scaleMap = new Map(base.scaleEntries.map((e) => [e.dateKey, e]));
+      for (const se of json.scaleEntries ?? []) scaleMap.set(se.dateKey, se);
 
       const next: CutBulkAppState = {
-        ...seed,
+        ...base,
         profile: {
-          ...seed.profile,
-          hevyUserId: json.userInfo?.id ?? seed.profile.hevyUserId,
-          hevyUsername: json.userInfo?.username ?? seed.profile.hevyUsername,
-          weightUnit: json.userInfo?.weight_unit ?? seed.profile.weightUnit,
+          ...base.profile,
+          hevyUserId: json.userInfo?.id ?? base.profile.hevyUserId,
+          hevyUsername: json.userInfo?.username ?? base.profile.hevyUsername,
+          weightUnit: json.userInfo?.weight_unit ?? base.profile.weightUnit,
           isHevyPro: Boolean(json.userInfo?.is_pro),
         },
-        scaleEntries: Array.from(mergedScale.values()),
-        hevyWorkouts: json.workouts ?? seed.hevyWorkouts,
-        hevyRoutines: json.routines ?? seed.hevyRoutines,
+        scaleEntries: Array.from(scaleMap.values()).sort((a, b) =>
+          a.dateKey.localeCompare(b.dateKey)
+        ),
+        hevyWorkouts: json.workouts ?? base.hevyWorkouts,
+        hevyRoutines: json.routines ?? base.hevyRoutines,
         lastHevySyncAt: json.syncedAt ?? new Date().toISOString(),
       };
       setAppState(next);
       await localStore.saveState(next);
-      setToast({
-        text: `Synced ${next.hevyWorkouts.length} workouts, ${next.hevyRoutines.length} routines, and ${next.scaleEntries.length} weigh-ins from Hevy.`,
-        tone: "ok",
-      });
+      if (next.hevyRoutines.length > 0) {
+        setRoutineSource("hevy");
+        setSelectedDayIdx(0);
+      }
+      showNotice("Synced with Hevy");
     } catch {
-      setToast({ text: "Network error while syncing with Hevy.", tone: "warn" });
+      showNotice("Could not reach Hevy");
     } finally {
       setHevySyncing(false);
     }
   }
 
-  // -------------------------------------------------------------------------
-  // Deterministic Physiological Calculations
-  // -------------------------------------------------------------------------
-
-  const activeDateKey = useMemo(
-    () => (isDemoMode ? SAMPLE_DEMO_REFERENCE_DATE_KEY : toLocalDateKey(new Date())),
-    [isDemoMode]
+  const todayKey = useMemo(
+    () => (mounted ? toLocalDateKey(new Date()) : "2026-12-25"),
+    [mounted]
   );
 
-  const templatesById = useMemo(() => {
-    const map: Record<string, HevyExerciseTemplate> = { ...CURATED_HEVY_TEMPLATES_BY_ID };
-    for (const t of exerciseCatalog) map[t.id] = t;
-    return map;
-  }, [exerciseCatalog]);
+  const unit = appState.profile.weightUnit;
+  const phase = appState.phaseConfig.phaseType;
 
-  const ewmaSeries = useMemo(
-    () => computeEwmaWeightSeries(appState.scaleEntries),
-    [appState.scaleEntries]
-  );
-
-  const tdeeEstimate = useMemo(
+  // Calculations from real state only
+  const tdee = useMemo(
     () =>
       computeAdaptiveTdee({
         profile: appState.profile,
@@ -505,3676 +508,1772 @@ export default function CutBulkApp() {
         scaleEntries: appState.scaleEntries,
         mealLogs: appState.mealLogs,
         confirmedLowCalorieDateKeys: appState.confirmedLowCalorieDateKeys,
-        referenceDateKey: activeDateKey,
+        referenceDateKey: todayKey,
       }),
-    [
-      appState.profile,
-      appState.phaseConfig,
-      appState.scaleEntries,
-      appState.mealLogs,
-      appState.confirmedLowCalorieDateKeys,
-      activeDateKey,
-    ]
+    [appState, todayKey]
   );
 
   const todayWorkout = useMemo(
-    () => appState.hevyWorkouts.find((w) => w.start_time.slice(0, 10) === activeDateKey),
-    [appState.hevyWorkouts, activeDateKey]
+    () => appState.hevyWorkouts.find((w) => w.start_time.slice(0, 10) === todayKey),
+    [appState.hevyWorkouts, todayKey]
   );
 
-  const compoundDiagnostics = useMemo(() => {
-    return Object.entries(exerciseHistoryById)
-      .map(([tplId, entries]) => {
-        if (!entries.length) return null;
-        const title =
-          templatesById[tplId]?.title ??
-          appState.hevyRoutines
-            .flatMap((r) => r.exercises)
-            .find((e) => e.exercise_template_id === tplId)?.title ??
-          tplId;
-        return analyzeCompoundExerciseHistory({
-          exerciseTemplateId: tplId,
-          exerciseTitle: title,
-          entries,
-        });
-      })
-      .filter((d): d is NonNullable<typeof d> => Boolean(d && d.exposuresAnalyzed > 0));
-  }, [exerciseHistoryById, templatesById, appState.hevyRoutines]);
-
-  const phaseDecision = useMemo(
-    () =>
-      evaluatePhaseHealth({
-        phaseConfig: appState.phaseConfig,
-        tdee: tdeeEstimate,
-        compoundDiagnostics,
-        routines: appState.hevyRoutines,
-        templatesById,
-      }),
-    [appState.phaseConfig, tdeeEstimate, compoundDiagnostics, appState.hevyRoutines, templatesById]
-  );
-
-  // Trailing 7-day average intake & protein for energy balance and muscle-loss forecast
-  const trailing7DayNutrition = useMemo(() => {
-    const byDay = new Map<string, { kcal: number; proteinG: number }>();
-    for (const m of appState.mealLogs) {
-      const cur = byDay.get(m.dateKey) ?? { kcal: 0, proteinG: 0 };
-      cur.kcal += m.totalNutrients.calories;
-      cur.proteinG += m.totalNutrients.proteinG;
-      byDay.set(m.dateKey, cur);
-    }
-    const recentDays = Array.from(byDay.entries())
-      .filter(([dk, v]) => dk <= activeDateKey && v.kcal >= 1000)
-      .sort((a, b) => b[0].localeCompare(a[0]))
-      .slice(0, 7);
-    if (!recentDays.length) {
-      return { avgKcal: 0, avgProteinG: 0, daysCount: 0 };
-    }
-    const sumKcal = recentDays.reduce((s, [, v]) => s + v.kcal, 0);
-    const sumProt = recentDays.reduce((s, [, v]) => s + v.proteinG, 0);
-    return {
-      avgKcal: Math.round(sumKcal / recentDays.length),
-      avgProteinG: Math.round(sumProt / recentDays.length),
-      daysCount: recentDays.length,
-    };
-  }, [appState.mealLogs, activeDateKey]);
-
-  const muscleForecast = useMemo(
-    () =>
-      forecastMuscleRetentionAndSwaps({
-        phaseConfig: appState.phaseConfig,
-        tdee: tdeeEstimate,
-        compoundDiagnostics,
-        exerciseHistoryById,
-        routines: appState.hevyRoutines,
-        avgDailyProteinG7d: trailing7DayNutrition.avgProteinG || 165,
-        templatesById,
-      }),
-    [
-      appState.phaseConfig,
-      tdeeEstimate,
-      compoundDiagnostics,
-      exerciseHistoryById,
-      appState.hevyRoutines,
-      trailing7DayNutrition.avgProteinG,
-      templatesById,
-    ]
-  );
-
-  const dailyFuel = useMemo(
+  const fuel = useMemo(
     () =>
       computeDailyFuelTarget({
-        dateKey: activeDateKey,
+        dateKey: todayKey,
         profile: appState.profile,
         phaseConfig: appState.phaseConfig,
-        tdee: tdeeEstimate,
+        tdee,
         todayWorkout,
         templatesById,
       }),
-    [activeDateKey, appState.profile, appState.phaseConfig, tdeeEstimate, todayWorkout, templatesById]
+    [todayKey, appState.profile, appState.phaseConfig, tdee, todayWorkout, templatesById]
   );
 
   const todayMeals = useMemo(
-    () => appState.mealLogs.filter((m) => m.dateKey === activeDateKey),
-    [appState.mealLogs, activeDateKey]
+    () => appState.mealLogs.filter((m) => m.dateKey === todayKey),
+    [appState.mealLogs, todayKey]
   );
+  const consumed = useMemo(() => aggregateDailyNutrients(todayMeals), [todayMeals]);
 
-  const todayConsumed = useMemo(() => aggregateDailyNutrients(todayMeals), [todayMeals]);
-
-  const remainingKcal = Math.max(0, Math.round(dailyFuel.netTargetKcal - todayConsumed.calories));
-  const remainingProteinG = Math.max(
-    0,
-    Math.round(dailyFuel.targets.proteinG - todayConsumed.proteinG)
-  );
-  const remainingCarbsG = Math.max(
-    0,
-    Math.round(dailyFuel.targets.carbsG - todayConsumed.carbsG)
-  );
-
-  const quickCombos = useMemo(
-    () => buildLifterQuickCombos({ recipes: appState.recipes, brands: appState.brands }),
-    [appState.recipes, appState.brands]
-  );
-
-  const macroSolverSuggestions = useMemo(
-    () =>
-      solveMacroGapFromPantry({
-        remainingCalories: remainingKcal,
-        remainingProteinG,
-        remainingCarbsG,
-        recipes: appState.recipes,
-        brands: appState.brands,
-        limit: 3,
-      }),
-    [remainingKcal, remainingProteinG, remainingCarbsG, appState.recipes, appState.brands]
-  );
-
-  const muscleVolumeAudit = useMemo(
-    () => auditWeeklyMuscleVolume(appState.hevyRoutines, appState.phaseConfig, templatesById),
-    [appState.hevyRoutines, appState.phaseConfig, templatesById]
-  );
-
-  const convertedRoutinePlans = useMemo(
-    () =>
-      convertRoutinesForPhase({
-        routines: appState.hevyRoutines,
-        targetPhase: convertTargetPhase,
-        phaseConfig: { ...appState.phaseConfig, phaseType: convertTargetPhase },
-        templatesById,
-      }),
-    [appState.hevyRoutines, convertTargetPhase, appState.phaseConfig, templatesById]
-  );
-
-  const latestNoteDiagnostic = useMemo(() => {
-    const latestW = todayWorkout ?? appState.hevyWorkouts[0];
-    if (!latestW) return null;
-    return analyzeWorkoutNotesAgainst36hNutrients({
-      workout: latestW,
-      mealLogs: appState.mealLogs,
-      dailyTarget: dailyFuel.targets,
+  // Real synced strength drop swaps (zero fake flags when no workout history exists)
+  const swapByTemplateId = useMemo(() => {
+    const entriesCount = Object.values(exerciseHistoryById).reduce(
+      (acc, arr) => acc + arr.length,
+      0
+    );
+    if (entriesCount === 0 || appState.hevyRoutines.length === 0) {
+      return new Map<string, NextSessionExerciseSwap>();
+    }
+    const diags = Object.entries(exerciseHistoryById)
+      .map(([id, entries]) =>
+        entries.length
+          ? analyzeCompoundExerciseHistory({
+              exerciseTemplateId: id,
+              exerciseTitle: templatesById[id]?.title ?? id,
+              entries,
+            })
+          : null
+      )
+      .filter((d): d is NonNullable<typeof d> => Boolean(d));
+    const forecast = forecastMuscleRetentionAndSwaps({
+      phaseConfig: appState.phaseConfig,
+      tdee,
+      compoundDiagnostics: diags,
+      exerciseHistoryById,
+      routines: appState.hevyRoutines,
+      avgDailyProteinG7d: Math.max(120, Math.round(consumed.proteinG)),
+      templatesById,
     });
-  }, [todayWorkout, appState.hevyWorkouts, appState.mealLogs, dailyFuel.targets]);
+    const map = new Map<string, NextSessionExerciseSwap>();
+    for (const sw of forecast.suggestedSwaps) {
+      map.set(sw.fromTemplateId, sw);
+    }
+    return map;
+  }, [exerciseHistoryById, appState.hevyRoutines, appState.phaseConfig, tdee, consumed.proteinG, templatesById]);
 
-  const unit = appState.profile.weightUnit;
-  const freeTierWouldExceed4 =
-    !appState.profile.isHevyPro &&
-    appState.hevyRoutines.length + convertedRoutinePlans.length > 4;
+  const activeDays: EditableDayPlan[] = useMemo(() => {
+    if (routineSource === "hevy" && appState.hevyRoutines.length > 0) {
+      return hevyRoutinesToEditableDays(appState.hevyRoutines);
+    }
+    return builderDays;
+  }, [routineSource, appState.hevyRoutines, builderDays]);
 
-  // -------------------------------------------------------------------------
-  // Interactive Handlers (Weigh-In CRUD, Workout CRUD, Routine Swaps, Meals & Foods CRUD)
-  // -------------------------------------------------------------------------
+  const currentDay = activeDays[Math.min(selectedDayIdx, Math.max(0, activeDays.length - 1))];
 
-  async function handleLogWeight() {
-    const num = Number.parseFloat(weightInputVal);
-    if (!Number.isFinite(num) || num <= 20) return;
-    const weightKg = unit === "lbs" ? lbsToKg(num) : num;
-    const fatNum = Number.parseFloat(weightFatPctVal);
-    const fatPercent = Number.isFinite(fatNum) && fatNum >= 3 && fatNum <= 60 ? fatNum : undefined;
-    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(weightDateVal) ? weightDateVal : activeDateKey;
-
-    updateState((prev) => {
-      const existing = prev.scaleEntries.find((e) => e.dateKey === targetDate);
-      const filtered = prev.scaleEntries.filter((e) => e.dateKey !== targetDate);
-      const nextFat = fatPercent ?? existing?.fatPercent;
-      const nextLean = nextFat !== undefined ? round2(weightKg * (1 - nextFat / 100)) : existing?.leanMassKg;
-      return {
-        ...prev,
-        scaleEntries: [
-          ...filtered,
-          {
-            dateKey: targetDate,
-            weightKg,
-            fatPercent: nextFat,
-            leanMassKg: nextLean,
-            waistCm: existing?.waistCm,
-            source: "local" as const,
-            syncedToHevy: hevyConnected && !isDemoMode,
-          },
-        ].sort((a, b) => a.dateKey.localeCompare(b.dateKey)),
-      };
-    });
-    setWeightInputVal("");
-    setWeightFatPctVal("");
-
-    if (!isDemoMode && (hevyConnected || devApiKey)) {
-      const res = await fetch("/api/hevy/measurements", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          dateKey: targetDate,
-          weightKg,
-          devApiKey: devApiKey || undefined,
-        }),
-      });
-      if (res.ok) {
-        setToast({
-          text: `Saved ${formatWeight(weightKg, unit)} (${targetDate}) and synced to Hevy.`,
-          tone: "ok",
-        });
-        return;
+  const muscleSetCounts = useMemo(() => {
+    const counts: Record<VisualMuscleKey, number> = {
+      chest: 0,
+      back: 0,
+      shoulders: 0,
+      quadriceps: 0,
+      hamstrings: 0,
+      glutes: 0,
+      biceps: 0,
+      triceps: 0,
+      abdominals: 0,
+    };
+    for (const d of activeDays) {
+      for (const ex of d.exercises) {
+        const vm = mapHevyMuscleToVisual(templatesById[ex.templateId]?.primary_muscle_group);
+        counts[vm] += ex.sets;
       }
     }
-    setToast({
-      text: `Saved ${formatWeight(weightKg, unit)} (${targetDate}) to bodyweight trend.`,
-      tone: "ok",
-    });
-  }
+    return counts;
+  }, [activeDays, templatesById]);
 
-  function handleSaveEditedWeighIn(dateKey: string) {
-    const num = Number.parseFloat(editingScaleWeight);
-    if (!Number.isFinite(num) || num <= 20) return;
-    const weightKg = unit === "lbs" ? lbsToKg(num) : num;
-    updateState((prev) => ({
-      ...prev,
-      scaleEntries: prev.scaleEntries.map((e) =>
-        e.dateKey === dateKey ? { ...e, weightKg } : e
-      ),
-    }));
-    setEditingScaleDate(null);
-    setToast({ text: `Updated weigh-in for ${dateKey} to ${formatWeight(weightKg, unit)}.`, tone: "ok" });
-  }
-
-  function handleDeleteWeighIn(dateKey: string) {
-    updateState((prev) => ({
-      ...prev,
-      scaleEntries: prev.scaleEntries.filter((e) => e.dateKey !== dateKey),
-    }));
-    setToast({ text: `Deleted weigh-in for ${dateKey}.`, tone: "info" });
-  }
-
-  function handleAddLocalWorkout() {
-    const setsN = Math.max(1, Math.min(10, Number.parseInt(newWorkoutSets, 10) || 3));
-    const weightVal = Number.parseFloat(newWorkoutWeight) || 60;
-    const weightKg = unit === "lbs" ? lbsToKg(weightVal) : weightVal;
-    const repsN = Math.max(1, Math.min(30, Number.parseInt(newWorkoutReps, 10) || 8));
-    const durMin = Math.max(15, Math.min(150, Number.parseInt(newWorkoutDurationMin, 10) || 45));
-    const tpl = templatesById[newWorkoutTemplateId];
-    const startIso = `${activeDateKey}T17:00:00.000Z`;
-    const endIso = new Date(Date.parse(startIso) + durMin * 60_000).toISOString();
-    const wid = `local_w_${Date.now()}`;
-
-    const workout: HevyWorkout = {
-      id: wid,
-      title: newWorkoutTitle.trim() || "Training Session",
-      description: newWorkoutNotes.trim() || undefined,
-      start_time: startIso,
-      end_time: endIso,
-      media: [],
-      exercises: [
-        {
-          index: 0,
-          title: tpl?.title ?? "Compound Lift",
-          exercise_template_id: newWorkoutTemplateId,
-          pinned_notes: [],
-          sets: Array.from({ length: setsN }, (_, idx) => ({
-            index: idx,
-            type: "normal" as const,
-            weight_kg: weightKg,
-            reps: repsN,
-          })),
-        },
-      ],
-    };
-
-    updateState((prev) => ({
-      ...prev,
-      hevyWorkouts: [workout, ...prev.hevyWorkouts],
-    }));
-
-    // Also append to local exerciseHistoryById so muscle retention reads this new exposure immediately
-    setExerciseHistoryById((prev) => {
-      const existing = prev[newWorkoutTemplateId] ?? [];
-      const newEntries: HevyExerciseHistoryEntry[] = workout.exercises[0].sets.map((s) => ({
-        workout_id: wid,
-        workout_title: workout.title,
-        workout_start_time: startIso,
-        workout_end_time: endIso,
-        exercise_template_id: newWorkoutTemplateId,
-        weight_kg: s.weight_kg ?? weightKg,
-        reps: s.reps ?? repsN,
-        distance_meters: null,
-        duration_seconds: null,
-        rpe: null,
-        custom_metric: null,
-        set_type: "normal",
-      }));
-      return {
-        ...prev,
-        [newWorkoutTemplateId]: [...existing, ...newEntries],
-      };
-    });
-
-    setShowAddWorkoutForm(false);
-    setNewWorkoutNotes("");
-    setToast({
-      text: `Logged "${workout.title}" — daily carb shift and muscle retention updated.`,
-      tone: "ok",
-    });
-  }
-
-  function handleSaveEditedWorkout(workoutId: string) {
-    updateState((prev) => ({
-      ...prev,
-      hevyWorkouts: prev.hevyWorkouts.map((w) =>
-        w.id === workoutId
-          ? {
-              ...w,
-              title: editingWorkoutTitle.trim() || w.title,
-              description: editingWorkoutNote.trim() || undefined,
-            }
-          : w
-      ),
-    }));
-    setEditingWorkoutId(null);
-    setToast({ text: "Updated workout session details.", tone: "ok" });
-  }
-
-  function handleDeleteWorkout(workoutId: string) {
-    updateState((prev) => ({
-      ...prev,
-      hevyWorkouts: prev.hevyWorkouts.filter((w) => w.id !== workoutId),
-    }));
-    setToast({ text: "Removed workout session.", tone: "info" });
-  }
-
-  async function handleApplyExerciseSwap(swap: NextSessionExerciseSwap) {
-    const targetRoutine = appState.hevyRoutines.find((r) => r.id === swap.routineId);
-    if (!targetRoutine) return;
-
-    const plan = applyExerciseSwapToRoutine({
-      routine: targetRoutine,
-      swap,
-      targetPhase: appState.phaseConfig.phaseType,
-    });
-
-    const snapshot: RoutineSnapshotRecord = {
-      snapshotId: `snap_swap_${Date.now()}`,
-      userId: appState.profile.userId,
-      createdAt: new Date().toISOString(),
-      reason: "cut_shield_trim",
-      hevyRoutineId: targetRoutine.id,
-      routineTitle: targetRoutine.title,
-      preMutationRoutine: targetRoutine,
-      diffSummary: [`Swapped ${swap.fromTitle} → ${swap.toTitle} (${swap.recommendedWorkingSets}×${swap.recommendedRepRange.start}-${swap.recommendedRepRange.end})`],
-    };
-
-    if (!isDemoMode && (hevyConnected || devApiKey)) {
-      await fetch("/api/hevy/routines/apply", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: "update_in_place",
-          reason: "cut_shield_trim",
-          plans: [plan],
-          devApiKey: devApiKey || undefined,
-        }),
-      }).catch(() => {});
-    }
-
-    updateState((prev) => ({
-      ...prev,
-      phaseConfig: {
-        ...prev.phaseConfig,
-        targetWeeklyRatePctBW:
-          prev.phaseConfig.phaseType === "cut" && muscleForecast.losingMuscleMassFlag
-            ? -0.55
-            : prev.phaseConfig.targetWeeklyRatePctBW,
-      },
-      hevyRoutines: prev.hevyRoutines.map((r) =>
-        r.id !== targetRoutine.id
-          ? r
-          : {
-              ...r,
-              exercises: plan.hevyWritePayload.routine.exercises.map((we, idx) => ({
-                index: idx,
-                title: templatesById[we.exercise_template_id]?.title ?? we.exercise_template_id,
-                exercise_template_id: we.exercise_template_id,
-                rest_seconds: we.rest_seconds ?? 150,
-                pinned_notes: (we.pinned_notes ?? []).map((n, ni) => ({
-                  id: `note_sw_${ni}`,
-                  content: n.content,
-                  created_at: new Date().toISOString(),
-                })),
-                sets: we.sets.map((s, si) => ({
-                  index: si,
-                  type: s.type,
-                  weight_kg: s.weight_kg ?? null,
-                  reps: s.reps ?? null,
-                  rep_range: s.rep_range ?? null,
-                })),
-              })),
-            }
-      ),
-      routineSnapshots: [snapshot, ...prev.routineSnapshots],
-    }));
-
-    setToast({
-      text: `Updated "${targetRoutine.title}": replaced ${swap.fromTitle} with ${swap.toTitle} (backup saved).`,
-      tone: "ok",
-    });
-  }
-
-  async function handleApplyCutShieldAction() {
-    const trimPlans = appState.hevyRoutines
-      .map((r) => applyCutShieldTrimToRoutine(r, phaseDecision))
-      .filter((p): p is RoutineConversionPlan => Boolean(p));
-
-    const snapshotsCreated: RoutineSnapshotRecord[] = [];
-    const nextRoutines = appState.hevyRoutines.map((r) => {
-      const match = trimPlans.find((p) => p.sourceRoutineId === r.id);
-      if (!match) return r;
-      snapshotsCreated.push({
-        snapshotId: `snap_${Date.now()}_${r.id.slice(0, 6)}`,
-        userId: appState.profile.userId,
-        createdAt: new Date().toISOString(),
-        reason: "cut_shield_trim",
-        hevyRoutineId: r.id,
-        routineTitle: r.title,
-        preMutationRoutine: r,
-        diffSummary: match.exerciseDiffs
-          .filter((d) => d.beforeWorkingSets !== d.afterWorkingSets)
-          .map((d) => `${d.exerciseTitle}: ${d.beforeWorkingSets} → ${d.afterWorkingSets} working sets`),
-      });
-      return {
-        ...r,
-        exercises: match.hevyWritePayload.routine.exercises.map((we, idx) => ({
-          index: idx,
-          title:
-            templatesById[we.exercise_template_id]?.title ??
-            r.exercises[idx]?.title ??
-            we.exercise_template_id,
-          exercise_template_id: we.exercise_template_id,
-          rest_seconds: we.rest_seconds ?? 150,
-          pinned_notes: (we.pinned_notes ?? []).map((n, ni) => ({
-            id: `note_${ni}`,
-            content: n.content,
-            created_at: new Date().toISOString(),
-          })),
-          sets: we.sets.map((s, si) => ({
-            index: si,
-            type: s.type,
-            weight_kg: s.weight_kg ?? null,
-            reps: s.reps ?? null,
-            rep_range: s.rep_range ?? null,
-          })),
-        })),
-      };
-    });
-
-    if (!isDemoMode && (hevyConnected || devApiKey) && trimPlans.length > 0) {
-      await fetch("/api/hevy/routines/apply", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: "update_in_place",
-          reason: "cut_shield_trim",
-          plans: trimPlans,
-          devApiKey: devApiKey || undefined,
-        }),
-      });
-    }
-
-    updateState((prev) => ({
-      ...prev,
-      phaseConfig: {
-        ...prev.phaseConfig,
-        targetWeeklyRatePctBW:
-          prev.phaseConfig.phaseType === "cut" ? -0.55 : prev.phaseConfig.targetWeeklyRatePctBW,
-      },
-      hevyRoutines: nextRoutines,
-      routineSnapshots: [...snapshotsCreated, ...prev.routineSnapshots],
-    }));
-
-    setToast({
-      text: `Trimmed late fatigue sets across ${snapshotsCreated.length} routine(s) and adjusted target pace to -0.55% BW/wk.`,
-      tone: "ok",
-    });
-  }
-
-  // Direct Routine Exercise CRUD (Adjust working sets, Add exercise, Delete exercise)
-  function handleAdjustRoutineExerciseSets(routineId: string, exerciseIndex: number, delta: number) {
-    updateState((prev) => ({
-      ...prev,
-      hevyRoutines: prev.hevyRoutines.map((r) => {
-        if (r.id !== routineId) return r;
-        return {
-          ...r,
-          exercises: r.exercises.map((ex, idx) => {
-            if (idx !== exerciseIndex) return ex;
-            const warmups = ex.sets.filter((s) => s.type === "warmup");
-            const working = ex.sets.filter((s) => s.type !== "warmup");
-            const nextCount = Math.max(1, Math.min(6, working.length + delta));
-            const templateSet = working[working.length - 1] ?? {
-              type: "normal" as const,
-              weight_kg: null,
-              reps: 8,
-            };
-            const nextWorking = Array.from({ length: nextCount }, (_, si) => ({
-              ...(working[si] ?? templateSet),
-              index: warmups.length + si,
-              type: (working[si]?.type ?? "normal") as "normal",
-            }));
-            return { ...ex, sets: [...warmups, ...nextWorking] };
-          }),
-        };
-      }),
-    }));
-  }
-
-  function handleDeleteRoutineExercise(routineId: string, exerciseIndex: number) {
-    updateState((prev) => ({
-      ...prev,
-      hevyRoutines: prev.hevyRoutines.map((r) =>
-        r.id !== routineId
-          ? r
-          : {
-              ...r,
-              exercises: r.exercises
-                .filter((_, idx) => idx !== exerciseIndex)
-                .map((e, ni) => ({ ...e, index: ni })),
-            }
-      ),
-    }));
-    setToast({ text: "Removed exercise from routine.", tone: "info" });
-  }
-
-  function handleAddExerciseToRoutine(routineId: string) {
-    const tplId = addExerciseTemplateByRoutine[routineId] || "039A3B12";
-    const tpl = templatesById[tplId];
-    if (!tpl) return;
-    updateState((prev) => ({
-      ...prev,
-      hevyRoutines: prev.hevyRoutines.map((r) =>
-        r.id !== routineId
-          ? r
-          : {
-              ...r,
-              exercises: [
-                ...r.exercises,
-                {
-                  index: r.exercises.length,
-                  title: tpl.title,
-                  exercise_template_id: tpl.id,
-                  rest_seconds: 120,
-                  pinned_notes: [],
-                  sets: [
-                    { index: 0, type: "normal", weight_kg: null, reps: 10 },
-                    { index: 1, type: "normal", weight_kg: null, reps: 10 },
-                    { index: 2, type: "normal", weight_kg: null, reps: 10 },
-                  ],
-                },
-              ],
-            }
-      ),
-    }));
-    setToast({ text: `Added ${tpl.title} to routine.`, tone: "ok" });
-  }
-
-  async function handleApplyRoutinePlans(
-    plans: RoutineConversionPlan[],
-    mode: "create_folder" | "update_in_place",
-    reason: RoutineSnapshotRecord["reason"]
+  function mutateCurrentDayExercises(
+    fn: (list: EditableExerciseRow[]) => EditableExerciseRow[]
   ) {
-    if (!isDemoMode && (hevyConnected || devApiKey)) {
-      const res = await fetch("/api/hevy/routines/apply", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode,
-          folderTitle: `[CutBulk · ${convertTargetPhase.toUpperCase()}]`,
-          reason,
-          plans,
-          devApiKey: devApiKey || undefined,
-        }),
-      });
-      const json = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
-        syncedRoutines?: HevyRoutine[];
-        createdSnapshots?: RoutineSnapshotRecord[];
-        freeTierAutoFallbackApplied?: boolean;
-      };
-      if (!res.ok || !json.ok) {
-        setToast({ text: json.error || "Failed to sync routines to Hevy", tone: "warn" });
-        return;
-      }
-      updateState((prev) => ({
+    if (!currentDay) return;
+    if (routineSource === "hevy" && currentDay.sourceHevyId) {
+      commitState((prev) => ({
         ...prev,
-        phaseConfig: { ...prev.phaseConfig, phaseType: plans[0]?.targetPhase ?? prev.phaseConfig.phaseType },
-        hevyRoutines:
-          mode === "update_in_place" && json.syncedRoutines?.length
-            ? json.syncedRoutines
-            : [...(json.syncedRoutines ?? []), ...prev.hevyRoutines],
-        routineSnapshots: [...(json.createdSnapshots ?? []), ...prev.routineSnapshots],
+        hevyRoutines: prev.hevyRoutines.map((r) => {
+          if (r.id !== currentDay.sourceHevyId) return r;
+          const nextRows = fn(hevyRoutinesToEditableDays([r])[0].exercises);
+          return {
+            ...r,
+            exercises: nextRows.map((row, idx) => ({
+              index: idx,
+              title: row.title,
+              exercise_template_id: row.templateId,
+              rest_seconds: row.restSeconds,
+              pinned_notes: [],
+              sets: Array.from({ length: row.sets }, (_, si) => ({
+                index: si,
+                type: "normal" as const,
+                weight_kg: null,
+                reps: row.repEnd,
+                rep_range: { start: row.repStart, end: row.repEnd },
+              })),
+            })),
+          };
+        }),
       }));
-      setToast({
-        text: json.freeTierAutoFallbackApplied
-          ? "Updated routines in-place in Hevy (4-routine limit safe) with backup snapshot."
-          : `Synced ${plans.length} routine(s) to Hevy.`,
-        tone: "ok",
-      });
       return;
     }
-
-    const snaps: RoutineSnapshotRecord[] = [];
-    const updatedRoutines: HevyRoutine[] = plans.map((plan, pIdx) => {
-      const existing = appState.hevyRoutines.find((r) => r.id === plan.sourceRoutineId);
-      if (existing) {
-        snaps.push({
-          snapshotId: `demo_snap_${Date.now()}_${pIdx}`,
-          userId: appState.profile.userId,
-          createdAt: new Date().toISOString(),
-          reason,
-          hevyRoutineId: existing.id,
-          routineTitle: existing.title,
-          preMutationRoutine: existing,
-          diffSummary: plan.exerciseDiffs.map(
-            (d) => `${d.exerciseTitle}: ${d.beforeWorkingSets} → ${d.afterWorkingSets} sets (${d.afterRepRange})`
-          ),
-        });
-      }
-      return {
-        id: existing?.id ?? `demo_routine_${Date.now()}_${pIdx}`,
-        title: plan.hevyWritePayload.routine.title,
-        folder_id: existing?.folder_id ?? 1,
-        exercises: plan.hevyWritePayload.routine.exercises.map((we, idx) => ({
-          index: idx,
-          title: templatesById[we.exercise_template_id]?.title ?? we.exercise_template_id,
-          exercise_template_id: we.exercise_template_id,
-          rest_seconds: we.rest_seconds ?? 120,
-          pinned_notes: (we.pinned_notes ?? []).map((n, ni) => ({
-            id: `n_${ni}`,
-            content: n.content,
-            created_at: new Date().toISOString(),
-          })),
-          sets: we.sets.map((s, si) => ({
-            index: si,
-            type: s.type,
-            weight_kg: s.weight_kg ?? null,
-            reps: s.reps ?? null,
-            rep_range: s.rep_range ?? null,
-          })),
-        })),
-      };
-    });
-
-    updateState((prev) => ({
-      ...prev,
-      phaseConfig: { ...prev.phaseConfig, phaseType: plans[0]?.targetPhase ?? prev.phaseConfig.phaseType },
-      hevyRoutines: updatedRoutines,
-      routineSnapshots: [...snaps, ...prev.routineSnapshots],
-    }));
-    setToast({
-      text: `Saved ${plans.length} ${plans[0]?.targetPhase.replace("_", " ") ?? ""} routine(s) with backup snapshot.`,
-      tone: "ok",
-    });
+    setBuilderDays((prev) =>
+      prev.map((d, idx) =>
+        idx === Math.min(selectedDayIdx, prev.length - 1)
+          ? { ...d, exercises: fn(d.exercises) }
+          : d
+      )
+    );
   }
 
-  async function handleRestoreSnapshot(snap: RoutineSnapshotRecord) {
-    if (!isDemoMode && (hevyConnected || devApiKey)) {
-      const res = await fetch("/api/hevy/routines/restore", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          snapshotId: snap.snapshotId,
-          preMutationRoutine: snap.preMutationRoutine,
-          devApiKey: devApiKey || undefined,
-        }),
-      });
-      if (!res.ok) {
-        setToast({ text: "Failed to restore snapshot in Hevy.", tone: "warn" });
+  function handleQuickSwapExercise(rowIdx: number) {
+    if (!currentDay) return;
+    const row = currentDay.exercises[rowIdx];
+    if (!row) return;
+    const recommended = swapByTemplateId.get(row.templateId);
+    if (recommended && routineSource === "hevy" && currentDay.sourceHevyId) {
+      const targetRoutine = appState.hevyRoutines.find((r) => r.id === currentDay.sourceHevyId);
+      if (targetRoutine) {
+        const plan = applyExerciseSwapToRoutine({
+          routine: targetRoutine,
+          swap: recommended,
+          targetPhase: phase,
+        });
+        mutateCurrentDayExercises((list) =>
+          list.map((it, i) =>
+            i === rowIdx
+              ? {
+                  templateId: recommended.toTemplateId,
+                  title: recommended.toTitle,
+                  sets: recommended.recommendedWorkingSets,
+                  repStart: recommended.recommendedRepRange.start,
+                  repEnd: recommended.recommendedRepRange.end,
+                  restSeconds: 120,
+                }
+              : it
+          )
+        );
+        if (hevyConnected) {
+          void fetch("/api/hevy/routines/apply", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              mode: "update_in_place",
+              reason: "cut_shield_trim",
+              plans: [plan],
+            }),
+          }).catch(() => {});
+        }
+        showNotice(`Swapped to ${recommended.toTitle}`);
         return;
       }
     }
 
-    updateState((prev) => ({
-      ...prev,
-      hevyRoutines: prev.hevyRoutines.map((r) =>
-        r.id === snap.hevyRoutineId ? snap.preMutationRoutine : r
-      ),
-      routineSnapshots: prev.routineSnapshots.map((s) =>
-        s.snapshotId === snap.snapshotId ? { ...s, restoredAt: new Date().toISOString() } : s
-      ),
-    }));
-    setToast({ text: `Restored "${snap.routineTitle}" to previous sets and notes.`, tone: "ok" });
+    const curMuscle = templatesById[row.templateId]?.primary_muscle_group;
+    const usedIds = new Set(currentDay.exercises.map((e) => e.templateId));
+    const candidates = exerciseCatalog.filter(
+      (t) => t.primary_muscle_group === curMuscle && !usedIds.has(t.id)
+    );
+    const fallback = exerciseCatalog.filter(
+      (t) => t.primary_muscle_group === curMuscle && t.id !== row.templateId
+    );
+    const pick = candidates[0] ?? fallback[0];
+    if (!pick) return;
+    mutateCurrentDayExercises((list) =>
+      list.map((it, i) =>
+        i === rowIdx ? { ...it, templateId: pick.id, title: pick.title } : it
+      )
+    );
+    showNotice(`Swapped to ${pick.title}`);
   }
 
-  function handleDeleteSnapshot(snapshotId: string) {
-    updateState((prev) => ({
-      ...prev,
-      routineSnapshots: prev.routineSnapshots.filter((s) => s.snapshotId !== snapshotId),
-    }));
-    setToast({ text: "Deleted routine backup snapshot.", tone: "info" });
-  }
-
-  async function handleGenerateArchitectSplit() {
-    setGeneratingSplit(true);
+  async function handleSaveRoutineToHevy() {
+    if (!currentDay) return;
+    setSavingRoutine(true);
     try {
-      if (!isDemoMode && hevyConnected) {
-        const res = await fetch("/api/hevy/routines/generate", {
+      const plan: RoutineConversionPlan = {
+        sourceRoutineId: currentDay.sourceHevyId,
+        title: currentDay.title,
+        targetPhase: phase,
+        estimatedDurationMinutes: durationMin,
+        exerciseDiffs: currentDay.exercises.map((e) => ({
+          exerciseTemplateId: e.templateId,
+          exerciseTitle: e.title,
+          primaryMuscle: templatesById[e.templateId]?.primary_muscle_group ?? "other",
+          warmupSetsPreserved: 0,
+          beforeWorkingSets: e.sets,
+          afterWorkingSets: e.sets,
+          beforeRepRange: `${e.repStart}-${e.repEnd}`,
+          afterRepRange: `${e.repStart}-${e.repEnd}`,
+          restSeconds: e.restSeconds,
+          coachingNote: "",
+          changeReason: phase === "cut" ? "Cut volume" : "Bulk volume",
+        })),
+        hevyWritePayload: {
+          routine: {
+            title: currentDay.title,
+            notes: null,
+            exercises: currentDay.exercises.map((e) => ({
+              exercise_template_id: e.templateId,
+              superset_id: null,
+              rest_seconds: e.restSeconds,
+              pinned_notes: [],
+              sets: Array.from({ length: e.sets }, () => ({
+                type: "normal" as const,
+                weight_kg: null,
+                reps: e.repEnd,
+                rep_range: { start: e.repStart, end: e.repEnd },
+              })),
+            })),
+          },
+        },
+      };
+
+      if (hevyConnected) {
+        const mode = currentDay.sourceHevyId ? "update_in_place" : "create_folder";
+        const res = await fetch("/api/hevy/routines/apply", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            phaseType: archPhase,
-            daysPerWeek: archDays,
-            sessionCapMinutes: archCapMin,
-            priorityMuscles: archPriority,
-            userPreferenceNote: archPrefNote || undefined,
-            verifiedCatalog: exerciseCatalog,
-            devApiKey: devApiKey || undefined,
+            mode,
+            folderTitle: `CutBulk · ${phase === "cut" ? "Cut" : "Bulk"}`,
+            reason: currentDay.sourceHevyId ? "phase_switch" : "ai_new_split",
+            plans: [plan],
           }),
         });
         const json = (await res.json()) as {
           ok?: boolean;
-          plans?: RoutineConversionPlan[];
-          reasoningSummary?: string;
+          error?: string;
+          syncedRoutines?: HevyRoutine[];
+          createdSnapshots?: RoutineSnapshotRecord[];
         };
-        if (res.ok && json.ok && json.plans) {
-          setGeneratedPlans(json.plans);
-          setToast({ text: json.reasoningSummary || "Built custom routine split.", tone: "ok" });
+        if (!res.ok || !json.ok) {
+          showNotice(json.error || "Hevy sync failed");
           return;
         }
+        commitState((prev) => ({
+          ...prev,
+          hevyRoutines:
+            mode === "update_in_place" && json.syncedRoutines?.length
+              ? prev.hevyRoutines.map(
+                  (r) => json.syncedRoutines!.find((sr) => sr.id === r.id) ?? r
+                )
+              : [...(json.syncedRoutines ?? []), ...prev.hevyRoutines],
+          routineSnapshots: [...(json.createdSnapshots ?? []), ...prev.routineSnapshots],
+        }));
+        showNotice("Saved to Hevy");
+        return;
       }
 
-      const localRes = compileDeterministicSplit({
-        phaseType: archPhase,
-        daysPerWeek: archDays,
-        sessionCapMinutes: archCapMin,
-        priorityMuscles: archPriority,
-        userPreferenceNote: archPrefNote || undefined,
-        verifiedCatalog: exerciseCatalog,
+      // Save locally into user's routine list
+      const localId = currentDay.sourceHevyId ?? `local_rt_${Date.now()}`;
+      const newRoutine: HevyRoutine = {
+        id: localId,
+        title: currentDay.title,
+        folder_id: null,
+        exercises: currentDay.exercises.map((e, idx) => ({
+          index: idx,
+          title: e.title,
+          exercise_template_id: e.templateId,
+          rest_seconds: e.restSeconds,
+          pinned_notes: [],
+          sets: Array.from({ length: e.sets }, (_, si) => ({
+            index: si,
+            type: "normal" as const,
+            weight_kg: null,
+            reps: e.repEnd,
+            rep_range: { start: e.repStart, end: e.repEnd },
+          })),
+        })),
+      };
+      commitState((prev) => {
+        const exists = prev.hevyRoutines.some((r) => r.id === localId);
+        return {
+          ...prev,
+          hevyRoutines: exists
+            ? prev.hevyRoutines.map((r) => (r.id === localId ? newRoutine : r))
+            : [newRoutine, ...prev.hevyRoutines],
+        };
       });
-      setGeneratedPlans(localRes.plans);
-      setToast({ text: localRes.reasoningSummary, tone: "ok" });
+      setRoutineSource("hevy");
+      setSelectedDayIdx(0);
+      showNotice("Routine saved");
     } finally {
-      setGeneratingSplit(false);
+      setSavingRoutine(false);
     }
   }
 
-  // Meal & Dish Photo Analysis + CRUD
-  function logMealItemsImmediate(
-    items: MealLogItem[],
-    slot: MealSlot = mealSlot,
-    label?: string,
-    photoUrl?: string
-  ) {
-    if (!items.length) return;
-    const meal: MealLog = {
-      id: `meal_${Date.now()}`,
-      userId: appState.profile.userId,
-      dateKey: activeDateKey,
-      loggedAt: new Date().toISOString(),
-      mealSlot: slot,
-      photoDataUrl: photoUrl ?? mealPhotoDataUrl,
-      items,
-      totalNutrients: aggregateMealNutrients(items),
-      notes: mealPhotoFileName ? `Photo: ${mealPhotoFileName}` : undefined,
-    };
-    updateState((prev) => ({
-      ...prev,
-      mealLogs: [meal, ...prev.mealLogs],
-      habits: updateHabitsFromMeal(prev.habits, meal),
-    }));
-    setDraftItems([]);
-    setDraftReason("");
-    setMealHintText("");
-    setMealPhotoDataUrl(undefined);
-    setMealPhotoFileName("");
-    setToast({
-      text: `Logged ${label ?? `${items.length} item(s)`} (+${Math.round(meal.totalNutrients.calories)} kcal · +${Math.round(meal.totalNutrients.proteinG)}g protein).`,
-      tone: "ok",
-    });
-  }
-
-  async function handleAnalyzeMealDraft(overridePhotoUrl?: string, overrideFileName?: string) {
-    setAnalyzingMeal(true);
-    const activePhoto = overridePhotoUrl ?? mealPhotoDataUrl;
-    const activeFile = overrideFileName ?? mealPhotoFileName;
+  // Meal Photo & Food Logging
+  async function handlePhotoSelected(file: File) {
+    setAnalyzingPhoto(true);
+    setFoodComposerMode("draft");
     try {
+      const compressed = await compressMealImage(file);
+      setDraftPhotoUrl(compressed);
+
       const payload = {
         userId: appState.profile.userId,
         mealSlot,
-        imageBase64: activePhoto,
-        imageFileName: activeFile || undefined,
-        userHint: mealHintText,
+        imageBase64: compressed,
+        imageFileName: file.name,
+        userHint: "",
         utensils: appState.utensils,
         recipes: appState.recipes,
         brands: appState.brands,
         habits: appState.habits,
       };
 
-      if (aiMode === "byok_gemini" && byokKey.trim()) {
-        const r = await analyzeMealWithGemini(payload, { apiKey: byokKey.trim() });
-        setDraftItems(r.items);
-        setDraftReason(r.reasoningSummary);
-        return;
-      }
-      if (aiMode === "byok_openai" && byokKey.trim()) {
-        const r = await analyzeMealWithOpenAI(payload, { apiKey: byokKey.trim() });
-        setDraftItems(r.items);
-        setDraftReason(r.reasoningSummary);
-        return;
-      }
-      if (aiMode === "server_shield" && hevyConnected && !isDemoMode) {
+      if (hevyConnected) {
         const res = await fetch("/api/analyze-meal", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
         if (res.ok) {
-          const r = (await res.json()) as { items: MealLogItem[]; reasoningSummary: string };
-          setDraftItems(r.items);
-          setDraftReason(r.reasoningSummary);
-          return;
+          const json = (await res.json()) as { items?: MealLogItem[] };
+          if (json.items?.length) {
+            setDraftItems(json.items);
+            return;
+          }
         }
       }
 
       const offline = analyzeMealOfflineSmart(payload);
       setDraftItems(offline.items);
-      setDraftReason(offline.reasoningSummary);
-    } catch {
-      const offline = analyzeMealOfflineSmart({
-        userId: appState.profile.userId,
-        mealSlot,
-        imageFileName: activeFile || undefined,
-        userHint: mealHintText,
-        utensils: appState.utensils,
-        recipes: appState.recipes,
-        brands: appState.brands,
-        habits: appState.habits,
-      });
-      setDraftItems(offline.items);
-      setDraftReason(offline.reasoningSummary);
     } finally {
-      setAnalyzingMeal(false);
+      setAnalyzingPhoto(false);
     }
   }
 
-  function handleAddIngredientToDraft() {
-    const ref = findFoodReferenceById(draftAddRefId);
+  function handlePickUsdaFood(refId: string) {
+    const ref = findFoodReferenceById(refId);
     if (!ref) return;
-    const grams = Math.max(5, Number.parseFloat(draftAddGrams) || 100);
-    const newItem: MealLogItem = {
-      id: `draft_ref_${Date.now()}`,
+    const defGrams = ref.unitWeightsG.serving ?? Object.values(ref.unitWeightsG)[0] ?? 150;
+    const item: MealLogItem = {
+      id: `item_${Date.now()}`,
       sourceType: "reference",
       sourceId: ref.id,
       name: ref.name,
       unit: "g",
-      confirmedQty: grams,
+      confirmedQty: defGrams,
+      modifierApplied: false,
+      confidence: "high",
+      alternatives: [],
+      userEdited: false,
+      nutrientsSnapshot: calculateReferenceServing({
+        foodRef: ref,
+        quantity: defGrams,
+        unit: "g",
+      }),
+    };
+    setDraftPhotoUrl(undefined);
+    setDraftItems([item]);
+    setFoodComposerMode("draft");
+  }
+
+  function handleSaveDraftMeal() {
+    if (!draftItems.length) return;
+    const meal: MealLog = {
+      id: `meal_${Date.now()}`,
+      userId: appState.profile.userId,
+      dateKey: todayKey,
+      loggedAt: new Date().toISOString(),
+      mealSlot,
+      photoDataUrl: draftPhotoUrl,
+      items: draftItems,
+      totalNutrients: aggregateMealNutrients(draftItems),
+    };
+    commitState((prev) => ({
+      ...prev,
+      mealLogs: [meal, ...prev.mealLogs],
+      habits: updateHabitsFromMeal(prev.habits, meal),
+    }));
+    setDraftItems([]);
+    setDraftPhotoUrl(undefined);
+    setFoodComposerMode("none");
+    showNotice(`+${Math.round(meal.totalNutrients.calories)} kcal`);
+  }
+
+  function handleSaveCustomMeal() {
+    const kcal = Number.parseFloat(customKcal);
+    if (!customName.trim() || !Number.isFinite(kcal) || kcal <= 0) return;
+    const p = Number.parseFloat(customProtein) || 0;
+    const c = Number.parseFloat(customCarbs) || 0;
+    const f = Number.parseFloat(customFat) || 0;
+
+    const brand: HouseholdBrand = {
+      id: `custom_${Date.now()}`,
+      householdId: appState.profile.kitchenId,
+      brandName: "Custom",
+      productName: customName.trim(),
+      category: "other",
+      servingLabel: "1 serving",
+      servingGrams: 100,
+      nutrientsPer100g: {
+        ...ZERO_NUTRIENTS,
+        calories: kcal,
+        proteinG: p,
+        carbsG: c,
+        fatG: f,
+      },
+      updatedAt: new Date().toISOString(),
+    };
+
+    const item: MealLogItem = {
+      id: `item_${Date.now()}`,
+      sourceType: "brand",
+      sourceId: brand.id,
+      name: brand.productName,
+      unit: "serving",
+      confirmedQty: 1,
       modifierApplied: false,
       confidence: "high",
       alternatives: [],
       userEdited: true,
-      nutrientsSnapshot: calculateReferenceServing({ foodRef: ref, quantity: grams, unit: "g" }),
+      nutrientsSnapshot: brand.nutrientsPer100g,
     };
-    setDraftItems((prev) => [...prev, newItem]);
-  }
 
-  function startEditingLoggedMeal(m: MealLog) {
-    setEditingMealId(m.id);
-    setEditingMealSlot(m.mealSlot);
-    setEditingMealItems(m.items.map((it) => ({ ...it })));
-    setEditingMealNotes(m.notes ?? "");
-  }
-
-  function saveEditedLoggedMeal(mealId: string) {
-    if (editingMealItems.length === 0) {
-      updateState((prev) => ({
-        ...prev,
-        mealLogs: prev.mealLogs.filter((x) => x.id !== mealId),
-      }));
-      setEditingMealId(null);
-      setToast({ text: "Removed empty meal entry.", tone: "info" });
-      return;
-    }
-    const updatedTotal = aggregateMealNutrients(editingMealItems);
-    updateState((prev) => ({
-      ...prev,
-      mealLogs: prev.mealLogs.map((m) =>
-        m.id === mealId
-          ? {
-              ...m,
-              mealSlot: editingMealSlot,
-              items: editingMealItems,
-              totalNutrients: updatedTotal,
-              notes: editingMealNotes.trim() || undefined,
-            }
-          : m
-      ),
-    }));
-    setEditingMealId(null);
-    setToast({
-      text: `Updated meal (${Math.round(updatedTotal.calories)} kcal · ${Math.round(updatedTotal.proteinG)}g protein).`,
-      tone: "ok",
-    });
-  }
-
-  // Custom Food / Dish CRUD
-  function handleAddCustomFood() {
-    const name = customFoodName.trim();
-    const grams = Math.max(1, Number.parseFloat(customFoodServingG) || 100);
-    const kcal = Math.max(0, Number.parseFloat(customFoodKcal) || 0);
-    const prot = Math.max(0, Number.parseFloat(customFoodProtein) || 0);
-    const carbs = Math.max(0, Number.parseFloat(customFoodCarbs) || 0);
-    const fat = Math.max(0, Number.parseFloat(customFoodFat) || 0);
-    if (!name || (kcal === 0 && prot === 0 && carbs === 0 && fat === 0)) {
-      setToast({ text: "Enter a dish/food name and its macros per serving.", tone: "warn" });
-      return;
-    }
-    const computedKcal = kcal > 0 ? kcal : round1(prot * 4 + carbs * 4 + fat * 9);
-    const scale100 = 100 / grams;
-    const newBrand: HouseholdBrand = {
-      id: `custom_food_${Date.now()}`,
-      householdId: appState.profile.kitchenId,
-      brandName: "Custom Dish",
-      productName: name,
-      category: "protein",
-      servingLabel: `1 serving (${grams}g)`,
-      servingGrams: grams,
-      nutrientsPer100g: {
-        ...ZERO_NUTRIENTS,
-        calories: round2(computedKcal * scale100),
-        proteinG: round2(prot * scale100),
-        carbsG: round2(carbs * scale100),
-        fatG: round2(fat * scale100),
-      },
-      updatedAt: new Date().toISOString(),
+    const meal: MealLog = {
+      id: `meal_${Date.now()}`,
+      userId: appState.profile.userId,
+      dateKey: todayKey,
+      loggedAt: new Date().toISOString(),
+      mealSlot,
+      items: [item],
+      totalNutrients: item.nutrientsSnapshot,
     };
-    updateState((prev) => ({
+
+    commitState((prev) => ({
       ...prev,
-      brands: [newBrand, ...prev.brands],
+      brands: [brand, ...prev.brands],
+      mealLogs: [meal, ...prev.mealLogs],
     }));
-    setCustomFoodName("");
-    setCustomFoodKcal("");
-    setCustomFoodProtein("");
-    setCustomFoodCarbs("");
-    setCustomFoodFat("");
-    setToast({ text: `Saved "${name}" (${Math.round(computedKcal)} kcal · ${prot}g P) to your foods.`, tone: "ok" });
+
+    setCustomName("");
+    setCustomKcal("");
+    setCustomProtein("");
+    setCustomCarbs("");
+    setCustomFat("");
+    setFoodComposerMode("none");
+    showNotice(`+${Math.round(kcal)} kcal`);
   }
 
-  function startEditingBrand(b: HouseholdBrand) {
-    const factor = b.servingGrams / 100;
-    setEditingBrandId(b.id);
-    setEditBrandName(b.productName);
-    setEditBrandGrams(String(b.servingGrams));
-    setEditBrandKcal(String(Math.round(b.nutrientsPer100g.calories * factor)));
-    setEditBrandProtein(String(round1(b.nutrientsPer100g.proteinG * factor)));
-    setEditBrandCarbs(String(round1(b.nutrientsPer100g.carbsG * factor)));
-    setEditBrandFat(String(round1(b.nutrientsPer100g.fatG * factor)));
-  }
-
-  function saveEditedBrand(brandId: string) {
-    const grams = Math.max(1, Number.parseFloat(editBrandGrams) || 100);
-    const kcal = Math.max(0, Number.parseFloat(editBrandKcal) || 0);
-    const prot = Math.max(0, Number.parseFloat(editBrandProtein) || 0);
-    const carbs = Math.max(0, Number.parseFloat(editBrandCarbs) || 0);
-    const fat = Math.max(0, Number.parseFloat(editBrandFat) || 0);
-    const s100 = 100 / grams;
-
-    updateState((prev) => ({
+  function handleScaleMeal(mealId: string, factor: number) {
+    commitState((prev) => ({
       ...prev,
-      brands: prev.brands.map((b) =>
-        b.id !== brandId
-          ? b
-          : {
-              ...b,
-              productName: editBrandName.trim() || b.productName,
-              servingGrams: grams,
-              servingLabel: `1 serving (${grams}g)`,
-              nutrientsPer100g: {
-                ...b.nutrientsPer100g,
-                calories: round2(kcal * s100),
-                proteinG: round2(prot * s100),
-                carbsG: round2(carbs * s100),
-                fatG: round2(fat * s100),
-              },
-              updatedAt: new Date().toISOString(),
-            }
-      ),
+      mealLogs: prev.mealLogs.map((m) => {
+        if (m.id !== mealId) return m;
+        const nextItems = m.items.map((it) =>
+          rescaleItemQty(it, round2(it.confirmedQty * factor))
+        );
+        return {
+          ...m,
+          items: nextItems,
+          totalNutrients: aggregateMealNutrients(nextItems),
+        };
+      }),
     }));
-    setEditingBrandId(null);
-    setToast({ text: "Updated saved food macros.", tone: "ok" });
   }
 
-  async function handlePreviewShareCard(workoutId?: string, uploadToHevy = false) {
-    setShareLoading(true);
-    setShareWorkoutId(workoutId);
-    try {
-      const targetW =
-        appState.hevyWorkouts.find((w) => w.id === workoutId) ??
-        todayWorkout ??
-        appState.hevyWorkouts[0];
-      const demand = classifyHevyWorkoutDemand(targetW, templatesById);
-      const setsCount = targetW
-        ? targetW.exercises.reduce(
-            (acc, ex) => acc + ex.sets.filter((s) => s.type !== "warmup").length,
-            0
-          )
-        : 16;
+  function handleDeleteMeal(mealId: string) {
+    commitState((prev) => ({
+      ...prev,
+      mealLogs: prev.mealLogs.filter((m) => m.id !== mealId),
+    }));
+  }
 
-      const res = await fetch("/api/hevy/share-card", {
+  async function handleSaveWeight() {
+    const val = Number.parseFloat(weightInput);
+    if (!Number.isFinite(val) || val <= 20) return;
+    const weightKg = unit === "lbs" ? lbsToKg(val) : val;
+
+    commitState((prev) => ({
+      ...prev,
+      scaleEntries: [
+        ...prev.scaleEntries.filter((e) => e.dateKey !== todayKey),
+        {
+          dateKey: todayKey,
+          weightKg,
+          source: "local" as const,
+          syncedToHevy: hevyConnected,
+        },
+      ].sort((a, b) => a.dateKey.localeCompare(b.dateKey)),
+    }));
+    setWeightInput("");
+
+    if (hevyConnected) {
+      await fetch("/api/hevy/measurements", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          workoutId: targetW?.id,
-          uploadToHevy,
-          workoutTitle: targetW?.title ?? "HEVY TRAINING SESSION",
-          phaseLabel: `${appState.phaseConfig.phaseType.replace("_", " ").toUpperCase()} PHASE`,
-          tonnageText:
-            unit === "lbs"
-              ? `${Math.round(kgToLbs(demand.tonnageKg)).toLocaleString("en-US")} LBS`
-              : `${Math.round(demand.tonnageKg).toLocaleString("en-US")} KG`,
-          setsCount,
-          liftDayCarbBumpText: `${dailyFuel.liftDayDeltaKcal >= 0 ? "+" : ""}${dailyFuel.liftDayDeltaKcal} KCAL TRAINING SHIFT`,
-          netTargetText: `${dailyFuel.netTargetKcal} KCAL · ${Math.round(dailyFuel.targets.proteinG)}G PROTEIN`,
-          strengthRetentionPct: phaseDecision.strengthRetentionPct,
-          shieldStatusText:
-            muscleForecast.losingMuscleMassFlag
-              ? "MUSCLE GUARD: VOLUME ADJUSTED"
-              : "MUSCLE RETENTION: ON TRACK",
-          devApiKey: devApiKey || undefined,
-        }),
-      });
-      const json = (await res.json()) as {
-        ok?: boolean;
-        uploaded?: boolean;
-        previewDataUrl?: string;
-        error?: string;
-      };
-      if (!res.ok || !json.ok) {
-        setToast({ text: json.error || "Share card error", tone: "warn" });
-        return;
-      }
-      if (json.previewDataUrl) setSharePreviewUrl(json.previewDataUrl);
-      if (uploadToHevy && json.uploaded) {
-        setToast({ text: "Uploaded 800×800 workout summary image to Hevy.", tone: "ok" });
-      }
-    } finally {
-      setShareLoading(false);
+        body: JSON.stringify({ dateKey: todayKey, weightKg }),
+      }).catch(() => {});
     }
+    showNotice(`Logged ${formatWeight(weightKg, unit)}`);
   }
 
-  function togglePantryPack(packId: PantryPackId) {
-    updateState((prev) => {
-      const active = prev.profile.activePantryPacks.includes(packId)
-        ? prev.profile.activePantryPacks.filter((p) => p !== packId)
-        : [...prev.profile.activePantryPacks, packId];
-      const safePacks: PantryPackId[] = active.length ? active : ["global_lifter"];
+  const filteredCatalog = useMemo(() => {
+    const q = exerciseSearch.trim().toLowerCase();
+    if (!q) return exerciseCatalog.slice(0, 20);
+    return exerciseCatalog
+      .filter(
+        (t) =>
+          t.title.toLowerCase().includes(q) ||
+          t.primary_muscle_group.toLowerCase().includes(q)
+      )
+      .slice(0, 24);
+  }, [exerciseCatalog, exerciseSearch]);
 
-      const utMap = new Map(prev.utensils.map((u) => [u.id, u]));
-      const brMap = new Map(prev.brands.map((b) => [b.id, b]));
-      const recMap = new Map(prev.recipes.map((r) => [r.id, r]));
-      for (const p of safePacks) {
-        const b = getPantryPackBundle(p, prev.profile.kitchenId);
-        for (const u of b.utensils) utMap.set(u.id, u);
-        for (const br of b.brands) brMap.set(br.id, br);
-        for (const r of b.recipes) recMap.set(r.id, r);
-      }
+  const filteredFoods = useMemo(() => {
+    const q = foodQuery.trim().toLowerCase();
+    if (!q) return FOOD_REFERENCE_DB.slice(0, 12);
+    return FOOD_REFERENCE_DB.filter(
+      (f) =>
+        f.name.toLowerCase().includes(q) ||
+        f.aliases.some((a) => a.toLowerCase().includes(q))
+    ).slice(0, 16);
+  }, [foodQuery]);
 
-      return {
-        ...prev,
-        profile: { ...prev.profile, activePantryPacks: safePacks },
-        utensils: Array.from(utMap.values()),
-        brands: Array.from(brMap.values()),
-        recipes: Array.from(recMap.values()),
-      };
-    });
-  }
+  // Calorie Ring math
+  const ringRadius = 42;
+  const ringCirc = 2 * Math.PI * ringRadius;
+  const kcalPct = Math.min(1, Math.max(0, consumed.calories / Math.max(1, fuel.netTargetKcal)));
+  const ringOffset = ringCirc * (1 - kcalPct);
 
-  async function handleDisconnectAndPurge() {
-    await fetch("/api/hevy/disconnect", { method: "DELETE" }).catch(() => {});
-    await localStore.clearState();
-    setHevyConnected(false);
-    switchDemoScenario("baseline_cut");
-    setToast({
-      text: "Disconnected Hevy and deleted synced tokens, webhooks, and routine backups.",
-      tone: "info",
-    });
-  }
-
-  const kcalPct = Math.min(
-    100,
-    Math.round((todayConsumed.calories / Math.max(1, dailyFuel.netTargetKcal)) * 100)
-  );
-  const ringCircumference = 2 * Math.PI * 56;
-  const ringDashoffset = ringCircumference * (1 - kcalPct / 100);
-
-  const weeklyRateDisplay =
-    unit === "lbs"
-      ? `${tdeeEstimate.weeklyWeightChangeKg >= 0 ? "+" : ""}${round1(kgToLbs(tdeeEstimate.weeklyWeightChangeKg))} lbs/wk (${tdeeEstimate.weeklyWeightChangePctBW >= 0 ? "+" : ""}${tdeeEstimate.weeklyWeightChangePctBW}%)`
-      : `${tdeeEstimate.weeklyWeightChangeKg >= 0 ? "+" : ""}${tdeeEstimate.weeklyWeightChangeKg.toFixed(2)} kg/wk (${tdeeEstimate.weeklyWeightChangePctBW >= 0 ? "+" : ""}${tdeeEstimate.weeklyWeightChangePctBW}%)`;
-
-  const todayNetEnergyBalance = Math.round(todayConsumed.calories - tdeeEstimate.estimatedTdeeKcal);
+  // Sparkline points for real weigh-ins
+  const sparkPoints = useMemo(() => {
+    const entries = appState.scaleEntries.slice(-14);
+    if (entries.length < 2) return "";
+    const vals = entries.map((e) => (unit === "lbs" ? kgToLbs(e.weightKg) : e.weightKg));
+    const minV = Math.min(...vals);
+    const maxV = Math.max(...vals);
+    const span = Math.max(0.5, maxV - minV);
+    return vals
+      .map((v, idx) => {
+        const x = 16 + (idx / (vals.length - 1)) * 288;
+        const y = 62 - ((v - minV) / span) * 44;
+        return `${round1(x)},${round1(y)}`;
+      })
+      .join(" ");
+  }, [appState.scaleEntries, unit]);
 
   return (
-    <div className="cb-shell">
-      {/* Clean Utility Top Bar */}
-      <header className="cb-topbar">
-        <div className="cb-topbar-inner">
-          <div className="cb-brand-row">
-            <span className="cb-brand-mark">
+    <div className="cb-app">
+      {toast && <div className="cb-toast">{toast}</div>}
+
+      {/* Minimal Header */}
+      <header className="cb-header">
+        <div className="cb-brand">
+          <span className="cb-logo-dot">
+            <IconDumbbell size={15} />
+          </span>
+          <span>CutBulk</span>
+        </div>
+
+        <div className="cb-header-actions">
+          {hevyConnected ? (
+            <button
+              type="button"
+              className="cb-btn-pill"
+              onClick={() => void handleHevySync()}
+              disabled={hevySyncing}
+              title="Sync Hevy"
+            >
               <span
                 style={{
-                  width: 10,
-                  height: 18,
-                  borderRadius: 3,
-                  background: "var(--hevy-cobalt)",
-                  display: "inline-block",
+                  width: 7,
+                  height: 7,
+                  borderRadius: 99,
+                  background: "var(--shield-emerald)",
                 }}
               />
-              CutBulk
-            </span>
-            <span className="cb-phase-pill" data-phase={appState.phaseConfig.phaseType}>
-              {appState.phaseConfig.phaseType === "cut"
-                ? "Cut"
-                : appState.phaseConfig.phaseType === "lean_bulk"
-                  ? "Lean Bulk"
-                  : "Maintenance"}{" "}
-              · {appState.phaseConfig.targetWeeklyRatePctBW > 0 ? "+" : ""}
-              {appState.phaseConfig.targetWeeklyRatePctBW}% / wk
-            </span>
-            <a
-              href="https://www.hevyapp.com/?utm_source=cutbulk&utm_medium=badge&utm_campaign=works-with-hevy"
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ display: "inline-flex", alignItems: "center" }}
-              title="Works with Hevy"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={`https://developers.hevy.com/badges/works-with-hevy-${theme === "dark" ? "dark" : "light"}.svg`}
-                alt="Works with Hevy"
-                width={98}
-                height={38}
-              />
+              <span>@{appState.profile.hevyUsername || "hevy"}</span>
+              <IconSync size={13} />
+            </button>
+          ) : (
+            <a href="/api/hevy/oauth/start" className="cb-btn-pill" data-primary="true">
+              Connect Hevy
             </a>
-          </div>
+          )}
 
-          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-            <button
-              type="button"
-              className="cb-btn cb-btn-sm"
-              onClick={() =>
-                updateState((p) => ({
-                  ...p,
-                  profile: {
-                    ...p.profile,
-                    weightUnit: p.profile.weightUnit === "kg" ? "lbs" : "kg",
-                  },
-                }))
-              }
-            >
-              {unit.toUpperCase()}
-            </button>
-            <button
-              type="button"
-              className="cb-btn cb-btn-sm"
-              onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-            >
-              {theme === "dark" ? "Light" : "Dark"}
-            </button>
-            <button
-              type="button"
-              className="cb-btn cb-btn-sm"
-              onClick={() => setShowInstallModal(true)}
-            >
-              Install
-            </button>
+          <button
+            type="button"
+            className="cb-icon-circle"
+            aria-label="Toggle theme"
+            onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+          >
+            {theme === "light" ? <IconMoon size={16} /> : <IconSun size={16} />}
+          </button>
 
-            {hevyConnected && !isDemoMode ? (
-              <>
-                <span className="cb-badge cb-badge-emerald">
-                  @{appState.profile.hevyUsername ?? "connected"}
-                </span>
-                <button
-                  type="button"
-                  className="cb-btn cb-btn-sm cb-btn-primary"
-                  disabled={hevySyncing}
-                  onClick={() => void handleHevySync()}
-                >
-                  {hevySyncing ? "Syncing…" : "Sync Hevy"}
-                </button>
-              </>
-            ) : (
-              <a href="/api/hevy/oauth/start" className="cb-btn cb-btn-sm cb-btn-primary">
-                Connect Hevy
-              </a>
-            )}
-          </div>
+          <button
+            type="button"
+            className="cb-icon-circle"
+            aria-label="Settings"
+            onClick={() => setShowSettings(true)}
+          >
+            <IconGear size={16} />
+          </button>
         </div>
       </header>
 
-      {/* Sample Dataset Bar */}
-      <div className="cb-demo-bar">
-        <div className="cb-demo-bar-inner">
-          <div>
-            <strong>
-              {isDemoMode ? "Sample 30-Day Athlete Log:" : "Connected Account — Sample Datasets:"}
-            </strong>{" "}
-            <span style={{ color: "var(--text-muted)" }}>
-              Preview training, expenditure, and muscle-loss scenarios:
-            </span>
-          </div>
-          <div className="cb-demo-triggers">
-            <button
-              type="button"
-              className={`cb-btn cb-btn-sm ${isDemoMode && demoScenario === "baseline_cut" ? "cb-btn-primary" : ""}`}
-              onClick={() => switchDemoScenario("baseline_cut")}
-            >
-              Week 4 Cut
-            </button>
-            <button
-              type="button"
-              className={`cb-btn cb-btn-sm ${isDemoMode && demoScenario === "heavy_leg_webhook" ? "cb-btn-primary" : ""}`}
-              onClick={() => switchDemoScenario("heavy_leg_webhook")}
-            >
-              Heavy Leg Day
-            </button>
-            <button
-              type="button"
-              className={`cb-btn cb-btn-sm ${isDemoMode && demoScenario === "cut_shield_alert" ? "cb-btn-amber" : ""}`}
-              onClick={() => switchDemoScenario("cut_shield_alert")}
-            >
-              Muscle-Loss Drop
-            </button>
-            <button
-              type="button"
-              className={`cb-btn cb-btn-sm ${isDemoMode && demoScenario === "lean_bulk_unlock" ? "cb-btn-primary" : ""}`}
-              onClick={() => switchDemoScenario("lean_bulk_unlock")}
-            >
-              Lean Bulk
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Toast Banner */}
-      {toast && (
-        <div style={{ maxWidth: 1200, margin: "10px auto 0", padding: "0 20px" }}>
-          <div
-            style={{
-              padding: "9px 14px",
-              borderRadius: 8,
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              gap: 12,
-              fontSize: "0.83rem",
-              background:
-                toast.tone === "warn" ? "var(--warn-amber-glow)" : "var(--bg-card)",
-              border: `1px solid ${toast.tone === "warn" ? "var(--warn-amber)" : "var(--border-bright)"}`,
-            }}
-          >
-            <span>{toast.text}</span>
-            <button
-              type="button"
-              className="cb-btn cb-btn-sm"
-              onClick={() => setToast(null)}
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Primary Desktop Tabs */}
-      <nav className="cb-desktop-tabs" aria-label="Primary sections">
-        {(
-          [
-            ["phase_hub", "Overview"],
-            ["routine_ai", "Routines"],
-            ["fuel_log", "Nutrition"],
-            ["pantry_sync", "Foods & Hevy"],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            className="cb-tab-btn"
-            data-active={activeTab === id}
-            onClick={() => setActiveTab(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
-
-      {/* Main Content */}
-      <main className="cb-main">
-        {/* =============================================================== */}
-        {/* TAB 1: OVERVIEW                                                 */}
-        {/* =============================================================== */}
-        {activeTab === "phase_hub" && (
-          <>
-            <div className="cb-grid-2">
-              {/* Card A: Daily Calories Consumed vs Expenditure & Macro Targets */}
-              <section className="cb-card">
-                <div className="cb-card-header">
-                  <div>
-                    <div className="cb-eyebrow">Daily Energy &amp; Macros ({activeDateKey})</div>
-                    <h2 className="cb-title">Calories Consumed &amp; Macro Targets</h2>
-                  </div>
-                  <span className="cb-badge cb-badge-cobalt">
-                    {dailyFuel.demandTier === "high_glycogen"
-                      ? "Lower / High-Volume Day"
-                      : dailyFuel.demandTier === "standard_compound"
-                        ? "Upper / Compound Day"
-                        : dailyFuel.demandTier === "accessory"
-                          ? "Accessory Day"
-                          : "Rest Day"}
-                  </span>
-                </div>
-
-                <div style={{ display: "flex", alignItems: "center", gap: 22, flexWrap: "wrap" }}>
-                  <svg width={136} height={136} viewBox="0 0 136 136">
-                    <circle
-                      cx={68}
-                      cy={68}
-                      r={56}
-                      fill="none"
-                      stroke="var(--bg-subtle)"
-                      strokeWidth={10}
-                    />
-                    <circle
-                      cx={68}
-                      cy={68}
-                      r={56}
-                      fill="none"
-                      stroke="var(--hevy-cobalt)"
-                      strokeWidth={10}
-                      strokeLinecap="round"
-                      strokeDasharray={ringCircumference.toFixed(2)}
-                      strokeDashoffset={ringDashoffset.toFixed(2)}
-                      transform="rotate(-90 68 68)"
-                    />
-                    <text
-                      x={68}
-                      y={63}
-                      textAnchor="middle"
-                      fill="var(--text-primary)"
-                      fontSize={20}
-                      fontWeight={700}
-                    >
-                      {Math.round(todayConsumed.calories)}
-                    </text>
-                    <text
-                      x={68}
-                      y={81}
-                      textAnchor="middle"
-                      fill="var(--text-muted)"
-                      fontSize={11}
-                      fontWeight={600}
-                    >
-                      / {dailyFuel.netTargetKcal} kcal
-                    </text>
-                    <text
-                      x={68}
-                      y={98}
-                      textAnchor="middle"
-                      fill="var(--text-secondary)"
-                      fontSize={10}
-                      fontWeight={600}
-                    >
-                      {remainingKcal > 0 ? `${remainingKcal} remaining` : "Goal met"}
-                    </text>
-                  </svg>
-
-                  <div style={{ flex: 1, minWidth: 210, display: "flex", flexDirection: "column", gap: 10 }}>
-                    {[
-                      {
-                        label: "Protein",
-                        cur: todayConsumed.proteinG,
-                        max: dailyFuel.targets.proteinG,
-                        color: "var(--macro-protein)",
-                      },
-                      {
-                        label: "Carbohydrates",
-                        cur: todayConsumed.carbsG,
-                        max: dailyFuel.targets.carbsG,
-                        color: "var(--macro-carbs)",
-                      },
-                      {
-                        label: "Fat",
-                        cur: todayConsumed.fatG,
-                        max: dailyFuel.targets.fatG,
-                        color: "var(--macro-fat)",
-                      },
-                    ].map((m) => (
-                      <div key={m.label}>
-                        <div
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            fontSize: "0.8rem",
-                            marginBottom: 4,
-                          }}
-                        >
-                          <span>{m.label}</span>
-                          <strong>
-                            {Math.round(m.cur)} / {Math.round(m.max)} g
-                          </strong>
-                        </div>
-                        <div className="cb-macro-bar-track">
-                          <div
-                            className="cb-macro-bar-fill"
-                            style={{
-                              width: `${Math.min(100, Math.round((m.cur / Math.max(1, m.max)) * 100))}%`,
-                              background: m.color,
-                            }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="cb-formula-strip">
-                  <span>
-                    Base Target: <strong>{dailyFuel.basePhaseKcal} kcal</strong>
-                  </span>
-                  <span>
-                    {dailyFuel.liftDayDeltaKcal >= 0 ? "+" : "−"} Training Day Shift:{" "}
-                    <strong>
-                      {dailyFuel.liftDayDeltaKcal >= 0 ? "+" : ""}
-                      {dailyFuel.liftDayDeltaKcal} kcal
-                    </strong>
-                  </span>
-                  <span>
-                    = <strong>{dailyFuel.netTargetKcal} kcal</strong>
-                  </span>
-                  <span style={{ color: "var(--text-muted)" }}>
-                    · Net vs TDEE ({Math.round(tdeeEstimate.estimatedTdeeKcal)} kcal):{" "}
-                    <strong>
-                      {todayNetEnergyBalance >= 0 ? "+" : ""}
-                      {todayNetEnergyBalance} kcal
-                    </strong>
-                  </span>
-                </div>
-
-                {tdeeEstimate.suspectedPartialDateKeys.length > 0 && (
-                  <div
-                    style={{
-                      marginTop: 10,
-                      padding: "8px 12px",
-                      borderRadius: 6,
-                      background: "var(--bg-subtle)",
-                      border: "1px solid var(--border-line)",
-                      fontSize: "0.77rem",
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 8,
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    <span>
-                      <strong>Incomplete Log Filter:</strong> Partial day (
-                      {tdeeEstimate.suspectedPartialDateKeys.join(", ")}) excluded so your{" "}
-                      {Math.round(tdeeEstimate.estimatedTdeeKcal)} kcal expenditure stays accurate.
-                    </span>
-                    <button
-                      type="button"
-                      className="cb-btn cb-btn-sm"
-                      onClick={() =>
-                        updateState((prev) => ({
-                          ...prev,
-                          confirmedLowCalorieDateKeys: Array.from(
-                            new Set([
-                              ...prev.confirmedLowCalorieDateKeys,
-                              ...tdeeEstimate.suspectedPartialDateKeys,
-                            ])
-                          ),
-                        }))
-                      }
-                    >
-                      Confirm Fast Day
-                    </button>
-                  </div>
-                )}
-              </section>
-
-              {/* Card B: Muscle Retention, Multi-Session Drop Insights & Next-Session Exercise Swaps */}
-              <section className="cb-card">
-                <div className="cb-card-header">
-                  <div>
-                    <div className="cb-eyebrow">Strength Drops &amp; Next-Session Guidance</div>
-                    <h2 className="cb-title">{muscleForecast.headline}</h2>
-                  </div>
-                  <span
-                    className={`cb-badge ${
-                      muscleForecast.losingMuscleMassFlag
-                        ? "cb-badge-danger"
-                        : muscleForecast.riskLevel === "moderate"
-                          ? "cb-badge-amber"
-                          : "cb-badge-emerald"
-                    }`}
-                  >
-                    {muscleForecast.losingMuscleMassFlag
-                      ? "Muscle-Loss Risk"
-                      : `${phaseDecision.strengthRetentionPct.toFixed(1)}% Strength Held`}
-                  </span>
-                </div>
-
-                <p style={{ margin: "0 0 8px", fontSize: "0.84rem", color: "var(--text-secondary)" }}>
-                  {muscleForecast.summary}
-                </p>
-                <div
-                  style={{
-                    marginBottom: 10,
-                    padding: "7px 10px",
-                    borderRadius: 6,
-                    background: "var(--bg-subtle)",
-                    fontSize: "0.78rem",
-                    color: "var(--text-secondary)",
+      {/* ===================================================================== */}
+      {/* TAB 1: ROUTINES (Lyfta-style Visual Muscle Selector & Workout List)   */}
+      {/* ===================================================================== */}
+      {activeTab === "routines" && (
+        <>
+          {/* Compact Top Filter Chips */}
+          <div className="cb-chip-row">
+            {appState.hevyRoutines.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="cb-chip"
+                  data-active={routineSource === "hevy"}
+                  onClick={() => {
+                    setRoutineSource("hevy");
+                    setSelectedDayIdx(0);
                   }}
                 >
-                  <strong>Nutrition Pace:</strong> {muscleForecast.nutritionFixSummary}
-                </div>
+                  My Routines ({appState.hevyRoutines.length})
+                </button>
+                <button
+                  type="button"
+                  className="cb-chip"
+                  data-active={routineSource === "builder"}
+                  onClick={() => {
+                    setRoutineSource("builder");
+                    setSelectedDayIdx(0);
+                  }}
+                >
+                  Generate
+                </button>
+              </>
+            )}
 
-                <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 12 }}>
-                  {muscleForecast.dropInsights.slice(0, 4).map((ins) => (
-                    <div
-                      key={ins.exerciseTemplateId}
-                      style={{
-                        padding: "7px 10px",
-                        borderRadius: 6,
-                        background: "var(--bg-elevated)",
-                        border: "1px solid var(--border-line)",
-                        fontSize: "0.79rem",
-                      }}
-                    >
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                        <strong>{ins.exerciseTitle}</strong>
-                        <span
-                          className={`cb-badge ${
-                            ins.severity === "muscle_loss_warning"
-                              ? "cb-badge-danger"
-                              : ins.severity === "watch"
-                                ? "cb-badge-amber"
-                                : "cb-badge-emerald"
-                          }`}
-                        >
-                          {ins.e1rmDeltaPct >= 0 ? "+" : ""}
-                          {ins.e1rmDeltaPct}% e1RM · {ins.firstSetReps}→{ins.lastSetReps} reps
-                        </span>
-                      </div>
-                      <div style={{ fontSize: "0.74rem", color: "var(--text-muted)", marginTop: 2 }}>
-                        {ins.insightText}
-                      </div>
-                    </div>
-                  ))}
-                </div>
+            <button
+              type="button"
+              className="cb-chip"
+              data-active={phase === "cut"}
+              onClick={() => {
+                const nextPhase: PhaseType = phase === "cut" ? "lean_bulk" : "cut";
+                commitState((prev) => ({
+                  ...prev,
+                  phaseConfig: {
+                    ...prev.phaseConfig,
+                    phaseType: nextPhase,
+                    targetWeeklyRatePctBW: nextPhase === "cut" ? -0.5 : 0.25,
+                  },
+                }));
+                rebuildBuilderPlans(nextPhase, daysPerWeek, durationMin, selectedMuscles);
+              }}
+            >
+              {phase === "cut" ? "Cut ▾" : "Bulk ▾"}
+            </button>
 
-                {/* Suggested Next-Session Exercise Swaps */}
-                {muscleForecast.suggestedSwaps.length > 0 && (
-                  <div
-                    style={{
-                      padding: 10,
-                      borderRadius: 8,
-                      background: muscleForecast.losingMuscleMassFlag
-                        ? "var(--warn-amber-glow)"
-                        : "var(--bg-subtle)",
-                      border: `1px solid ${
-                        muscleForecast.losingMuscleMassFlag ? "var(--warn-amber)" : "var(--border-line)"
-                      }`,
-                      marginBottom: 10,
-                    }}
-                  >
-                    <div style={{ fontSize: "0.78rem", fontWeight: 700, marginBottom: 6 }}>
-                      {muscleForecast.losingMuscleMassFlag
-                        ? "Recommended Next-Session Exercise Swaps (Preserve Muscle, Lower Systemic Fatigue):"
-                        : "Suggested Hypertrophy Progression Option:"}
-                    </div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                      {muscleForecast.suggestedSwaps.map((sw) => (
-                        <div
-                          key={`${sw.routineId}_${sw.fromTemplateId}_${sw.toTemplateId}`}
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            gap: 8,
-                            flexWrap: "wrap",
-                            padding: "6px 8px",
-                            borderRadius: 6,
-                            background: "var(--bg-card)",
-                            border: "1px solid var(--border-line)",
-                            fontSize: "0.78rem",
-                          }}
-                        >
-                          <div style={{ flex: 1, minWidth: 180 }}>
-                            <strong>
-                              {sw.fromTitle === "Optional Priority Accessory Addition"
-                                ? `+ Add ${sw.toTitle}`
-                                : `${sw.fromTitle} → ${sw.toTitle}`}
-                            </strong>{" "}
-                            <span style={{ color: "var(--text-muted)" }}>
-                              ({sw.recommendedWorkingSets}×{sw.recommendedRepRange.start}–
-                              {sw.recommendedRepRange.end})
-                            </span>
-                            <div style={{ fontSize: "0.73rem", color: "var(--text-muted)" }}>
-                              {sw.rationale}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className="cb-btn cb-btn-sm cb-btn-primary"
-                            onClick={() => void handleApplyExerciseSwap(sw)}
-                          >
-                            Apply Swap
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+            {routineSource === "builder" && (
+              <>
+                <button
+                  type="button"
+                  className="cb-chip"
+                  onClick={() => {
+                    const nextDays: 3 | 4 | 5 =
+                      daysPerWeek === 3 ? 4 : daysPerWeek === 4 ? 5 : 3;
+                    setDaysPerWeek(nextDays);
+                    rebuildBuilderPlans(phase, nextDays, durationMin, selectedMuscles);
+                  }}
+                >
+                  {daysPerWeek} Days ▾
+                </button>
 
-                {phaseDecision.status === "cut_shield_alert" && (
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      className="cb-btn cb-btn-sm cb-btn-amber"
-                      onClick={() => void handleApplyCutShieldAction()}
-                    >
-                      Keep Exercises &amp; Trim 1 Late Set (+Safe Calorie Pace)
-                    </button>
-                    <button
-                      type="button"
-                      className="cb-btn cb-btn-sm"
-                      onClick={() => {
-                        setActiveTab("routine_ai");
-                        setRoutineSubMode("edit_direct");
-                      }}
-                    >
-                      Edit Routine Directly
-                    </button>
-                  </div>
-                )}
-              </section>
+                <button
+                  type="button"
+                  className="cb-chip"
+                  onClick={() => {
+                    const nextDur: 45 | 60 | 75 =
+                      durationMin === 45 ? 60 : durationMin === 60 ? 75 : 45;
+                    setDurationMin(nextDur);
+                    rebuildBuilderPlans(phase, daysPerWeek, nextDur, selectedMuscles);
+                  }}
+                >
+                  {durationMin} min ▾
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Target Muscles Card (Visual Anatomical Icons) */}
+          <section className="cb-card">
+            <div className="cb-row-between" style={{ marginBottom: 10 }}>
+              <h2 className="cb-section-title">Target muscles</h2>
+              <button
+                type="button"
+                className="cb-icon-circle"
+                style={{ width: 30, height: 30 }}
+                aria-label="Choose muscle groups"
+                onClick={() => setShowMuscleModal(true)}
+              >
+                <IconPlus size={15} />
+              </button>
             </div>
 
-            {/* 30-Day Scale Weight vs Expenditure + Weigh-In Add / Edit / Delete */}
-            <section className="cb-card">
-              <div className="cb-card-header">
-                <div>
-                  <div className="cb-eyebrow">Smoothed Bodyweight &amp; Calibrated Expenditure</div>
-                  <h2 className="cb-title">
-                    Bodyweight Trend ({formatWeight(tdeeEstimate.currentTrendWeightKg, unit)}) &amp; TDEE
-                  </h2>
-                </div>
-                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                  <input
-                    type="date"
-                    value={weightDateVal}
-                    onChange={(e) => setWeightDateVal(e.target.value)}
-                    className="cb-input"
-                    style={{ width: 138 }}
-                    aria-label="Weigh-in date"
-                  />
-                  <input
-                    type="number"
-                    step="0.1"
-                    placeholder={`Weight (${unit})`}
-                    value={weightInputVal}
-                    onChange={(e) => setWeightInputVal(e.target.value)}
-                    className="cb-input"
-                    style={{ width: 118 }}
-                  />
-                  <input
-                    type="number"
-                    step="0.1"
-                    placeholder="BF % (opt)"
-                    value={weightFatPctVal}
-                    onChange={(e) => setWeightFatPctVal(e.target.value)}
-                    className="cb-input"
-                    style={{ width: 96 }}
-                  />
+            <div className="cb-muscle-strip">
+              {VISUAL_MUSCLE_GROUPS.map((mg) => {
+                const isSelected = selectedMuscles.includes(mg.key);
+                const setsCount = muscleSetCounts[mg.key];
+                return (
                   <button
+                    key={mg.key}
                     type="button"
-                    className="cb-btn cb-btn-primary"
-                    onClick={() => void handleLogWeight()}
-                  >
-                    Save Weight
-                  </button>
-                  <button
-                    type="button"
-                    className="cb-btn cb-btn-sm"
-                    onClick={() => setShowWeighInHistory((v) => !v)}
-                  >
-                    {showWeighInHistory ? "Hide Log" : `Edit Log (${appState.scaleEntries.length})`}
-                  </button>
-                </div>
-              </div>
-
-              <ScaleTdeeChart
-                series={ewmaSeries}
-                unit={unit}
-                estimatedTdeeKcal={tdeeEstimate.estimatedTdeeKcal}
-                weeklyRateText={weeklyRateDisplay}
-              />
-
-              {showWeighInHistory && (
-                <div
-                  style={{
-                    marginTop: 12,
-                    paddingTop: 12,
-                    borderTop: "1px solid var(--border-line)",
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))",
-                    gap: 8,
-                  }}
-                >
-                  {[...appState.scaleEntries]
-                    .sort((a, b) => b.dateKey.localeCompare(a.dateKey))
-                    .slice(0, 8)
-                    .map((se) => (
-                      <div
-                        key={se.dateKey}
-                        className="cb-diff-row"
-                        style={{
-                          flexDirection: "row",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          padding: "8px 10px",
-                        }}
-                      >
-                        {editingScaleDate === se.dateKey ? (
-                          <div style={{ display: "flex", gap: 6, alignItems: "center", width: "100%" }}>
-                            <strong style={{ fontSize: "0.78rem" }}>{se.dateKey}</strong>
-                            <input
-                              type="number"
-                              step="0.1"
-                              className="cb-input"
-                              style={{ width: 82, padding: "4px 6px" }}
-                              value={editingScaleWeight}
-                              onChange={(e) => setEditingScaleWeight(e.target.value)}
-                            />
-                            <button
-                              type="button"
-                              className="cb-btn cb-btn-sm cb-btn-primary"
-                              onClick={() => handleSaveEditedWeighIn(se.dateKey)}
-                            >
-                              Save
-                            </button>
-                            <button
-                              type="button"
-                              className="cb-btn cb-btn-sm"
-                              onClick={() => setEditingScaleDate(null)}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <>
-                            <span style={{ fontSize: "0.8rem" }}>
-                              <strong>{se.dateKey}</strong> · {formatWeight(se.weightKg, unit)}
-                              {se.fatPercent ? ` (${se.fatPercent.toFixed(1)}% BF)` : ""}
-                            </span>
-                            <span style={{ display: "flex", gap: 4 }}>
-                              <button
-                                type="button"
-                                className="cb-btn cb-btn-sm"
-                                onClick={() => {
-                                  setEditingScaleDate(se.dateKey);
-                                  setEditingScaleWeight(
-                                    String(
-                                      unit === "lbs" ? round1(kgToLbs(se.weightKg)) : round1(se.weightKg)
-                                    )
-                                  );
-                                }}
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                className="cb-btn cb-btn-sm cb-btn-danger"
-                                onClick={() => handleDeleteWeighIn(se.dateKey)}
-                              >
-                                Delete
-                              </button>
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    ))}
-                </div>
-              )}
-            </section>
-
-            {/* Hevy Workout Analysis, Calorie Breakdown & Add/Edit/Delete Sessions */}
-            <section className="cb-card">
-              <div className="cb-card-header">
-                <div>
-                  <div className="cb-eyebrow">
-                    How We Analyze Hevy Workouts: Active Sets, Mechanical Volume, Net Lifting Burn &amp; Notes
-                  </div>
-                  <h2 className="cb-title">Recent Hevy Workouts &amp; Energy Analysis</h2>
-                </div>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  <button
-                    type="button"
-                    className="cb-btn cb-btn-sm"
-                    onClick={() => setShowAddWorkoutForm((v) => !v)}
-                  >
-                    {showAddWorkoutForm ? "Cancel" : "+ Log Workout"}
-                  </button>
-                  <button
-                    type="button"
-                    className="cb-btn cb-btn-sm"
-                    disabled={shareLoading}
-                    onClick={() => void handlePreviewShareCard(appState.hevyWorkouts[0]?.id, false)}
-                  >
-                    {shareLoading ? "Rendering…" : "800×800 Summary Image"}
-                  </button>
-                </div>
-              </div>
-
-              {showAddWorkoutForm && (
-                <div className="cb-diff-row" style={{ marginBottom: 14, padding: 14 }}>
-                  <strong style={{ fontSize: "0.85rem" }}>
-                    Add Training Session (analyzes session calorie burn, carb shift &amp; strength trend)
-                  </strong>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
-                    <input
-                      type="text"
-                      className="cb-input"
-                      placeholder="Session title"
-                      value={newWorkoutTitle}
-                      onChange={(e) => setNewWorkoutTitle(e.target.value)}
-                      style={{ flex: 1, minWidth: 180 }}
-                    />
-                    <select
-                      className="cb-select"
-                      value={newWorkoutTemplateId}
-                      onChange={(e) => setNewWorkoutTemplateId(e.target.value)}
-                    >
-                      {exerciseCatalog.slice(0, 30).map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.title}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="number"
-                      className="cb-input"
-                      style={{ width: 78 }}
-                      placeholder="Sets"
-                      value={newWorkoutSets}
-                      onChange={(e) => setNewWorkoutSets(e.target.value)}
-                    />
-                    <input
-                      type="number"
-                      className="cb-input"
-                      style={{ width: 102 }}
-                      placeholder={`Load (${unit})`}
-                      value={newWorkoutWeight}
-                      onChange={(e) => setNewWorkoutWeight(e.target.value)}
-                    />
-                    <input
-                      type="number"
-                      className="cb-input"
-                      style={{ width: 78 }}
-                      placeholder="Reps"
-                      value={newWorkoutReps}
-                      onChange={(e) => setNewWorkoutReps(e.target.value)}
-                    />
-                    <input
-                      type="number"
-                      className="cb-input"
-                      style={{ width: 92 }}
-                      placeholder="Min"
-                      value={newWorkoutDurationMin}
-                      onChange={(e) => setNewWorkoutDurationMin(e.target.value)}
-                    />
-                  </div>
-                  <div style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
-                    <input
-                      type="text"
-                      className="cb-input"
-                      style={{ flex: 1, minWidth: 220 }}
-                      placeholder="Optional workout note (e.g., felt flat on final sets, calf cramp)"
-                      value={newWorkoutNotes}
-                      onChange={(e) => setNewWorkoutNotes(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="cb-btn cb-btn-primary"
-                      onClick={handleAddLocalWorkout}
-                    >
-                      Save Workout
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {latestNoteDiagnostic && (
-                <div
-                  style={{
-                    marginBottom: 12,
-                    padding: "10px 12px",
-                    borderRadius: 8,
-                    background: "var(--warn-amber-glow)",
-                    border: "1px solid var(--warn-amber)",
-                    fontSize: "0.82rem",
-                  }}
-                >
-                  <strong>
-                    Workout Note Nutrition Check ({latestNoteDiagnostic.workoutTitle} —{" "}
-                    {latestNoteDiagnostic.matchedKeywords.map((k) => `"${k}"`).join(", ")}):
-                  </strong>{" "}
-                  {latestNoteDiagnostic.summary}
-                </div>
-              )}
-
-              <div className="cb-grid-3">
-                {appState.hevyWorkouts.slice(0, 6).map((w) => {
-                  const analysis = analyzeHevyWorkoutEnergy({
-                    workout: w,
-                    bodyWeightKg: tdeeEstimate.currentTrendWeightKg,
-                    templatesById,
-                  });
-                  const isEditingThis = editingWorkoutId === w.id;
-                  return (
-                    <div key={w.id} className="cb-diff-row">
-                      {isEditingThis ? (
-                        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                          <input
-                            type="text"
-                            className="cb-input"
-                            value={editingWorkoutTitle}
-                            onChange={(e) => setEditingWorkoutTitle(e.target.value)}
-                          />
-                          <input
-                            type="text"
-                            className="cb-input"
-                            placeholder="Workout notes"
-                            value={editingWorkoutNote}
-                            onChange={(e) => setEditingWorkoutNote(e.target.value)}
-                          />
-                          <div style={{ display: "flex", gap: 6 }}>
-                            <button
-                              type="button"
-                              className="cb-btn cb-btn-sm cb-btn-primary"
-                              onClick={() => handleSaveEditedWorkout(w.id)}
-                            >
-                              Save
-                            </button>
-                            <button
-                              type="button"
-                              className="cb-btn cb-btn-sm"
-                              onClick={() => setEditingWorkoutId(null)}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                            <strong>{w.title}</strong>
-                            <span className="cb-badge">{analysis.demandTier.replace("_", " ")}</span>
-                          </div>
-                          <div style={{ fontSize: "0.79rem", color: "var(--text-secondary)" }}>
-                            {analysis.dateKey} · {analysis.durationMinutes} min ·{" "}
-                            <strong>{analysis.workingSets} sets</strong> ({analysis.compoundSets} compound)
-                          </div>
-                          <div style={{ fontSize: "0.79rem", color: "var(--text-secondary)" }}>
-                            Volume: <strong>{formatWeight(analysis.tonnageKg, unit, 0)}</strong> · Est. Net Lift Burn:{" "}
-                            <strong>~{analysis.estimatedNetLiftBurnKcal} kcal</strong> · Recovery:{" "}
-                            <strong>{analysis.recommendedRecoveryCarbsG}g carbs</strong>
-                          </div>
-                          {w.description && (
-                            <div style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>
-                              Note: &ldquo;{w.description}&rdquo;
-                            </div>
-                          )}
-                          <div style={{ display: "flex", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
-                            <button
-                              type="button"
-                              className="cb-btn cb-btn-sm"
-                              onClick={() => {
-                                setEditingWorkoutId(w.id);
-                                setEditingWorkoutTitle(w.title);
-                                setEditingWorkoutNote(w.description ?? "");
-                              }}
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              className="cb-btn cb-btn-sm"
-                              onClick={() => void handlePreviewShareCard(w.id, false)}
-                            >
-                              Summary Card
-                            </button>
-                            <button
-                              type="button"
-                              className="cb-btn cb-btn-sm cb-btn-danger"
-                              onClick={() => handleDeleteWorkout(w.id)}
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          </>
-        )}
-
-        {/* =============================================================== */}
-        {/* TAB 2: ROUTINES                                                 */}
-        {/* =============================================================== */}
-        {activeTab === "routine_ai" && (
-          <>
-            <section className="cb-card">
-              <div className="cb-card-header">
-                <div>
-                  <div className="cb-eyebrow">Hevy Routine Volume, Exercise Editor &amp; Phase Splits</div>
-                  <h2 className="cb-title">Cut &amp; Bulk Routine Planner</h2>
-                </div>
-                <div className="cb-pill-group">
-                  <button
-                    type="button"
-                    className="cb-pill-choice"
-                    data-selected={routineSubMode === "convert"}
-                    onClick={() => setRoutineSubMode("convert")}
-                  >
-                    Adapt Existing
-                  </button>
-                  <button
-                    type="button"
-                    className="cb-pill-choice"
-                    data-selected={routineSubMode === "edit_direct"}
-                    onClick={() => setRoutineSubMode("edit_direct")}
-                  >
-                    Edit Exercises ({appState.hevyRoutines.length})
-                  </button>
-                  <button
-                    type="button"
-                    className="cb-pill-choice"
-                    data-selected={routineSubMode === "architect"}
-                    onClick={() => setRoutineSubMode("architect")}
-                  >
-                    Build New Split
-                  </button>
-                  <button
-                    type="button"
-                    className="cb-pill-choice"
-                    data-selected={routineSubMode === "snapshots"}
-                    onClick={() => setRoutineSubMode("snapshots")}
-                  >
-                    Backups ({appState.routineSnapshots.length})
-                  </button>
-                </div>
-              </div>
-
-              {/* Weekly Muscle Volume Landmarks */}
-              <div style={{ marginBottom: 16 }}>
-                <div className="cb-eyebrow" style={{ marginBottom: 8 }}>
-                  Weekly Working Sets per Muscle vs.{" "}
-                  {appState.phaseConfig.phaseType.replace("_", " ").toUpperCase()} Target Range
-                </div>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))",
-                    gap: 8,
-                  }}
-                >
-                  {muscleVolumeAudit.map((m) => (
-                    <div key={m.muscleBucket} className="cb-diff-row" style={{ padding: 10 }}>
-                      <div style={{ display: "flex", justifyContent: "space-between" }}>
-                        <strong style={{ fontSize: "0.82rem" }}>{m.muscleBucket}</strong>
-                        <span
-                          className={`cb-badge ${
-                            m.status === "over_mrv_risk"
-                              ? "cb-badge-amber"
-                              : m.status === "optimal"
-                                ? "cb-badge-emerald"
-                                : ""
-                          }`}
-                        >
-                          {m.weeklyDirectSets} sets
-                        </span>
-                      </div>
-                      <div style={{ fontSize: "0.73rem", color: "var(--text-muted)" }}>
-                        Target: {m.optimalMinSets}–{m.optimalMaxSets} sets/wk
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* SUB-MODE 1: ADAPT EXISTING HEVY ROUTINES */}
-              {routineSubMode === "convert" && (
-                <div>
-                  <div
-                    style={{
-                      display: "flex",
-                      flexWrap: "wrap",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 10,
-                      padding: 12,
-                      borderRadius: 8,
-                      background: "var(--bg-elevated)",
-                      border: "1px solid var(--border-line)",
-                      marginBottom: 14,
+                    className="cb-muscle-item"
+                    data-selected={isSelected}
+                    onClick={() => {
+                      const exists = selectedMuscles.includes(mg.key);
+                      const next = exists
+                        ? selectedMuscles.length > 1
+                          ? selectedMuscles.filter((k) => k !== mg.key)
+                          : selectedMuscles
+                        : [...selectedMuscles, mg.key];
+                      setSelectedMuscles(next);
+                      setRoutineSource("builder");
+                      rebuildBuilderPlans(phase, daysPerWeek, durationMin, next);
                     }}
                   >
-                    <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                      <span style={{ fontSize: "0.83rem", fontWeight: 600 }}>Target Goal:</span>
-                      {(
-                        [
-                          ["cut", "Cut (Strength Maintenance)"],
-                          ["lean_bulk", "Lean Bulk (Hypertrophy)"],
-                          ["recomp", "Maintenance / Recomp"],
-                        ] as const
-                      ).map(([ph, label]) => (
-                        <button
-                          key={ph}
-                          type="button"
-                          className="cb-pill-choice"
-                          data-selected={convertTargetPhase === ph}
-                          onClick={() => setConvertTargetPhase(ph)}
-                        >
-                          {label}
-                        </button>
-                      ))}
+                    <div className="cb-muscle-avatar">
+                      <MuscleSilhouetteSvg muscle={mg.key} size={42} />
                     </div>
+                    <span className="cb-muscle-name">{mg.label}</span>
+                    <span className="cb-muscle-badge">{setsCount}s</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
 
-                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                      <select
-                        className="cb-select"
-                        value={freeTierWouldExceed4 ? "update_in_place" : syncRoutineMode}
-                        onChange={(e) =>
-                          setSyncRoutineMode(e.target.value as "create_folder" | "update_in_place")
-                        }
-                      >
-                        <option value="update_in_place">
-                          Update In-Place (Saves Undo Backup · Free-Account Safe)
-                        </option>
-                        <option value="create_folder" disabled={freeTierWouldExceed4}>
-                          Save as New Folder in Hevy{" "}
-                          {freeTierWouldExceed4 ? "(Hevy Pro needed >4 routines)" : ""}
-                        </option>
-                      </select>
-                      <button
-                        type="button"
-                        className="cb-btn cb-btn-sm"
-                        onClick={() => setShowPayloadJson((v) => !v)}
-                      >
-                        {showPayloadJson ? "Hide API JSON" : "View API JSON"}
-                      </button>
-                      <button
-                        type="button"
-                        className="cb-btn cb-btn-primary"
-                        onClick={() =>
-                          void handleApplyRoutinePlans(
-                            convertedRoutinePlans,
-                            freeTierWouldExceed4 ? "update_in_place" : syncRoutineMode,
-                            convertTargetPhase === "cut" ? "cut_conversion" : "bulk_conversion"
-                          )
-                        }
-                      >
-                        Apply Routine Changes
-                      </button>
-                    </div>
-                  </div>
+          {/* Workout / Routine Exercise List */}
+          <section className="cb-card">
+            {activeDays.length > 1 && (
+              <div className="cb-chip-row" style={{ marginBottom: 12 }}>
+                {activeDays.map((d, idx) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    className="cb-chip"
+                    data-active={idx === selectedDayIdx}
+                    onClick={() => setSelectedDayIdx(idx)}
+                  >
+                    {d.title.replace(/^\[.*?\]\s*/, "")}
+                  </button>
+                ))}
+              </div>
+            )}
 
-                  <div className="cb-grid-2">
-                    {convertedRoutinePlans.map((plan) => (
-                      <div key={plan.title} className="cb-diff-row" style={{ padding: 14 }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                          <strong>{plan.title}</strong>
-                          <span className="cb-badge">~{plan.estimatedDurationMinutes} min</span>
-                        </div>
-                        {plan.exerciseDiffs.map((d) => (
-                          <div
-                            key={`${plan.title}_${d.exerciseTemplateId}`}
-                            style={{
-                              padding: "8px 10px",
-                              borderRadius: 6,
-                              background: "var(--bg-card)",
-                              border: "1px solid var(--border-line)",
-                              fontSize: "0.79rem",
-                            }}
-                          >
-                            <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
-                              <strong>{d.exerciseTitle}</strong>
-                              <span>
-                                Sets: <strong>{d.beforeWorkingSets} → {d.afterWorkingSets}</strong> ·{" "}
-                                {d.afterRepRange} reps · {d.restSeconds}s
-                              </span>
-                            </div>
-                            <div style={{ fontSize: "0.74rem", color: "var(--text-muted)", marginTop: 2 }}>
-                              {d.changeReason}
-                            </div>
-                          </div>
-                        ))}
-                        {showPayloadJson && (
-                          <pre
-                            style={{
-                              marginTop: 8,
-                              padding: 10,
-                              borderRadius: 6,
-                              background: "var(--bg-subtle)",
-                              color: "var(--text-primary)",
-                              fontSize: 11,
-                              overflowX: "auto",
-                              maxHeight: 200,
-                            }}
-                          >
-                            {JSON.stringify(plan.hevyWritePayload, null, 2)}
-                          </pre>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+            <div className="cb-row-between" style={{ marginBottom: 10 }}>
+              <h2 className="cb-section-title">
+                {currentDay ? `${currentDay.exercises.length} Exercises` : "0 Exercises"}
+              </h2>
+              <button
+                type="button"
+                className="cb-btn-pill"
+                onClick={() => setShowAddExercise((v) => !v)}
+              >
+                <IconPlus size={13} />
+                <span>Add</span>
+              </button>
+            </div>
 
-              {/* SUB-MODE 2: DIRECT ROUTINE EXERCISE ADD / EDIT SETS / DELETE */}
-              {routineSubMode === "edit_direct" && (
-                <div className="cb-grid-2">
-                  {appState.hevyRoutines.map((routine) => (
-                    <div key={routine.id} className="cb-diff-row" style={{ padding: 14 }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                        <strong>{routine.title}</strong>
-                        <span className="cb-badge">{routine.exercises.length} exercises</span>
-                      </div>
-                      {routine.exercises.map((ex, idx) => {
-                        const workingCount = ex.sets.filter((s) => s.type !== "warmup").length;
-                        return (
-                          <div
-                            key={`${routine.id}_${ex.exercise_template_id}_${idx}`}
-                            style={{
-                              display: "flex",
-                              justifyContent: "space-between",
-                              alignItems: "center",
-                              gap: 8,
-                              padding: "7px 10px",
-                              borderRadius: 6,
-                              background: "var(--bg-card)",
-                              border: "1px solid var(--border-line)",
-                              fontSize: "0.8rem",
-                            }}
-                          >
-                            <span>
-                              <strong>
-                                {ex.title ??
-                                  templatesById[ex.exercise_template_id]?.title ??
-                                  ex.exercise_template_id}
-                              </strong>{" "}
-                              <span style={{ color: "var(--text-muted)" }}>({workingCount} sets)</span>
-                            </span>
-                            <span style={{ display: "flex", gap: 4 }}>
-                              <button
-                                type="button"
-                                className="cb-btn cb-btn-sm"
-                                onClick={() => handleAdjustRoutineExerciseSets(routine.id, idx, -1)}
-                                title="Decrease working sets"
-                              >
-                                − Set
-                              </button>
-                              <button
-                                type="button"
-                                className="cb-btn cb-btn-sm"
-                                onClick={() => handleAdjustRoutineExerciseSets(routine.id, idx, 1)}
-                                title="Increase working sets"
-                              >
-                                + Set
-                              </button>
-                              <button
-                                type="button"
-                                className="cb-btn cb-btn-sm cb-btn-danger"
-                                onClick={() => handleDeleteRoutineExercise(routine.id, idx)}
-                              >
-                                Remove
-                              </button>
-                            </span>
-                          </div>
-                        );
-                      })}
-                      <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-                        <select
-                          className="cb-select"
-                          style={{ flex: 1 }}
-                          value={addExerciseTemplateByRoutine[routine.id] ?? "039A3B12"}
-                          onChange={(e) =>
-                            setAddExerciseTemplateByRoutine((prev) => ({
-                              ...prev,
-                              [routine.id]: e.target.value,
-                            }))
-                          }
-                        >
-                          {exerciseCatalog.map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.title} ({t.primary_muscle_group.replace("_", " ")})
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          className="cb-btn cb-btn-sm cb-btn-primary"
-                          onClick={() => handleAddExerciseToRoutine(routine.id)}
-                        >
-                          + Add Exercise
-                        </button>
-                      </div>
-                    </div>
+            {showAddExercise && (
+              <div
+                style={{
+                  marginBottom: 12,
+                  padding: 10,
+                  borderRadius: 12,
+                  background: "var(--bg-subtle)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+              >
+                <input
+                  type="text"
+                  className="cb-input"
+                  placeholder="Search Hevy exercises..."
+                  value={exerciseSearch}
+                  onChange={(e) => setExerciseSearch(e.target.value)}
+                />
+                <div style={{ maxHeight: 180, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
+                  {filteredCatalog.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      className="cb-btn-pill"
+                      style={{ justifyContent: "space-between", borderRadius: 10 }}
+                      onClick={() => {
+                        mutateCurrentDayExercises((list) => [
+                          ...list,
+                          {
+                            templateId: tpl.id,
+                            title: tpl.title,
+                            sets: phase === "cut" ? 3 : 4,
+                            repStart: 8,
+                            repEnd: 12,
+                            restSeconds: 120,
+                          },
+                        ]);
+                        setShowAddExercise(false);
+                        setExerciseSearch("");
+                      }}
+                    >
+                      <span>{tpl.title}</span>
+                      <IconPlus size={13} />
+                    </button>
                   ))}
                 </div>
-              )}
+              </div>
+            )}
 
-              {/* SUB-MODE 3: BUILD NEW SPLIT */}
-              {routineSubMode === "architect" && (
-                <div>
-                  <div className="cb-diff-row" style={{ padding: 14, marginBottom: 14, gap: 12 }}>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 16 }}>
-                      <div>
-                        <div className="cb-eyebrow" style={{ marginBottom: 6 }}>Goal</div>
-                        <div className="cb-pill-group">
-                          {(["cut", "lean_bulk", "recomp"] as const).map((ph) => (
-                            <button
-                              key={ph}
-                              type="button"
-                              className="cb-pill-choice"
-                              data-selected={archPhase === ph}
-                              onClick={() => setArchPhase(ph)}
-                            >
-                              {ph === "cut" ? "Cut" : ph === "lean_bulk" ? "Lean Bulk" : "Maintenance"}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
+            <div className="cb-list">
+              {(currentDay?.exercises ?? []).map((ex, idx) => {
+                const visualMuscle = mapHevyMuscleToVisual(
+                  templatesById[ex.templateId]?.primary_muscle_group
+                );
+                const strengthDropSwap = swapByTemplateId.get(ex.templateId);
 
-                      <div>
-                        <div className="cb-eyebrow" style={{ marginBottom: 6 }}>Days / Week</div>
-                        <div className="cb-pill-group">
-                          {([3, 4, 5, 6] as const).map((d) => (
-                            <button
-                              key={d}
-                              type="button"
-                              className="cb-pill-choice"
-                              data-selected={archDays === d}
-                              onClick={() => setArchDays(d)}
-                            >
-                              {d} Days
-                            </button>
-                          ))}
-                        </div>
-                      </div>
+                return (
+                  <div key={`${ex.templateId}_${idx}`} className="cb-list-row">
+                    <div className="cb-tile">
+                      <MuscleSilhouetteSvg muscle={visualMuscle} size={36} />
+                    </div>
 
-                      <div>
-                        <div className="cb-eyebrow" style={{ marginBottom: 6 }}>Max Duration</div>
-                        <div className="cb-pill-group">
-                          {[45, 60, 75].map((m) => (
-                            <button
-                              key={m}
-                              type="button"
-                              className="cb-pill-choice"
-                              data-selected={archCapMin === m}
-                              onClick={() => setArchCapMin(m)}
-                            >
-                              {m} min
-                            </button>
-                          ))}
-                        </div>
+                    <div className="cb-row-main">
+                      <div className="cb-row-title">{ex.title}</div>
+                      <div className="cb-row-sub">
+                        {ex.sets} Set{ex.sets > 1 ? "s" : ""} · {ex.repStart}–{ex.repEnd} reps
+                        {strengthDropSwap && (
+                          <button
+                            type="button"
+                            onClick={() => handleQuickSwapExercise(idx)}
+                            style={{
+                              marginLeft: 8,
+                              border: "none",
+                              borderRadius: 99,
+                              padding: "1px 8px",
+                              fontSize: "0.7rem",
+                              fontWeight: 600,
+                              background: "var(--warn-amber-bg)",
+                              color: "var(--warn-amber)",
+                              cursor: "pointer",
+                            }}
+                          >
+                            Swap → {strengthDropSwap.toTitle}
+                          </button>
+                        )}
                       </div>
                     </div>
 
-                    <div>
-                      <div className="cb-eyebrow" style={{ marginBottom: 6 }}>
-                        Priority Muscles (up to 2)
-                      </div>
-                      <div className="cb-pill-group">
-                        {PRIORITY_MUSCLE_CHOICES.map((mc) => {
-                          const selected = archPriority.includes(mc.id);
-                          return (
-                            <button
-                              key={mc.id}
-                              type="button"
-                              className="cb-pill-choice"
-                              data-selected={selected}
-                              onClick={() =>
-                                setArchPriority((prev) =>
-                                  selected
-                                    ? prev.filter((x) => x !== mc.id)
-                                    : [...prev.slice(-1), mc.id]
-                                )
-                              }
-                            >
-                              {mc.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                      <input
-                        type="text"
-                        className="cb-input"
-                        style={{ flex: 1, minWidth: 240 }}
-                        placeholder="Equipment preferences (e.g., prefer dumbbell press, leg press over barbell squat)"
-                        value={archPrefNote}
-                        onChange={(e) => setArchPrefNote(e.target.value)}
-                      />
+                    <div className="cb-row-actions">
                       <button
                         type="button"
-                        className="cb-btn cb-btn-primary"
-                        disabled={generatingSplit}
-                        onClick={() => void handleGenerateArchitectSplit()}
-                      >
-                        {generatingSplit ? "Building…" : "Build Split"}
-                      </button>
-                      <button
-                        type="button"
-                        className="cb-btn"
+                        className="cb-mini-btn"
+                        aria-label="Decrease sets"
                         onClick={() =>
-                          void handleApplyRoutinePlans(
-                            generatedPlans,
-                            "create_folder",
-                            "ai_new_split"
+                          mutateCurrentDayExercises((list) =>
+                            list.map((it, i) =>
+                              i === idx ? { ...it, sets: Math.max(1, it.sets - 1) } : it
+                            )
                           )
                         }
                       >
-                        Save Split to Routines
+                        −
+                      </button>
+                      <button
+                        type="button"
+                        className="cb-mini-btn"
+                        aria-label="Increase sets"
+                        onClick={() =>
+                          mutateCurrentDayExercises((list) =>
+                            list.map((it, i) =>
+                              i === idx ? { ...it, sets: Math.min(6, it.sets + 1) } : it
+                            )
+                          )
+                        }
+                      >
+                        +
+                      </button>
+                      <button
+                        type="button"
+                        className="cb-mini-btn"
+                        title="Swap exercise"
+                        aria-label="Swap exercise"
+                        onClick={() => handleQuickSwapExercise(idx)}
+                      >
+                        <IconSwap size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="cb-mini-btn"
+                        title="Remove"
+                        aria-label="Remove exercise"
+                        onClick={() =>
+                          mutateCurrentDayExercises((list) => list.filter((_, i) => i !== idx))
+                        }
+                      >
+                        <IconTrash size={13} />
                       </button>
                     </div>
                   </div>
+                );
+              })}
+            </div>
 
-                  <div className="cb-grid-2">
-                    {generatedPlans.map((plan) => (
-                      <div key={plan.title} className="cb-diff-row" style={{ padding: 14 }}>
-                        <div style={{ display: "flex", justifyContent: "space-between" }}>
-                          <strong>{plan.title}</strong>
-                          <span className="cb-badge">~{plan.estimatedDurationMinutes} min</span>
-                        </div>
-                        {plan.exerciseDiffs.map((d) => (
-                          <div
-                            key={`${plan.title}_${d.exerciseTemplateId}`}
-                            style={{
-                              display: "flex",
-                              justifyContent: "space-between",
-                              fontSize: "0.8rem",
-                              padding: "6px 8px",
-                              borderRadius: 6,
-                              background: "var(--bg-card)",
-                              border: "1px solid var(--border-line)",
-                            }}
-                          >
-                            <span>
-                              <strong>{d.exerciseTitle}</strong>
-                            </span>
-                            <strong>
-                              {d.afterWorkingSets} × {d.afterRepRange}
-                            </strong>
-                          </div>
-                        ))}
-                      </div>
-                    ))}
-                  </div>
+            <div style={{ marginTop: 16 }}>
+              <button
+                type="button"
+                className="cb-primary-pill"
+                disabled={savingRoutine || !currentDay || currentDay.exercises.length === 0}
+                onClick={() => void handleSaveRoutineToHevy()}
+              >
+                {savingRoutine
+                  ? "Saving..."
+                  : hevyConnected
+                    ? "Save to Hevy"
+                    : "Save Routine"}
+              </button>
+            </div>
+          </section>
+        </>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 2: TODAY (Minimal Calorie Ring, Dish/Food Log & Weight Trend)     */}
+      {/* ===================================================================== */}
+      {activeTab === "today" && (
+        <>
+          {/* Macros Ring & Slim Bars */}
+          <section className="cb-card">
+            <div className="cb-row-between" style={{ marginBottom: 12 }}>
+              <h2 className="cb-section-title">Macros</h2>
+              <span className="cb-muted">
+                {phase === "cut" ? "Cut" : phase === "lean_bulk" ? "Bulk" : "Maintain"}
+                {fuel.liftDayDeltaKcal !== 0
+                  ? ` · ${fuel.liftDayDeltaKcal > 0 ? "+" : ""}${fuel.liftDayDeltaKcal} kcal lift`
+                  : ""}
+              </span>
+            </div>
+
+            <div className="cb-macro-hero">
+              <div style={{ position: "relative", width: 104, height: 104, flexShrink: 0 }}>
+                <svg width="104" height="104" viewBox="0 0 104 104">
+                  <circle
+                    cx="52"
+                    cy="52"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="var(--bg-subtle)"
+                    strokeWidth="9"
+                  />
+                  <circle
+                    cx="52"
+                    cy="52"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="var(--hevy-cobalt)"
+                    strokeWidth="9"
+                    strokeLinecap="round"
+                    strokeDasharray={ringCirc}
+                    strokeDashoffset={ringOffset}
+                    transform="rotate(-90 52 52)"
+                  />
+                </svg>
+                <div
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <span style={{ fontSize: "1.1rem", fontWeight: 700 }}>
+                    {Math.round(consumed.calories)}
+                  </span>
+                  <span style={{ fontSize: "0.68rem", color: "var(--text-muted)" }}>
+                    / {fuel.netTargetKcal}
+                  </span>
                 </div>
-              )}
+              </div>
 
-              {/* SUB-MODE 4: BACKUPS & RESTORE / DELETE */}
-              {routineSubMode === "snapshots" && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  {appState.routineSnapshots.length === 0 ? (
-                    <p style={{ color: "var(--text-muted)", fontSize: "0.86rem", margin: 0 }}>
-                      No routine backups saved yet. Any routine conversion or exercise swap saves a backup here automatically.
-                    </p>
-                  ) : (
-                    appState.routineSnapshots.map((snap) => (
-                      <div key={snap.snapshotId} className="cb-diff-row">
-                        <div
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            flexWrap: "wrap",
-                            gap: 8,
-                          }}
-                        >
-                          <div>
-                            <strong>{snap.routineTitle}</strong>{" "}
-                            <span className="cb-badge">{snap.reason.replace(/_/g, " ")}</span>{" "}
-                            <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                              {snap.createdAt.replace("T", " ").slice(0, 19)} UTC
-                            </span>
-                          </div>
-                          <div style={{ display: "flex", gap: 6 }}>
-                            <button
-                              type="button"
-                              className="cb-btn cb-btn-sm cb-btn-primary"
-                              onClick={() => void handleRestoreSnapshot(snap)}
-                            >
-                              {snap.restoredAt ? "Restored (Restore Again)" : "Restore Backup"}
-                            </button>
-                            <button
-                              type="button"
-                              className="cb-btn cb-btn-sm cb-btn-danger"
-                              onClick={() => handleDeleteSnapshot(snap.snapshotId)}
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </div>
-                        <div style={{ fontSize: "0.77rem", color: "var(--text-secondary)" }}>
-                          {snap.diffSummary.join(" · ")}
-                        </div>
-                      </div>
-                    ))
+              <div className="cb-macro-bars">
+                {[
+                  {
+                    label: "Protein",
+                    val: Math.round(consumed.proteinG),
+                    target: Math.round(fuel.targets.proteinG),
+                    color: "var(--macro-protein)",
+                  },
+                  {
+                    label: "Carbs",
+                    val: Math.round(consumed.carbsG),
+                    target: Math.round(fuel.targets.carbsG),
+                    color: "var(--macro-carbs)",
+                  },
+                  {
+                    label: "Fat",
+                    val: Math.round(consumed.fatG),
+                    target: Math.round(fuel.targets.fatG),
+                    color: "var(--macro-fat)",
+                  },
+                ].map((m) => (
+                  <div key={m.label}>
+                    <div className="cb-row-between" style={{ fontSize: "0.78rem" }}>
+                      <span style={{ fontWeight: 600 }}>{m.label}</span>
+                      <span style={{ color: "var(--text-muted)" }}>
+                        {m.val} / {m.target}g
+                      </span>
+                    </div>
+                    <div className="cb-bar-track">
+                      <div
+                        className="cb-bar-fill"
+                        style={{
+                          width: `${Math.min(100, Math.round((m.val / Math.max(1, m.target)) * 100))}%`,
+                          background: m.color,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          {/* Meals Card */}
+          <section className="cb-card">
+            <div className="cb-row-between" style={{ marginBottom: 12 }}>
+              <h2 className="cb-section-title">Meals</h2>
+
+              <div style={{ display: "inline-flex", gap: 6 }}>
+                <input
+                  ref={photoInputRef}
+                  id="cb-dish-photo-input"
+                  type="file"
+                  accept="image/*"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handlePhotoSelected(f);
+                    e.target.value = "";
+                  }}
+                />
+                <button
+                  type="button"
+                  className="cb-btn-pill"
+                  onClick={() => photoInputRef.current?.click()}
+                >
+                  <IconCamera size={14} />
+                  <span>Photo</span>
+                </button>
+                <button
+                  type="button"
+                  className="cb-btn-pill"
+                  onClick={() =>
+                    setFoodComposerMode((m) => (m === "search" ? "none" : "search"))
+                  }
+                >
+                  <IconSearch size={14} />
+                  <span>Food</span>
+                </button>
+                <button
+                  type="button"
+                  className="cb-btn-pill"
+                  onClick={() =>
+                    setFoodComposerMode((m) => (m === "custom" ? "none" : "custom"))
+                  }
+                >
+                  <IconPlus size={14} />
+                </button>
+              </div>
+            </div>
+
+            {/* Food Search Picker */}
+            {foodComposerMode === "search" && (
+              <div
+                style={{
+                  marginBottom: 12,
+                  padding: 10,
+                  borderRadius: 12,
+                  background: "var(--bg-subtle)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+              >
+                <input
+                  type="text"
+                  className="cb-input"
+                  placeholder="Search chicken, steak, shakshuka, yogurt, oats..."
+                  value={foodQuery}
+                  onChange={(e) => setFoodQuery(e.target.value)}
+                />
+                <div style={{ maxHeight: 190, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
+                  {filteredFoods.map((f) => {
+                    const g = f.unitWeightsG.serving ?? Object.values(f.unitWeightsG)[0] ?? 100;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        className="cb-btn-pill"
+                        style={{ justifyContent: "space-between", borderRadius: 10 }}
+                        onClick={() => handlePickUsdaFood(f.id)}
+                      >
+                        <span>{f.name}</span>
+                        <span className="cb-muted">
+                          {Math.round((f.nutrientsPer100g.calories * g) / 100)} kcal
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Custom Food Inline Adder */}
+            {foodComposerMode === "custom" && (
+              <div
+                style={{
+                  marginBottom: 12,
+                  padding: 10,
+                  borderRadius: 12,
+                  background: "var(--bg-subtle)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+              >
+                <input
+                  type="text"
+                  className="cb-input"
+                  placeholder="Meal name"
+                  value={customName}
+                  onChange={(e) => setCustomName(e.target.value)}
+                />
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
+                  <input
+                    type="number"
+                    className="cb-input"
+                    placeholder="kcal"
+                    value={customKcal}
+                    onChange={(e) => setCustomKcal(e.target.value)}
+                  />
+                  <input
+                    type="number"
+                    className="cb-input"
+                    placeholder="P (g)"
+                    value={customProtein}
+                    onChange={(e) => setCustomProtein(e.target.value)}
+                  />
+                  <input
+                    type="number"
+                    className="cb-input"
+                    placeholder="C (g)"
+                    value={customCarbs}
+                    onChange={(e) => setCustomCarbs(e.target.value)}
+                  />
+                  <input
+                    type="number"
+                    className="cb-input"
+                    placeholder="F (g)"
+                    value={customFat}
+                    onChange={(e) => setCustomFat(e.target.value)}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="cb-btn-pill"
+                  data-primary="true"
+                  onClick={handleSaveCustomMeal}
+                >
+                  Add Meal
+                </button>
+              </div>
+            )}
+
+            {/* Photo / Food Draft Confirmation */}
+            {foodComposerMode === "draft" && (
+              <div
+                style={{
+                  marginBottom: 12,
+                  padding: 12,
+                  borderRadius: 14,
+                  background: "var(--bg-subtle)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  {draftPhotoUrl && (
+                    <div className="cb-tile">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={draftPhotoUrl} alt="Dish preview" />
+                    </div>
                   )}
-                </div>
-              )}
-            </section>
-          </>
-        )}
-
-        {/* =============================================================== */}
-        {/* TAB 3: NUTRITION (UPLOAD DISH PHOTO + MEAL ADD / EDIT / DELETE) */}
-        {/* =============================================================== */}
-        {activeTab === "fuel_log" && (
-          <>
-            <div className="cb-grid-2">
-              {/* Upload Dish Photo & Meal Builder */}
-              <section className="cb-card">
-                <div className="cb-card-header">
-                  <div>
-                    <div className="cb-eyebrow">Upload a Dish Photo or Enter Ingredients</div>
-                    <h2 className="cb-title">Log a Meal or Dish</h2>
-                  </div>
                   <select
                     className="cb-select"
-                    aria-label="Meal slot"
                     value={mealSlot}
                     onChange={(e) => setMealSlot(e.target.value as MealSlot)}
                   >
                     <option value="breakfast">Breakfast</option>
-                    <option value="pre_workout">Pre-Workout</option>
-                    <option value="post_workout">Post-Workout</option>
                     <option value="lunch">Lunch</option>
-                    <option value="snack">Snack</option>
                     <option value="dinner">Dinner</option>
+                    <option value="snack">Snack</option>
                   </select>
                 </div>
 
-                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                    <label
-                      htmlFor="cb-dish-photo-input"
-                      className="cb-btn cb-btn-sm"
-                      style={{ cursor: "pointer" }}
-                    >
-                      Upload Dish Photo
-                      <input
-                        id="cb-dish-photo-input"
-                        type="file"
-                        accept="image/*"
-                        style={{ display: "none" }}
-                        onChange={async (e) => {
-                          const f = e.target.files?.[0];
-                          if (!f) return;
-                          const compressed = await compressMealImageInBrowser(f);
-                          setMealPhotoDataUrl(compressed);
-                          setMealPhotoFileName(f.name);
-                          void handleAnalyzeMealDraft(compressed, f.name);
-                        }}
-                      />
-                    </label>
-                    {mealPhotoDataUrl && (
-                      <>
-                        <span className="cb-badge cb-badge-cobalt">
-                          {mealPhotoFileName || "Photo attached"}
-                        </span>
+                {analyzingPhoto ? (
+                  <div className="cb-muted">Analyzing dish...</div>
+                ) : (
+                  draftItems.map((it, idx) => (
+                    <div key={it.id} className="cb-row-between" style={{ fontSize: "0.84rem" }}>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontWeight: 600 }}>{it.name}</div>
+                        <div className="cb-muted">
+                          {it.confirmedQty} {it.unit} · {Math.round(it.nutrientsSnapshot.calories)}{" "}
+                          kcal · {Math.round(it.nutrientsSnapshot.proteinG)}g P
+                        </div>
+                      </div>
+                      <div className="cb-row-actions">
                         <button
                           type="button"
-                          className="cb-btn cb-btn-sm"
-                          onClick={() => {
-                            setMealPhotoDataUrl(undefined);
-                            setMealPhotoFileName("");
-                          }}
+                          className="cb-mini-btn"
+                          onClick={() =>
+                            setDraftItems((list) =>
+                              list.map((row, i) =>
+                                i === idx
+                                  ? rescaleItemQty(
+                                      row,
+                                      row.unit === "g"
+                                        ? Math.max(25, row.confirmedQty - 25)
+                                        : Math.max(0.25, row.confirmedQty - 0.25)
+                                    )
+                                  : row
+                              )
+                            )
+                          }
                         >
-                          Clear Photo
+                          −
                         </button>
-                      </>
-                    )}
-                  </div>
-
-                  {mealPhotoDataUrl && (
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 12,
-                        padding: 8,
-                        borderRadius: 8,
-                        background: "var(--bg-elevated)",
-                        border: "1px solid var(--border-line)",
-                      }}
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={mealPhotoDataUrl}
-                        alt="Uploaded dish preview"
-                        style={{
-                          width: 72,
-                          height: 72,
-                          objectFit: "cover",
-                          borderRadius: 6,
-                          border: "1px solid var(--border-line)",
-                        }}
-                      />
-                      <div style={{ fontSize: "0.78rem", color: "var(--text-secondary)" }}>
-                        <strong>{mealPhotoFileName || "Uploaded Dish"}</strong>
-                        <div>Compressed on-device (&lt;140 KB, GPS metadata stripped). Adjust detected portions below before saving.</div>
+                        <button
+                          type="button"
+                          className="cb-mini-btn"
+                          onClick={() =>
+                            setDraftItems((list) =>
+                              list.map((row, i) =>
+                                i === idx
+                                  ? rescaleItemQty(
+                                      row,
+                                      row.unit === "g"
+                                        ? row.confirmedQty + 25
+                                        : row.confirmedQty + 0.25
+                                    )
+                                  : row
+                              )
+                            )
+                          }
+                        >
+                          +
+                        </button>
                       </div>
                     </div>
-                  )}
+                  ))
+                )}
 
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <input
-                      type="text"
-                      className="cb-input"
-                      style={{ flex: 1, minWidth: 220 }}
-                      value={mealHintText}
-                      onChange={(e) => setMealHintText(e.target.value)}
-                      placeholder="e.g., Grilled chicken shawarma + 180g rice, or 2 eggs + whole-wheat pita"
-                    />
-                    <button
-                      type="button"
-                      className="cb-btn cb-btn-primary"
-                      disabled={analyzingMeal}
-                      onClick={() => void handleAnalyzeMealDraft()}
-                    >
-                      {analyzingMeal ? "Calculating…" : "Calculate Macros"}
-                    </button>
-                  </div>
-
-                  {/* Add individual USDA ingredient directly to draft */}
-                  <div
-                    style={{
-                      display: "flex",
-                      gap: 6,
-                      flexWrap: "wrap",
-                      alignItems: "center",
-                      paddingTop: 4,
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="cb-btn-pill"
+                    data-primary="true"
+                    style={{ flex: 1 }}
+                    disabled={analyzingPhoto || draftItems.length === 0}
+                    onClick={handleSaveDraftMeal}
+                  >
+                    Log Meal
+                  </button>
+                  <button
+                    type="button"
+                    className="cb-btn-pill"
+                    onClick={() => {
+                      setDraftItems([]);
+                      setDraftPhotoUrl(undefined);
+                      setFoodComposerMode("none");
                     }}
                   >
-                    <select
-                      className="cb-select"
-                      style={{ flex: 1, minWidth: 180 }}
-                      aria-label="Select food ingredient"
-                      value={draftAddRefId}
-                      onChange={(e) => setDraftAddRefId(e.target.value)}
-                    >
-                      {FOOD_REFERENCE_DB.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.name} ({Math.round(f.nutrientsPer100g.calories)} kcal / 100g)
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="number"
-                      className="cb-input"
-                      style={{ width: 88 }}
-                      value={draftAddGrams}
-                      onChange={(e) => setDraftAddGrams(e.target.value)}
-                      aria-label="Grams"
-                      placeholder="Grams"
-                    />
-                    <button
-                      type="button"
-                      className="cb-btn cb-btn-sm"
-                      onClick={handleAddIngredientToDraft}
-                    >
-                      + Add Ingredient
-                    </button>
-                  </div>
-
-                  {draftItems.length > 0 && (
-                    <div className="cb-diff-row" style={{ marginTop: 4 }}>
-                      {draftReason && (
-                        <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                          {draftReason}
-                        </div>
-                      )}
-                      {draftItems.map((it, idx) => (
-                        <div
-                          key={it.id}
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            gap: 8,
-                            flexWrap: "wrap",
-                            fontSize: "0.81rem",
-                            padding: "6px 8px",
-                            borderRadius: 6,
-                            background: "var(--bg-card)",
-                            border: "1px solid var(--border-line)",
-                          }}
-                        >
-                          <strong style={{ flex: 1, minWidth: 140 }}>{it.name}</strong>
-                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                            <input
-                              type="number"
-                              step="0.25"
-                              min="0.1"
-                              className="cb-input"
-                              style={{ width: 74, padding: "4px 6px" }}
-                              value={it.confirmedQty}
-                              aria-label={`Quantity for ${it.name}`}
-                              onChange={(e) => {
-                                const v = Number.parseFloat(e.target.value);
-                                if (!Number.isFinite(v) || v <= 0) return;
-                                setDraftItems((prev) =>
-                                  prev.map((row, ri) =>
-                                    ri === idx ? rescaleMealItemQuantity(row, v) : row
-                                  )
-                                );
-                              }}
-                            />
-                            <span style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>
-                              {it.unit}
-                            </span>
-                            <span>
-                              <strong>{Math.round(it.nutrientsSnapshot.calories)} kcal</strong> ·{" "}
-                              {Math.round(it.nutrientsSnapshot.proteinG)}g P
-                            </span>
-                            <button
-                              type="button"
-                              className="cb-btn cb-btn-sm cb-btn-danger"
-                              onClick={() =>
-                                setDraftItems((prev) => prev.filter((_, ri) => ri !== idx))
-                              }
-                            >
-                              ×
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          marginTop: 4,
-                        }}
-                      >
-                        <span style={{ fontSize: "0.81rem", fontWeight: 600 }}>
-                          Total: {Math.round(aggregateMealNutrients(draftItems).calories)} kcal ·{" "}
-                          {Math.round(aggregateMealNutrients(draftItems).proteinG)}g P ·{" "}
-                          {Math.round(aggregateMealNutrients(draftItems).carbsG)}g C
-                        </span>
-                        <button
-                          type="button"
-                          className="cb-btn cb-btn-primary"
-                          onClick={() => logMealItemsImmediate(draftItems, mealSlot, "Meal")}
-                        >
-                          Add Meal to Log
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              {/* Today's Logged Meals (Full Add / Edit / Delete) */}
-              <section className="cb-card">
-                <div className="cb-card-header">
-                  <div>
-                    <div className="cb-eyebrow">
-                      {Math.round(todayConsumed.calories)} kcal · {Math.round(todayConsumed.proteinG)}g P ·{" "}
-                      {Math.round(todayConsumed.carbsG)}g C · {Math.round(todayConsumed.fatG)}g F
-                    </div>
-                    <h2 className="cb-title">Today&apos;s Meals ({todayMeals.length})</h2>
-                  </div>
-                </div>
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  {todayMeals.length === 0 ? (
-                    <p style={{ color: "var(--text-muted)", fontSize: "0.85rem", margin: 0 }}>
-                      No meals logged for {activeDateKey}. Upload a dish photo or pick a quick meal below.
-                    </p>
-                  ) : (
-                    todayMeals.map((m) => {
-                      const isEditing = editingMealId === m.id;
-                      return (
-                        <div key={m.id} className="cb-diff-row">
-                          {isEditing ? (
-                            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                                <select
-                                  className="cb-select"
-                                  value={editingMealSlot}
-                                  onChange={(e) => setEditingMealSlot(e.target.value as MealSlot)}
-                                >
-                                  <option value="breakfast">Breakfast</option>
-                                  <option value="pre_workout">Pre-Workout</option>
-                                  <option value="post_workout">Post-Workout</option>
-                                  <option value="lunch">Lunch</option>
-                                  <option value="snack">Snack</option>
-                                  <option value="dinner">Dinner</option>
-                                </select>
-                                <div style={{ display: "flex", gap: 6 }}>
-                                  <button
-                                    type="button"
-                                    className="cb-btn cb-btn-sm cb-btn-primary"
-                                    onClick={() => saveEditedLoggedMeal(m.id)}
-                                  >
-                                    Save Meal
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="cb-btn cb-btn-sm"
-                                    onClick={() => setEditingMealId(null)}
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              </div>
-                              {editingMealItems.map((it, idx) => (
-                                <div
-                                  key={it.id}
-                                  style={{
-                                    display: "flex",
-                                    justifyContent: "space-between",
-                                    alignItems: "center",
-                                    gap: 6,
-                                    fontSize: "0.8rem",
-                                  }}
-                                >
-                                  <span style={{ flex: 1 }}>{it.name}</span>
-                                  <input
-                                    type="number"
-                                    step="0.25"
-                                    min="0.1"
-                                    className="cb-input"
-                                    style={{ width: 74, padding: "4px 6px" }}
-                                    value={it.confirmedQty}
-                                    onChange={(e) => {
-                                      const v = Number.parseFloat(e.target.value);
-                                      if (!Number.isFinite(v) || v <= 0) return;
-                                      setEditingMealItems((prev) =>
-                                        prev.map((row, ri) =>
-                                          ri === idx ? rescaleMealItemQuantity(row, v) : row
-                                        )
-                                      );
-                                    }}
-                                  />
-                                  <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                                    {it.unit} ({Math.round(it.nutrientsSnapshot.calories)} kcal)
-                                  </span>
-                                  <button
-                                    type="button"
-                                    className="cb-btn cb-btn-sm cb-btn-danger"
-                                    onClick={() =>
-                                      setEditingMealItems((prev) => prev.filter((_, ri) => ri !== idx))
-                                    }
-                                  >
-                                    ×
-                                  </button>
-                                </div>
-                              ))}
-                              <input
-                                type="text"
-                                className="cb-input"
-                                placeholder="Meal note (optional)"
-                                value={editingMealNotes}
-                                onChange={(e) => setEditingMealNotes(e.target.value)}
-                              />
-                            </div>
-                          ) : (
-                            <>
-                              <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
-                                <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-                                  {m.photoDataUrl && (
-                                    // eslint-disable-next-line @next/next/no-img-element
-                                    <img
-                                      src={m.photoDataUrl}
-                                      alt="Logged dish"
-                                      style={{
-                                        width: 44,
-                                        height: 44,
-                                        objectFit: "cover",
-                                        borderRadius: 6,
-                                        border: "1px solid var(--border-line)",
-                                      }}
-                                    />
-                                  )}
-                                  <div>
-                                    <strong style={{ textTransform: "capitalize" }}>
-                                      {m.mealSlot.replace("_", " ")}
-                                    </strong>
-                                    <div style={{ fontSize: "0.78rem", color: "var(--text-secondary)" }}>
-                                      {m.items
-                                        .map((i) => `${i.name} (${i.confirmedQty} ${i.unit})`)
-                                        .join(" + ")}
-                                    </div>
-                                    {m.notes && (
-                                      <div style={{ fontSize: "0.73rem", color: "var(--text-muted)" }}>
-                                        {m.notes}
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                                <div style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                                  <div style={{ fontSize: "0.82rem" }}>
-                                    <strong>{Math.round(m.totalNutrients.calories)} kcal</strong>
-                                  </div>
-                                  <div style={{ fontSize: "0.75rem", color: "var(--text-secondary)" }}>
-                                    {Math.round(m.totalNutrients.proteinG)}g P ·{" "}
-                                    {Math.round(m.totalNutrients.carbsG)}g C ·{" "}
-                                    {Math.round(m.totalNutrients.fatG)}g F
-                                  </div>
-                                </div>
-                              </div>
-                              <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
-                                <button
-                                  type="button"
-                                  className="cb-btn cb-btn-sm"
-                                  onClick={() => startEditingLoggedMeal(m)}
-                                >
-                                  Edit
-                                </button>
-                                <button
-                                  type="button"
-                                  className="cb-btn cb-btn-sm cb-btn-danger"
-                                  onClick={() => {
-                                    updateState((prev) => ({
-                                      ...prev,
-                                      mealLogs: prev.mealLogs.filter((x) => x.id !== m.id),
-                                    }));
-                                    setToast({ text: "Deleted meal entry.", tone: "info" });
-                                  }}
-                                >
-                                  Delete
-                                </button>
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </section>
-            </div>
-
-            {/* Quick Global & Mediterranean Meals */}
-            <section className="cb-card">
-              <div className="cb-card-header">
-                <div>
-                  <div className="cb-eyebrow">American, Mediterranean &amp; Global Athlete Staples</div>
-                  <h2 className="cb-title">Quick Meals</h2>
+                    Cancel
+                  </button>
                 </div>
               </div>
+            )}
 
-              <div className="cb-grid-3">
-                {quickCombos.map((combo) => (
-                  <div key={combo.id} className="cb-diff-row" style={{ justifyContent: "space-between" }}>
-                    <div>
-                      <strong>{combo.title}</strong>
-                      <div style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginTop: 2 }}>
-                        {combo.subtitle}
+            {/* Today's Logged Meals */}
+            {todayMeals.length === 0 ? (
+              <div className="cb-muted" style={{ padding: "8px 0" }}>
+                No meals logged today.
+              </div>
+            ) : (
+              <div className="cb-list">
+                {todayMeals.map((meal) => (
+                  <div key={meal.id} className="cb-list-row">
+                    <div className="cb-tile">
+                      {meal.photoDataUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={meal.photoDataUrl} alt="Meal" />
+                      ) : (
+                        <IconFlame size={18} />
+                      )}
+                    </div>
+                    <div className="cb-row-main">
+                      <div className="cb-row-title">
+                        {meal.items.map((i) => i.name).join(" + ")}
+                      </div>
+                      <div className="cb-row-sub">
+                        {Math.round(meal.totalNutrients.calories)} kcal ·{" "}
+                        {Math.round(meal.totalNutrients.proteinG)}g P ·{" "}
+                        {Math.round(meal.totalNutrients.carbsG)}g C ·{" "}
+                        {Math.round(meal.totalNutrients.fatG)}g F
                       </div>
                     </div>
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        marginTop: 8,
-                      }}
-                    >
-                      <span style={{ fontSize: "0.79rem", fontWeight: 600 }}>
-                        {Math.round(combo.totalNutrients.calories)} kcal ·{" "}
-                        <span style={{ color: "var(--macro-protein)" }}>
-                          {Math.round(combo.totalNutrients.proteinG)}g P
-                        </span>{" "}
-                        · {Math.round(combo.totalNutrients.carbsG)}g C
+                    <div className="cb-row-actions">
+                      <button
+                        type="button"
+                        className="cb-mini-btn"
+                        title="Smaller portion"
+                        onClick={() => handleScaleMeal(meal.id, 0.8)}
+                      >
+                        −
+                      </button>
+                      <button
+                        type="button"
+                        className="cb-mini-btn"
+                        title="Larger portion"
+                        onClick={() => handleScaleMeal(meal.id, 1.25)}
+                      >
+                        +
+                      </button>
+                      <button
+                        type="button"
+                        className="cb-mini-btn"
+                        aria-label="Delete meal"
+                        onClick={() => handleDeleteMeal(meal.id)}
+                      >
+                        <IconTrash size={13} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Weight & TDEE Sparkline Card */}
+          <section className="cb-card">
+            <div className="cb-row-between" style={{ marginBottom: 10 }}>
+              <div className="cb-chip-row">
+                <button
+                  type="button"
+                  className="cb-chip"
+                  data-active={chartMetric === "weight"}
+                  onClick={() => setChartMetric("weight")}
+                >
+                  <IconScale size={14} />
+                  <span>
+                    {appState.scaleEntries.length > 0
+                      ? formatWeight(tdee.currentTrendWeightKg, unit)
+                      : "Weight"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="cb-chip"
+                  data-active={chartMetric === "tdee"}
+                  onClick={() => setChartMetric("tdee")}
+                >
+                  <IconFlame size={14} />
+                  <span>{Math.round(tdee.estimatedTdeeKcal)} kcal TDEE</span>
+                </button>
+              </div>
+
+              {appState.scaleEntries.length > 0 && (
+                <button
+                  type="button"
+                  className="cb-btn-pill"
+                  onClick={() => setShowWeightList((v) => !v)}
+                >
+                  {showWeightList ? "Hide" : "History"}
+                </button>
+              )}
+            </div>
+
+            {appState.scaleEntries.length >= 2 ? (
+              <svg
+                width="100%"
+                height="74"
+                viewBox="0 0 320 74"
+                style={{ display: "block", marginBottom: 8 }}
+              >
+                <polyline
+                  fill="none"
+                  stroke="var(--hevy-cobalt)"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  points={sparkPoints}
+                />
+              </svg>
+            ) : (
+              <div className="cb-muted" style={{ marginBottom: 10 }}>
+                {appState.scaleEntries.length === 0
+                  ? "Log your current weight to calibrate daily targets."
+                  : "Log 1 more weigh-in to plot your trend line."}
+              </div>
+            )}
+
+            <div style={{ display: "flex", gap: 8 }}>
+              <input
+                type="number"
+                step="0.1"
+                className="cb-input"
+                style={{ flex: 1 }}
+                placeholder={`Weight (${unit})`}
+                value={weightInput}
+                onChange={(e) => setWeightInput(e.target.value)}
+              />
+              <button
+                type="button"
+                className="cb-btn-pill"
+                data-primary="true"
+                onClick={() => void handleSaveWeight()}
+              >
+                Log
+              </button>
+            </div>
+
+            {showWeightList && appState.scaleEntries.length > 0 && (
+              <div className="cb-list" style={{ marginTop: 12 }}>
+                {appState.scaleEntries
+                  .slice()
+                  .reverse()
+                  .slice(0, 10)
+                  .map((entry) => (
+                    <div key={entry.dateKey} className="cb-row-between" style={{ fontSize: "0.82rem" }}>
+                      <span>
+                        {entry.dateKey} · <strong>{formatWeight(entry.weightKg, unit)}</strong>
                       </span>
                       <button
                         type="button"
-                        className="cb-btn cb-btn-sm cb-btn-primary"
+                        className="cb-mini-btn"
+                        aria-label="Delete weigh-in"
                         onClick={() =>
-                          logMealItemsImmediate(combo.items, combo.defaultSlot, combo.title)
+                          commitState((prev) => ({
+                            ...prev,
+                            scaleEntries: prev.scaleEntries.filter(
+                              (e) => e.dateKey !== entry.dateKey
+                            ),
+                          }))
                         }
                       >
-                        + Log
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            {/* Macro Gap Suggestions */}
-            <section className="cb-card">
-              <div className="cb-card-header">
-                <div>
-                  <div className="cb-eyebrow">Suggested Portions from Your Saved Foods</div>
-                  <h2 className="cb-title">
-                    Close Remaining Macros ({remainingKcal} kcal · {remainingProteinG}g P ·{" "}
-                    {remainingCarbsG}g C left)
-                  </h2>
-                </div>
-              </div>
-
-              {macroSolverSuggestions.length === 0 ? (
-                <p style={{ color: "var(--text-secondary)", fontSize: "0.86rem", margin: 0 }}>
-                  Daily calorie and protein targets are met for today.
-                </p>
-              ) : (
-                <div className="cb-grid-3">
-                  {macroSolverSuggestions.map((sug) => (
-                    <div key={sug.id} className="cb-diff-row">
-                      <strong style={{ fontSize: "0.84rem" }}>{sug.label}</strong>
-                      <div style={{ fontSize: "0.78rem", color: "var(--text-secondary)" }}>
-                        {Math.round(sug.totalNutrients.calories)} kcal ·{" "}
-                        <strong>{Math.round(sug.totalNutrients.proteinG)}g P</strong> ·{" "}
-                        {Math.round(sug.totalNutrients.carbsG)}g C
-                      </div>
-                      <button
-                        type="button"
-                        className="cb-btn cb-btn-sm"
-                        onClick={() => logMealItemsImmediate(sug.items, "snack", sug.label)}
-                      >
-                        Log Suggestion
+                        <IconTrash size={12} />
                       </button>
                     </div>
                   ))}
-                </div>
-              )}
-            </section>
-          </>
-        )}
-
-        {/* =============================================================== */}
-        {/* TAB 4: FOODS & HEVY (CUISINE PACKS + CUSTOM DISH CRUD + SYNC)   */}
-        {/* =============================================================== */}
-        {activeTab === "pantry_sync" && (
-          <div className="cb-grid-2">
-            {/* Cuisine Packs & Custom Dish / Food CRUD */}
-            <section className="cb-card">
-              <div className="cb-card-header">
-                <div>
-                  <div className="cb-eyebrow">USDA-Calibrated Cuisines &amp; Custom Dishes</div>
-                  <h2 className="cb-title">Food Packs &amp; Saved Dishes</h2>
-                </div>
               </div>
+            )}
+          </section>
+        </>
+      )}
 
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 16 }}>
+      {/* ===================================================================== */}
+      {/* FULL 3x3 MUSCLE GROUPS PICKER MODAL (Lyfta Image 7 Style)             */}
+      {/* ===================================================================== */}
+      {showMuscleModal && (
+        <div className="cb-modal-backdrop" onClick={() => setShowMuscleModal(false)}>
+          <div className="cb-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="cb-row-between">
+              <div>
+                <h3 style={{ margin: 0, fontSize: "1.12rem" }}>Muscle Groups</h3>
+                <div className="cb-muted">Select which muscle groups to target</div>
+              </div>
+              <button
+                type="button"
+                className="cb-icon-circle"
+                onClick={() => setShowMuscleModal(false)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="cb-muscle-grid">
+              {VISUAL_MUSCLE_GROUPS.map((mg) => {
+                const isSelected = selectedMuscles.includes(mg.key);
+                return (
+                  <button
+                    key={mg.key}
+                    type="button"
+                    className="cb-muscle-item"
+                    data-selected={isSelected}
+                    onClick={() => {
+                      const next = isSelected
+                        ? selectedMuscles.length > 1
+                          ? selectedMuscles.filter((k) => k !== mg.key)
+                          : selectedMuscles
+                        : [...selectedMuscles, mg.key];
+                      setSelectedMuscles(next);
+                      setRoutineSource("builder");
+                      rebuildBuilderPlans(phase, daysPerWeek, durationMin, next);
+                    }}
+                  >
+                    <div className="cb-muscle-avatar">
+                      <MuscleSilhouetteSvg muscle={mg.key} size={44} />
+                    </div>
+                    <span className="cb-muscle-name">{mg.label}</span>
+                    <span className="cb-muscle-badge">{muscleSetCounts[mg.key]}s</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              className="cb-primary-pill"
+              onClick={() => setShowMuscleModal(false)}
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* MINIMAL SETTINGS SHEET                                                */}
+      {/* ===================================================================== */}
+      {showSettings && (
+        <div className="cb-modal-backdrop" onClick={() => setShowSettings(false)}>
+          <div className="cb-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="cb-row-between">
+              <h3 style={{ margin: 0, fontSize: "1.05rem" }}>Settings</h3>
+              <button
+                type="button"
+                className="cb-icon-circle"
+                onClick={() => setShowSettings(false)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div>
+              <div className="cb-muted" style={{ marginBottom: 6 }}>
+                Goal
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
                 {(
                   [
-                    [
-                      "global_lifter",
-                      "American & Global Gym Staples",
-                      "Grilled chicken & rice bowls, sirloin steak & sweet potato, whey isolate, 0% Greek yogurt, protein oats, egg scrambles.",
-                    ],
-                    [
-                      "mediterranean_kitchen",
-                      "Mediterranean & Israeli Kitchen",
-                      "Chicken shawarma & chopped salad plates, egg shakshuka with whole-wheat pita, hummus, tahini, labneh, baked salmon & quinoa.",
-                    ],
-                    [
-                      "plant_lifter",
-                      "Plant-Based Global Staples",
-                      "Crispy tofu & edamame bowls, seared tempeh & quinoa, Mediterranean lentil & chickpea stew, pea-rice protein.",
-                    ],
+                    ["cut", "Cut"],
+                    ["recomp", "Maintain"],
+                    ["lean_bulk", "Bulk"],
                   ] as const
-                ).map(([pid, title, desc]) => {
-                  const active = appState.profile.activePantryPacks.includes(pid);
-                  return (
-                    <div key={pid} className="cb-diff-row">
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                        <strong>{title}</strong>
-                        <button
-                          type="button"
-                          className={`cb-btn cb-btn-sm ${active ? "cb-btn-primary" : ""}`}
-                          onClick={() => togglePantryPack(pid)}
-                        >
-                          {active ? "Enabled" : "Enable"}
-                        </button>
-                      </div>
-                      <div style={{ fontSize: "0.77rem", color: "var(--text-muted)" }}>{desc}</div>
-                    </div>
-                  );
-                })}
+                ).map(([pId, label]) => (
+                  <button
+                    key={pId}
+                    type="button"
+                    className="cb-chip"
+                    style={{ justifyContent: "center" }}
+                    data-active={phase === pId}
+                    onClick={() => {
+                      commitState((prev) => ({
+                        ...prev,
+                        phaseConfig: {
+                          ...prev.phaseConfig,
+                          phaseType: pId,
+                          targetWeeklyRatePctBW:
+                            pId === "cut" ? -0.5 : pId === "lean_bulk" ? 0.25 : 0,
+                        },
+                      }));
+                      rebuildBuilderPlans(pId, daysPerWeek, durationMin, selectedMuscles);
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
+            </div>
 
-              {/* Add Custom Dish / Food */}
-              <div className="cb-diff-row" style={{ marginBottom: 14 }}>
-                <strong style={{ fontSize: "0.84rem" }}>Add Custom Dish or Food</strong>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  <input
-                    type="text"
-                    className="cb-input"
-                    style={{ flex: 1, minWidth: 160 }}
-                    placeholder="Dish name (e.g., Turkey Pita Wrap)"
-                    value={customFoodName}
-                    onChange={(e) => setCustomFoodName(e.target.value)}
-                  />
-                  <input
-                    type="number"
-                    className="cb-input"
-                    style={{ width: 88 }}
-                    placeholder="Grams"
-                    value={customFoodServingG}
-                    onChange={(e) => setCustomFoodServingG(e.target.value)}
-                  />
-                </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  <input
-                    type="number"
-                    className="cb-input"
-                    style={{ width: 84 }}
-                    placeholder="kcal"
-                    value={customFoodKcal}
-                    onChange={(e) => setCustomFoodKcal(e.target.value)}
-                  />
-                  <input
-                    type="number"
-                    className="cb-input"
-                    style={{ width: 84 }}
-                    placeholder="Prot (g)"
-                    value={customFoodProtein}
-                    onChange={(e) => setCustomFoodProtein(e.target.value)}
-                  />
-                  <input
-                    type="number"
-                    className="cb-input"
-                    style={{ width: 84 }}
-                    placeholder="Carb (g)"
-                    value={customFoodCarbs}
-                    onChange={(e) => setCustomFoodCarbs(e.target.value)}
-                  />
-                  <input
-                    type="number"
-                    className="cb-input"
-                    style={{ width: 80 }}
-                    placeholder="Fat (g)"
-                    value={customFoodFat}
-                    onChange={(e) => setCustomFoodFat(e.target.value)}
-                  />
+            <div className="cb-row-between">
+              <span style={{ fontSize: "0.88rem", fontWeight: 600 }}>Units</span>
+              <div style={{ display: "inline-flex", gap: 6 }}>
+                {(["kg", "lbs"] as const).map((u) => (
+                  <button
+                    key={u}
+                    type="button"
+                    className="cb-chip"
+                    data-active={unit === u}
+                    onClick={() =>
+                      commitState((prev) => ({
+                        ...prev,
+                        profile: { ...prev.profile, weightUnit: u },
+                      }))
+                    }
+                  >
+                    {u.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="cb-row-between">
+              <span style={{ fontSize: "0.88rem", fontWeight: 600 }}>Hevy</span>
+              {hevyConnected ? (
+                <div style={{ display: "inline-flex", gap: 6 }}>
                   <button
                     type="button"
-                    className="cb-btn cb-btn-sm cb-btn-primary"
-                    onClick={handleAddCustomFood}
+                    className="cb-btn-pill"
+                    onClick={() => void handleHevySync()}
                   >
-                    + Save Dish
+                    Sync Now
+                  </button>
+                  <button
+                    type="button"
+                    className="cb-btn-pill"
+                    onClick={async () => {
+                      await fetch("/api/hevy/disconnect", { method: "POST" }).catch(() => {});
+                      setHevyConnected(false);
+                      showNotice("Disconnected Hevy");
+                    }}
+                  >
+                    Disconnect
                   </button>
                 </div>
-              </div>
+              ) : (
+                <a href="/api/hevy/oauth/start" className="cb-btn-pill" data-primary="true">
+                  Connect Hevy
+                </a>
+              )}
+            </div>
 
-              {/* Barcode Lookup */}
-              <div style={{ display: "flex", gap: 6, marginBottom: 14 }}>
-                <input
-                  type="text"
-                  className="cb-input"
-                  style={{ flex: 1 }}
-                  placeholder="Lookup barcode (EAN / UPC)"
-                  value={barcodeInput}
-                  onChange={(e) => setBarcodeInput(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="cb-btn cb-btn-sm"
-                  onClick={async () => {
-                    if (!barcodeInput.trim()) return;
-                    const res = await fetch("/api/lookup-barcode", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ barcode: barcodeInput.trim() }),
-                    });
-                    const json = (await res.json()) as {
-                      ok?: boolean;
-                      error?: string;
-                      draft?: {
-                        brandName: string;
-                        productName: string;
-                        servingLabel: string;
-                        servingGrams: number;
-                        barcode?: string;
-                        nutrientsPer100g: CutBulkAppState["brands"][number]["nutrientsPer100g"];
-                      };
-                    };
-                    if (!res.ok || !json.ok || !json.draft) {
-                      setToast({ text: json.error || "Barcode not found", tone: "warn" });
-                      return;
-                    }
-                    const d = json.draft;
-                    updateState((prev) => ({
-                      ...prev,
-                      brands: [
-                        {
-                          id: `br_${Date.now()}`,
-                          householdId: prev.profile.kitchenId,
-                          brandName: d.brandName,
-                          productName: d.productName,
-                          category: "protein",
-                          barcode: d.barcode,
-                          servingLabel: d.servingLabel,
-                          servingGrams: d.servingGrams,
-                          nutrientsPer100g: d.nutrientsPer100g,
-                          updatedAt: new Date().toISOString(),
-                        },
-                        ...prev.brands,
-                      ],
-                    }));
-                    setBarcodeInput("");
-                    setToast({ text: `Added ${d.brandName} ${d.productName}.`, tone: "ok" });
-                  }}
-                >
-                  Add Barcode
-                </button>
-              </div>
-
-              {/* Saved Dishes & Foods List (Edit / Delete) */}
-              <div className="cb-eyebrow" style={{ marginBottom: 6 }}>
-                Saved Foods &amp; Custom Dishes ({appState.brands.length + appState.recipes.length})
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 340, overflowY: "auto" }}>
-                {appState.brands.map((b) => {
-                  const factor = b.servingGrams / 100;
-                  const isEd = editingBrandId === b.id;
-                  return (
-                    <div key={b.id} className="cb-diff-row" style={{ padding: "8px 10px" }}>
-                      {isEd ? (
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                          <input
-                            type="text"
-                            className="cb-input"
-                            style={{ flex: 1, minWidth: 140 }}
-                            value={editBrandName}
-                            onChange={(e) => setEditBrandName(e.target.value)}
-                          />
-                          <input
-                            type="number"
-                            className="cb-input"
-                            style={{ width: 68 }}
-                            value={editBrandGrams}
-                            onChange={(e) => setEditBrandGrams(e.target.value)}
-                          />
-                          <input
-                            type="number"
-                            className="cb-input"
-                            style={{ width: 68 }}
-                            value={editBrandKcal}
-                            onChange={(e) => setEditBrandKcal(e.target.value)}
-                          />
-                          <input
-                            type="number"
-                            className="cb-input"
-                            style={{ width: 64 }}
-                            value={editBrandProtein}
-                            onChange={(e) => setEditBrandProtein(e.target.value)}
-                          />
-                          <button
-                            type="button"
-                            className="cb-btn cb-btn-sm cb-btn-primary"
-                            onClick={() => saveEditedBrand(b.id)}
-                          >
-                            Save
-                          </button>
-                          <button
-                            type="button"
-                            className="cb-btn cb-btn-sm"
-                            onClick={() => setEditingBrandId(null)}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                          <div style={{ fontSize: "0.79rem" }}>
-                            <strong>{b.productName}</strong>{" "}
-                            <span style={{ color: "var(--text-muted)" }}>({b.servingGrams}g)</span>
-                            <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
-                              {Math.round(b.nutrientsPer100g.calories * factor)} kcal ·{" "}
-                              {round1(b.nutrientsPer100g.proteinG * factor)}g P ·{" "}
-                              {round1(b.nutrientsPer100g.carbsG * factor)}g C ·{" "}
-                              {round1(b.nutrientsPer100g.fatG * factor)}g F
-                            </div>
-                          </div>
-                          <div style={{ display: "flex", gap: 4 }}>
-                            <button
-                              type="button"
-                              className="cb-btn cb-btn-sm"
-                              onClick={() => startEditingBrand(b)}
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              className="cb-btn cb-btn-sm cb-btn-danger"
-                              onClick={() => {
-                                updateState((prev) => ({
-                                  ...prev,
-                                  brands: prev.brands.filter((x) => x.id !== b.id),
-                                }));
-                                setToast({ text: `Removed "${b.productName}".`, tone: "info" });
-                              }}
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-
-                {appState.recipes.map((r) => (
-                  <div key={r.id} className="cb-diff-row" style={{ padding: "8px 10px" }}>
-                    {editingRecipeId === r.id ? (
-                      <div style={{ display: "flex", gap: 6 }}>
-                        <input
-                          type="text"
-                          className="cb-input"
-                          style={{ flex: 1 }}
-                          value={editRecipeName}
-                          onChange={(e) => setEditRecipeName(e.target.value)}
-                        />
-                        <button
-                          type="button"
-                          className="cb-btn cb-btn-sm cb-btn-primary"
-                          onClick={() => {
-                            updateState((prev) => ({
-                              ...prev,
-                              recipes: prev.recipes.map((x) =>
-                                x.id === r.id ? { ...x, name: editRecipeName.trim() || x.name } : x
-                              ),
-                            }));
-                            setEditingRecipeId(null);
-                            setToast({ text: "Updated recipe name.", tone: "ok" });
-                          }}
-                        >
-                          Save
-                        </button>
-                      </div>
-                    ) : (
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                        <div style={{ fontSize: "0.79rem" }}>
-                          <strong>{r.name}</strong>
-                          <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
-                            {Math.round(r.totalBatchNutrients.calories)} kcal ·{" "}
-                            {Math.round(r.totalBatchNutrients.proteinG)}g P ·{" "}
-                            {Math.round(r.totalBatchNutrients.carbsG)}g C
-                          </div>
-                        </div>
-                        <div style={{ display: "flex", gap: 4 }}>
-                          <button
-                            type="button"
-                            className="cb-btn cb-btn-sm"
-                            onClick={() => {
-                              setEditingRecipeId(r.id);
-                              setEditRecipeName(r.name);
-                            }}
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            className="cb-btn cb-btn-sm cb-btn-danger"
-                            onClick={() => {
-                              updateState((prev) => ({
-                                ...prev,
-                                recipes: prev.recipes.filter((x) => x.id !== r.id),
-                              }));
-                              setToast({ text: `Removed "${r.name}".`, tone: "info" });
-                            }}
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </div>
-                    )}
+            {appState.routineSnapshots.length > 0 && (
+              <div>
+                <div className="cb-muted" style={{ marginBottom: 6 }}>
+                  Routine Backups ({appState.routineSnapshots.length})
+                </div>
+                {appState.routineSnapshots.slice(0, 3).map((snap) => (
+                  <div
+                    key={snap.snapshotId}
+                    className="cb-row-between"
+                    style={{ padding: "4px 0", fontSize: "0.82rem" }}
+                  >
+                    <span>{snap.routineTitle}</span>
+                    <button
+                      type="button"
+                      className="cb-btn-pill"
+                      onClick={async () => {
+                        if (hevyConnected) {
+                          await fetch("/api/hevy/routines/restore", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                              snapshotId: snap.snapshotId,
+                              preMutationRoutine: snap.preMutationRoutine,
+                            }),
+                          }).catch(() => {});
+                        }
+                        commitState((prev) => ({
+                          ...prev,
+                          hevyRoutines: prev.hevyRoutines.map((r) =>
+                            r.id === snap.hevyRoutineId ? snap.preMutationRoutine : r
+                          ),
+                        }));
+                        showNotice("Restored backup");
+                      }}
+                    >
+                      Restore
+                    </button>
                   </div>
                 ))}
               </div>
-            </section>
+            )}
 
-            {/* Hevy Account Sync, Photo Analysis Settings & Data Controls */}
-            <section className="cb-card">
-              <div className="cb-card-header">
-                <div>
-                  <div className="cb-eyebrow">Account Connection &amp; Privacy</div>
-                  <h2 className="cb-title">Hevy Sync &amp; Settings</h2>
-                </div>
+            <div
+              className="cb-row-between"
+              style={{
+                borderTop: "1px solid var(--border-line)",
+                paddingTop: 12,
+                fontSize: "0.78rem",
+              }}
+            >
+              <div style={{ display: "inline-flex", gap: 12 }}>
+                <Link href="/privacy" style={{ color: "var(--text-muted)" }}>
+                  Privacy
+                </Link>
+                <Link href="/terms" style={{ color: "var(--text-muted)" }}>
+                  Terms
+                </Link>
               </div>
-
-              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                <div className="cb-diff-row">
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                    <div>
-                      <strong>Hevy OAuth 2.0</strong>
-                      <div style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>
-                        Connects Free and Pro Hevy accounts for automatic workout, routine, and bodyweight sync.
-                      </div>
-                    </div>
-                    <a href="/api/hevy/oauth/start" className="cb-btn cb-btn-sm cb-btn-primary">
-                      {hevyConnected ? "Reconnect Hevy" : "Connect Hevy"}
-                    </a>
-                  </div>
-
-                  <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
-                    <input
-                      type="password"
-                      className="cb-input"
-                      style={{ flex: 1 }}
-                      placeholder="Optional: Personal Hevy Pro API Key"
-                      value={devApiKey}
-                      onChange={(e) => setDevApiKey(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="cb-btn cb-btn-sm"
-                      disabled={!devApiKey.trim() || hevySyncing}
-                      onClick={() => void handleHevySync()}
-                    >
-                      Sync Key
-                    </button>
-                  </div>
-                </div>
-
-                <div className="cb-diff-row">
-                  <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, cursor: "pointer" }}>
-                    <div>
-                      <strong>Opt-In 800×800 Workout Summary Image</strong>
-                      <div style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>
-                        Off by default. Posts workout volume and macro summary graphic only when enabled and workout has &lt;3 images.
-                      </div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={appState.phaseConfig.optInWorkoutShareCard}
-                      onChange={(e) =>
-                        updateState((prev) => ({
-                          ...prev,
-                          phaseConfig: {
-                            ...prev.phaseConfig,
-                            optInWorkoutShareCard: e.target.checked,
-                          },
-                        }))
-                      }
-                    />
-                  </label>
-                </div>
-
-                <div className="cb-diff-row">
-                  <strong>Photo Recognition Mode</strong>
-                  <select
-                    className="cb-select"
-                    value={aiMode}
-                    onChange={(e) => {
-                      const nextMode = e.target.value as ClientAiMode;
-                      setAiMode(nextMode);
-                      if (typeof window !== "undefined") {
-                        window.localStorage.setItem(
-                          CUTBULK_NAMESPACE.localStorage.byokAi,
-                          JSON.stringify({ mode: nextMode, key: byokKey })
-                        );
-                      }
-                    }}
-                  >
-                    <option value="server_shield">
-                      Automatic (Cloud Vision when signed in + USDA Offline Engine)
-                    </option>
-                    <option value="offline_zero">
-                      Offline Only (100% On-Device USDA Food Matcher)
-                    </option>
-                    <option value="byok_gemini">Own Gemini API Key (Stored in Browser)</option>
-                    <option value="byok_openai">Own OpenAI API Key (Stored in Browser)</option>
-                  </select>
-
-                  {(aiMode === "byok_gemini" || aiMode === "byok_openai") && (
-                    <input
-                      type="password"
-                      className="cb-input"
-                      placeholder="Paste API key (stored locally in your browser)"
-                      value={byokKey}
-                      onChange={(e) => {
-                        setByokKey(e.target.value);
-                        if (typeof window !== "undefined") {
-                          window.localStorage.setItem(
-                            CUTBULK_NAMESPACE.localStorage.byokAi,
-                            JSON.stringify({ mode: aiMode, key: e.target.value })
-                          );
-                        }
-                      }}
-                    />
-                  )}
-                </div>
-
-                <div className="cb-diff-row">
-                  <div style={{ fontSize: "0.77rem", color: "var(--text-secondary)", lineHeight: 1.5 }}>
-                    <strong>Data &amp; Privacy:</strong> All expenditure, macro, and strength calculations run deterministically in TypeScript. Meal photos stay local and are stripped before cloud sync in isolated{" "}
-                    <code>cb_*</code> storage.{" "}
-                    <Link href="/privacy" style={{ color: "var(--hevy-cobalt)" }}>
-                      Privacy Policy
-                    </Link>{" "}
-                    ·{" "}
-                    <Link href="/terms" style={{ color: "var(--hevy-cobalt)" }}>
-                      Terms of Service
-                    </Link>
-                  </div>
-                  <button
-                    type="button"
-                    className="cb-btn cb-btn-danger cb-btn-sm"
-                    onClick={() => void handleDisconnectAndPurge()}
-                  >
-                    Disconnect Hevy &amp; Delete Synced Data
-                  </button>
-                </div>
-              </div>
-            </section>
+              <button
+                type="button"
+                className="cb-btn-pill"
+                onClick={() => {
+                  const fresh = createCleanAppState({ todayDateKey: todayKey });
+                  setAppState(fresh);
+                  void localStore.saveState(fresh);
+                  setShowSettings(false);
+                  showNotice("Reset local logs");
+                }}
+              >
+                Reset Local Data
+              </button>
+            </div>
           </div>
-        )}
-      </main>
+        </div>
+      )}
 
-      {/* Mobile Bottom Navigation */}
-      <nav className="cb-mobile-nav" aria-label="Mobile navigation">
-        {(
-          [
-            ["phase_hub", "Overview"],
-            ["routine_ai", "Routines"],
-            ["fuel_log", "Nutrition"],
-            ["pantry_sync", "Foods & Hevy"],
-          ] as const
-        ).map(([id, label]) => (
+      {/* ===================================================================== */}
+      {/* MINIMAL 2-TAB BOTTOM NAVIGATION BAR (Icons + Short Labels)            */}
+      {/* ===================================================================== */}
+      <nav className="cb-bottom-bar" aria-label="Main navigation">
+        <div className="cb-bottom-bar-inner">
           <button
-            key={id}
             type="button"
-            className="cb-mobile-nav-btn"
-            data-active={activeTab === id}
-            onClick={() => setActiveTab(id)}
+            className="cb-nav-tab"
+            data-active={activeTab === "routines"}
+            onClick={() => setActiveTab("routines")}
           >
-            <span>{label}</span>
+            <IconDumbbell size={20} />
+            <span>Routines</span>
           </button>
-        ))}
+          <button
+            type="button"
+            className="cb-nav-tab"
+            data-active={activeTab === "today"}
+            onClick={() => setActiveTab("today")}
+          >
+            <IconFlame size={20} />
+            <span>Today</span>
+          </button>
+        </div>
       </nav>
-
-      {/* 800x800 Workout Summary Card Preview Modal */}
-      {sharePreviewUrl && (
-        <div className="cb-modal-backdrop" onClick={() => setSharePreviewUrl(null)}>
-          <div className="cb-modal" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-              <strong>800×800 Hevy Workout Summary Image</strong>
-              <button
-                type="button"
-                className="cb-btn cb-btn-sm"
-                onClick={() => setSharePreviewUrl(null)}
-              >
-                Close
-              </button>
-            </div>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={sharePreviewUrl}
-              alt="800x800 Workout Summary Card"
-              style={{ width: "100%", borderRadius: 8, border: "1px solid var(--border-line)" }}
-            />
-            <div style={{ display: "flex", gap: 8, marginTop: 14, justifyContent: "flex-end" }}>
-              <a
-                href={sharePreviewUrl}
-                download="cutbulk-hevy-summary-800x800.png"
-                className="cb-btn"
-              >
-                Download PNG
-              </a>
-              {hevyConnected && !isDemoMode && shareWorkoutId && (
-                <button
-                  type="button"
-                  className="cb-btn cb-btn-primary"
-                  disabled={shareLoading}
-                  onClick={() => void handlePreviewShareCard(shareWorkoutId, true)}
-                >
-                  Attach to Hevy Workout
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Install App Modal */}
-      {showInstallModal && (
-        <div className="cb-modal-backdrop" onClick={() => setShowInstallModal(false)}>
-          <div className="cb-modal" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-              <strong>Install CutBulk (Phone &amp; Desktop)</strong>
-              <button
-                type="button"
-                className="cb-btn cb-btn-sm"
-                onClick={() => setShowInstallModal(false)}
-              >
-                Close
-              </button>
-            </div>
-            <div style={{ fontSize: "0.86rem", color: "var(--text-secondary)", lineHeight: 1.6 }}>
-              {isStandalonePwa ? (
-                <p style={{ color: "var(--shield-emerald)", fontWeight: 600 }}>
-                  CutBulk is running in installed standalone app mode.
-                </p>
-              ) : deferredInstallPrompt ? (
-                <div style={{ marginBottom: 12 }}>
-                  <button
-                    type="button"
-                    className="cb-btn cb-btn-primary"
-                    onClick={() => {
-                      void (async () => {
-                        await deferredInstallPrompt.prompt();
-                        await deferredInstallPrompt.userChoice.catch(() => null);
-                        setDeferredInstallPrompt(null);
-                      })();
-                    }}
-                  >
-                    Install App Now
-                  </button>
-                </div>
-              ) : null}
-              <p>
-                <strong>Desktop Chrome / Edge:</strong> Click the install icon in the address bar
-                (or ⋮ → <strong>Cast, save, and share → Install CutBulk</strong>).
-              </p>
-              <p>
-                <strong>iPhone / iPad (Safari):</strong> Tap <em>Share</em> →{" "}
-                <strong>Add to Home Screen</strong>.
-              </p>
-              <p>
-                <strong>Android:</strong> Tap the Chrome menu (⋮) → <strong>Install App</strong>, or install via our Android build (`com.cutbulkai.hevy`).
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

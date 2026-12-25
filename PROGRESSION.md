@@ -62,3 +62,8 @@
 
 ### `2026-12-23` — Session 5: Clean MacroFactor/Hevy Utility Palette, Global/Mediterranean Cuisines, Muscle-Loss Swaps, Full CRUD & Google Play Store Package
 - Redesigned UI to a clean paper-and-graphite athletic utility palette (zero teal/neon glows), replaced all Indian examples with American, Mediterranean/Israeli, and global plant-based dishes, added full Add/Edit/Delete CRUD + workout energy analysis + next-session muscle-loss exercise swaps, prepared the Google Play Store listing bundle (`apps/mobile/store-listing/google-play/`), and verified live dish-upload CUJs on Cloud Run.
+
+### `2026-12-25` — Session 6: Minimal 2-Purpose Lyfta-Inspired UX, Zero Fake Data & Android Edge-to-Edge Safe-Area Fix
+- Removed 100% of preloaded sample/fake athlete datasets from both `apps/web` and `apps/mobile` and deferred secondary panels (`CB-044`..`CB-048`) to `TODO.md`.
+- Streamlined UI to 2 core icon-driven tabs (`Routines` with anatomical SVG muscle-group avatars, compact filter pills, and 1-tap `Save to Hevy`, plus `Today` calorie ring, dish photo/USDA food log, and weight sparkline) + compact `Settings` sheet.
+- Fixed Android 15/16 Edge-to-Edge status-bar header padding (`react-native-safe-area-context`) and persistent on-device SQLite KV storage (`expo-sqlite/kv-store`) in `apps/mobile` (`versionCode: 3`, `20/20` Expo Doctor checks).

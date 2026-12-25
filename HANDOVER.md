@@ -1,9 +1,9 @@
 # HANDOVER.md — Live Context Packet for AI Agents & Engineers
 
-> **Last Updated:** `2026-12-23` (Cloud Run PWA CUJs Verified + EAS Android `.aab` Built + Emulator Verified!)
+> **Last Updated:** `2026-12-25` (Minimal 2-Purpose Lyfta-Inspired UX, Zero Fake Data, Safe-Area Mobile & Cloud Run Live!)
 > **Active Branch:** `main` · **Remote:** `https://github.com/enigma30/cutbulk-hevy` (Public)
 > **Live Cloud Run URL:** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app`
-> **Expo / EAS Project:** `@another-engineer/cutbulk-hevy` (`28fc295c-f32a-43a7-b5bc-63371c450682`, `com.cutbulkai.hevy`)
+> **Expo / EAS Project:** `@another-engineer/cutbulk-hevy` (`28fc295c-f32a-43a7-b5bc-63371c450682`, `com.cutbulkai.hevy`, `versionCode: 3`, `API 36`)
 > **Workspace Path:** `/Users/Javeshg/Documents/Antigravity/HevyFuel`
 
 ---

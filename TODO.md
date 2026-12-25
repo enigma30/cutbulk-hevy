@@ -80,3 +80,13 @@
 - [x] `CB-040` Build `apps/mobile` (`@cutbulk/mobile` Expo SDK 52 React Native Android/iOS companion verified via `bundle:android`), multi-stage `Dockerfile` (`node:22-alpine`), `.github/workflows/ci.yml`, and `scripts/deploy-cloudrun.sh`.
 - [x] `CB-041` Deploy `cutbulk-hevy` live to Cloud Run Always-Free (`https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app`), verify `/api/health`, `/`, `/privacy`, `/terms`, `/api/hevy/oauth/start`, and `/api/hevy/share-card` return HTTP `200`/`307`, and confirm `CalorieTracker` is 100% untouched.
 - [ ] `CB-042` *(User Developer Portal Action — Ready Now)* Paste live Callback URL `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app/api/hevy/oauth/callback` and Webhook URL `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app/api/hevy/webhook` into `developers.hevy.com/apps` and submit OAuth review (`termsUrl` + `privacyUrl`) to lift the 10-user testing cap.
+
+---
+
+## Phase 9: Minimal 2-Purpose UX (Active) & Future Iterations Backlog (Deferred)
+- [x] `CB-043` Strip all preloaded sample/fake datasets from `apps/web` and `apps/mobile`, fix Android Edge-to-Edge status-bar safe-area insets, and streamline UI to 2 core icon-driven tabs (`Routines` with visual muscle-group icons + Hevy sync, and `Today` macros/food/weight log) + compact `Settings` drawer.
+- [ ] `CB-044` *(Future Iteration)* Re-introduce 36-hour workout note-to-nutrition electrolyte/sodium insight chips once 14+ days of real user logs exist.
+- [ ] `CB-045` *(Future Iteration)* Re-introduce opt-in `800x800` post-workout summary graphic upload (`POST /v1/workouts/{id}/images`) inside a post-sync share sheet.
+- [ ] `CB-046` *(Future Iteration)* Add dedicated barcode scanner & nutrition label OCR camera sheet into quick food search.
+- [ ] `CB-047` *(Future Iteration)* Add utensil volume calibration & `"Close My Macros"` pantry solver drawer.
+- [ ] `CB-048` *(Future Iteration)* Add advanced BYOK API key drawer and multi-mesocycle deload scheduler.
