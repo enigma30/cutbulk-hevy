@@ -9,14 +9,27 @@
         "buildType": "apk"
       }
     },
+    "testflight": {
+      "distribution": "store",
+      "ios": {
+        "resourceClass": "m-medium"
+      }
+    },
     "production": {
+      "ios": {
+        "resourceClass": "m-medium"
+      },
       "android": {
         "buildType": "app-bundle"
       }
     }
   },
   "submit": {
+    "testflight": {
+      "ios": {}
+    },
     "production": {
+      "ios": {},
       "android": {
         "track": "internal",
         "releaseStatus": "draft"

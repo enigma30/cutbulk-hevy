@@ -1,0 +1,40 @@
+{
+  "configVersion": 0,
+  "apple": {
+    "copyright": "2026 Another Engineer",
+    "categories": ["HEALTH_AND_FITNESS"],
+    "info": {
+      "en-US": {
+        "title": "CutBulk: Hevy Routine & Macros",
+        "subtitle": "Cut & Bulk Macro Coach",
+        "description": "CutBulk pairs with your Hevy workout account to keep your gym routines and daily nutrition aligned during a fat-loss cut, lean bulk, or maintenance phase.\n\nInstead of treating lifting volume and calorie tracking as disconnected tools, CutBulk analyzes your Hevy workout history, smoothed bodyweight trend, and logged meals together so you lose fat without losing strength—or gain muscle without unnecessary fat gain.\n\nHEVY ROUTINE PLANNING & MUSCLE RETENTION\n• Adapt Existing Hevy Routines: Convert your saved Hevy routines for a Cut (heavy top-set tension, reduced systemic fatigue sets) or Lean Bulk (progressive hypertrophy volume on priority muscles), with instant backup snapshots to restore anytime.\n• Early Muscle-Loss Detection & Exercise Swaps: Tracks multi-session estimated 1-Rep Max (e1RM) and intra-workout rep drop-off alongside weekly bodyweight change. When strength dips during a steep deficit, CutBulk flags muscle-loss risk early and suggests lower-fatigue Hevy exercise swaps to preserve lean mass.\n• Build Custom Splits: Create 3- to 6-day routines using verified Hevy exercise templates tailored to your target session length and priority muscle groups.\n\nSCALE-CALIBRATED EXPENDITURE & WORKOUT ENERGY\n• True Daily Expenditure (TDEE): Calculates your real daily calorie burn from your 7-day smoothed bodyweight trend and logged nutrition—avoiding inflated smartwatch calorie estimates.\n• Training-Day Carbohydrate Shift: Automatically shifts recovery carbohydrates onto heavy lower-body and compound lifting days while keeping your 7-day calorie balance on target.\n\nFAST GLOBAL NUTRITION LOGGING\n• Dish Photo & Ingredient Logging: Upload a meal photo, scan a barcode, or enter foods with full edit and delete control over portions and meal slots.\n• American, Mediterranean & Plant-Based Staples: Includes USDA-calibrated staples plus calibrated kitchen bowls and custom food creation.",
+        "keywords": ["macros,calories,cut,bulk,tdee,nutrition,lifting,strength,protein,workout,bodyweight"],
+        "releaseNotes": "Initial TestFlight release of CutBulk.",
+        "privacyPolicyUrl": "https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app/privacy",
+        "supportUrl": "https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app",
+        "marketingUrl": "https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app"
+      }
+    },
+    "advisory": {
+      "alcoholTobaccoOrDrugUseOrReferences": "NONE",
+      "contests": "NONE",
+      "gambling": false,
+      "gamblingSimulated": "NONE",
+      "horrorOrFearThemes": "NONE",
+      "matureOrSuggestiveThemes": "NONE",
+      "medicalOrTreatmentInformation": "NONE",
+      "profanityOrCrudeHumor": "NONE",
+      "sexualContentGraphicAndNudity": "NONE",
+      "sexualContentOrNudity": "NONE",
+      "unrestrictedWebAccess": false,
+      "violenceCartoonOrFantasy": "NONE",
+      "violenceRealistic": "NONE",
+      "violenceRealisticProlongedGraphicOrSadistic": "NONE",
+      "seventeenPlus": false
+    },
+    "release": {
+      "automaticRelease": false,
+      "phasedRelease": true
+    }
+  }
+}
