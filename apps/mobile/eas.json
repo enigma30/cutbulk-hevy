@@ -26,10 +26,16 @@
   },
   "submit": {
     "testflight": {
-      "ios": {}
+      "ios": {
+        "ascAppId": "6852515425",
+        "appleTeamId": "AKQ6AATTJ6"
+      }
     },
     "production": {
-      "ios": {},
+      "ios": {
+        "ascAppId": "6852515425",
+        "appleTeamId": "AKQ6AATTJ6"
+      },
       "android": {
         "track": "internal",
         "releaseStatus": "draft"
