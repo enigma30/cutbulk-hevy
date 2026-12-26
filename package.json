@@ -10,7 +10,7 @@
     "build:web": "pnpm --filter @cutbulk/web build",
     "test": "vitest run",
     "typecheck": "pnpm -r typecheck",
-    "lint:sanitize": "! grep -RniE --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.next --exclude-dir=dist-android --exclude-dir=.cutbulk-data --exclude='pnpm-lock.yaml' --exclude='*.tsbuildinfo' 'mitali|javesh|calorie_tracker|calorie-tracker|ct_users|ct_households|ct_usage' packages apps && ! grep -RniE --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.next --exclude-dir=dist-android --exclude-dir=.cutbulk-data --exclude='package.json' --exclude='pnpm-lock.yaml' --exclude='*.tsbuildinfo' 'prize|staff favorite|community choice|best utility|best ai|hackathon|competition|contest|entry #|entry-1|entry-2|entry 1|entry 2|oauth app #|gymtwin|reeltorack|typeform|cebsayia|judge|hevy labs' ."
+    "lint:sanitize": "! grep -RniE --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.next --exclude-dir=.expo --exclude-dir=dist-android --exclude-dir=.cutbulk-data --exclude='pnpm-lock.yaml' --exclude='*.tsbuildinfo' 'mitali|javesh|calorie_tracker|calorie-tracker|ct_users|ct_households|ct_usage' packages apps && ! grep -RniE --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.next --exclude-dir=.expo --exclude-dir=dist-android --exclude-dir=.cutbulk-data --exclude='package.json' --exclude='pnpm-lock.yaml' --exclude='*.tsbuildinfo' 'prize|staff favorite|community choice|best utility|best ai|hackathon|competition|contest|entry #|entry-1|entry-2|entry 1|entry 2|oauth app #|gymtwin|reeltorack|typeform|cebsayia|judge|hevy labs' ."
   },
   "devDependencies": {
     "@types/node": "^22.13.4",

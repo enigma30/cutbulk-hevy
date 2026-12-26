@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  KeyboardAvoidingView,
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StatusBar,
@@ -20,16 +22,23 @@ import {
   aggregateDailyNutrients,
   aggregateMealNutrients,
   calculateBrandServing,
+  calculateRecipeServing,
   calculateReferenceServing,
   createCleanAppState,
   findFoodReferenceById,
   FOOD_REFERENCE_DB,
+  searchFoodReferences,
+  validateOrEstimateAtwaterCalories,
 } from "@cutbulk/nutrition-engine";
 import {
+  addDaysToDateKey,
+  cmToFeetInches,
   computeDailyEnergyLedger,
   computeGoalRateFromTimeline,
   estimateExtraActivityBurn,
+  estimateRoutineDurationMinutes,
   evaluateJourneyCoachInsight,
+  feetInchesToCm,
   recommendJourneyRoutine,
   type SuggestedRoutineExerciseItem,
 } from "@cutbulk/phase-engine";
@@ -43,15 +52,25 @@ import {
   toLocalDateKey,
   ZERO_NUTRIENTS,
   type ActivityIntensity,
+  type BiologicalSex,
   type CutBulkAppState,
+  type DailyActivityLevel,
   type ExtraActivityLog,
   type ExtraActivityType,
   type FoodReferenceItem,
+  type HevyExerciseHistoryEntry,
+  type HevyExerciseTemplate,
   type HevyRoutine,
+  type HevyWorkout,
   type HouseholdBrand,
+  type HouseholdRecipe,
   type HouseholdUtensil,
   type MealLog,
   type MealLogItem,
+  type MealSlot,
+  type NutrientProfile,
+  type RoutineConversionPlan,
+  type ScaleEntry,
   type UtensilType,
   type WeightUnit,
 } from "@cutbulk/shared";
@@ -59,9 +78,17 @@ import {
 const PRODUCTION_WEB_ORIGIN = "https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app";
 const MOBILE_STATE_STORAGE_KEY = "cutbulk_hevy_mobile_clean_v5";
 const MOBILE_THEME_STORAGE_KEY = "cutbulk_hevy_mobile_theme_v5";
+const MOBILE_HEVY_AUTH_STORAGE_KEY = "cutbulk_hevy_mobile_token_v6";
 
 type EquipmentKind = "barbell" | "dumbbell" | "cable" | "machine" | "bodyweight";
 type RoutineDayOffset = 0 | 1 | 2 | 3;
+
+interface PersistedHevyMobileAuth {
+  hevyToken?: string;
+  hevyDevApiKey?: string;
+  extraTemplates?: HevyExerciseTemplate[];
+  exerciseHistoryById?: Record<string, HevyExerciseHistoryEntry[]>;
+}
 
 const ACTIVITY_OPTIONS: Array<{ type: ExtraActivityType; label: string }> = [
   { type: "run", label: "Run" },
@@ -78,6 +105,26 @@ const INTENSITY_OPTIONS: Array<{ key: ActivityIntensity; label: string }> = [
   { key: "vigorous", label: "Vigorous" },
 ];
 
+const SEX_OPTIONS: Array<{ key: BiologicalSex; label: string }> = [
+  { key: "male", label: "Male" },
+  { key: "female", label: "Female" },
+  { key: "unspecified", label: "Other" },
+];
+
+const DAILY_ACTIVITY_OPTIONS: Array<{ key: DailyActivityLevel; label: string }> = [
+  { key: "sedentary", label: "Desk" },
+  { key: "lightly_active", label: "Light" },
+  { key: "moderately_active", label: "Mod" },
+  { key: "very_active", label: "Active" },
+];
+
+const MEAL_SLOT_OPTIONS: Array<{ key: MealSlot; label: string }> = [
+  { key: "breakfast", label: "Breakfast" },
+  { key: "lunch", label: "Lunch" },
+  { key: "dinner", label: "Dinner" },
+  { key: "snack", label: "Snack" },
+];
+
 const UTENSIL_TYPE_OPTIONS: Array<{ key: UtensilType; label: string }> = [
   { key: "bowl", label: "Bowl" },
   { key: "meal_prep_box", label: "Prep Box" },
@@ -91,6 +138,323 @@ const ROUTINE_DAY_TABS: Array<{ offset: RoutineDayOffset; label: string }> = [
   { offset: 2, label: "Day 3" },
   { offset: 3, label: "Day 4" },
 ];
+
+// ---------------------------------------------------------------------------
+// Deterministic $0 On-Device Smart Meal Text Parser (100% @cutbulk/nutrition-engine math)
+// ---------------------------------------------------------------------------
+
+const LIFTER_SYNONYMS: Record<string, string[]> = {
+  whey: ["whey", "isolate", "shake", "scoop", "scoops", "protein"],
+  chicken: ["chicken", "breast", "grilled chicken", "shawarma"],
+  turkey: ["turkey", "ground turkey"],
+  beef: ["beef", "steak", "sirloin", "mince", "burger"],
+  salmon: ["salmon", "tuna", "fish"],
+  eggs: ["egg", "eggs", "whites", "scramble", "omelette", "shakshuka", "poached"],
+  yogurt: ["yogurt", "yoghurt", "greek", "skyr", "labneh", "feta", "cottage"],
+  tofu: ["tofu", "tempeh", "edamame", "soy"],
+  legumes: ["hummus", "chickpea", "chickpeas", "lentil", "lentils", "tahini", "beans"],
+  oats: ["oats", "oatmeal", "proats", "porridge"],
+  rice: ["rice", "jasmine", "herb rice", "brown rice", "quinoa", "pasta"],
+  bread: ["bread", "sourdough", "toast", "pita", "tortilla", "wrap"],
+  fruit: ["banana", "berries", "blueberries"],
+};
+
+const PREP_STOP_WORDS = new Set([
+  "cooked",
+  "raw",
+  "fresh",
+  "ripe",
+  "boiled",
+  "steamed",
+  "grilled",
+  "baked",
+  "plain",
+]);
+
+const COMBO_RECIPE_HINTS =
+  /\b(bowl|shake|combo|plate|skillet|stew|shakshuka|shawarma|sandwich|wrap|proats)\b/i;
+
+function tokenizeFoodHint(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s./-]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function parseSegmentQtyAndUnit(segment: string): {
+  qty?: number;
+  unit?: MealLogItem["unit"];
+} {
+  const gramMatch = segment.match(/(\d+(?:\.\d+)?)\s*(?:g|gm|grams?)\b/i);
+  if (gramMatch) return { qty: Number(gramMatch[1]), unit: "g" };
+
+  const mlMatch = segment.match(/(\d+(?:\.\d+)?)\s*(?:ml)\b/i);
+  if (mlMatch) return { qty: Number(mlMatch[1]), unit: "ml" };
+
+  const scoopMatch = segment.match(/(\d+(?:\.\d+)?)\s*(?:scoops?)\b/i);
+  if (scoopMatch) return { qty: Number(scoopMatch[1]), unit: "scoop" };
+
+  const cupMatch = segment.match(/(\d+(?:\.\d+)?)\s*(?:cups?)\b/i);
+  if (cupMatch) return { qty: Number(cupMatch[1]), unit: "cup" };
+
+  const countMatch = segment.match(
+    /\b(\d+(?:\.\d+)?)\s*(?:x\b|pieces?|slices?|servings?|bowls?|plates?|eggs?|pitas?|wraps?|tortillas?|fillets?)?\b/i
+  );
+  if (countMatch) {
+    const n = Number(countMatch[1]);
+    if (Number.isFinite(n) && n > 0 && n <= 16) {
+      return { qty: n };
+    }
+  }
+  return {};
+}
+
+function stripQtyUnitAndPrep(segment: string): string {
+  return segment
+    .replace(
+      /\b\d+(?:\.\d+)?\s*(?:g|gm|grams?|ml|scoops?|cups?|pieces?|slices?|servings?|bowls?|x)\b/gi,
+      " "
+    )
+    .replace(/\b\d+(?:\.\d+)?\b/g, " ")
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length > 0 && !PREP_STOP_WORDS.has(w.toLowerCase()))
+    .join(" ")
+    .trim();
+}
+
+function scoreFoodNameMatch(
+  segment: string,
+  candidateName: string,
+  boost = 0,
+  isMultiIngredientRecipe = false
+): number {
+  const segLower = segment.toLowerCase();
+  const candLower = candidateName.toLowerCase();
+  let score = 0;
+
+  if (segLower.includes(candLower)) score += 18;
+  const candTokens = tokenizeFoodHint(candLower).filter(
+    (t) => t.length >= 3 && !PREP_STOP_WORDS.has(t)
+  );
+  const segTokens = new Set(tokenizeFoodHint(segLower));
+
+  let matchedCandTokens = 0;
+  for (const tok of candTokens) {
+    if (segTokens.has(tok)) {
+      matchedCandTokens += 1;
+      score += 4;
+    }
+  }
+
+  if (
+    isMultiIngredientRecipe &&
+    !segLower.includes(candLower) &&
+    candTokens.length >= 3 &&
+    matchedCandTokens < Math.min(2, Math.ceil(candTokens.length * 0.5))
+  ) {
+    return 0;
+  }
+
+  for (const group of Object.values(LIFTER_SYNONYMS)) {
+    const inSeg = group.some((w) => segTokens.has(w) || segLower.includes(w));
+    const inCand = group.some((w) => candLower.includes(w));
+    if (inSeg && inCand) score += 5;
+  }
+
+  return score > 0 ? score + boost : 0;
+}
+
+function analyzeMealOfflineSmart(input: {
+  userHint: string;
+  recipes: HouseholdRecipe[];
+  brands: HouseholdBrand[];
+}): { items: MealLogItem[]; totalNutrients: NutrientProfile } {
+  const rawHint = input.userHint.trim();
+  const segments = rawHint
+    ? rawHint
+        .split(/[,+&;\n]+|\band\b|\bwith\b/i)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+
+  const items: MealLogItem[] = [];
+  const usedKeys = new Set<string>();
+
+  for (const seg of segments) {
+    const { qty, unit } = parseSegmentQtyAndUnit(seg);
+
+    let bestRecipe: { r: HouseholdRecipe; score: number } | undefined;
+    for (const r of input.recipes) {
+      const s = scoreFoodNameMatch(
+        seg,
+        r.name,
+        r.cookedToday ? 2 : 0,
+        r.ingredients.length >= 2
+      );
+      if (s > 0 && (!bestRecipe || s > bestRecipe.score)) {
+        bestRecipe = { r, score: s };
+      }
+    }
+
+    let bestBrand: { b: HouseholdBrand; score: number } | undefined;
+    for (const b of input.brands) {
+      const s = scoreFoodNameMatch(seg, `${b.brandName} ${b.productName}`);
+      if (s > 0 && (!bestBrand || s > bestBrand.score)) {
+        bestBrand = { b, score: s };
+      }
+    }
+
+    const coreQuery = stripQtyUnitAndPrep(seg);
+    const matchingRefs = coreQuery ? searchFoodReferences(coreQuery) : [];
+    const wantsComboRecipe = COMBO_RECIPE_HINTS.test(seg);
+
+    if (
+      matchingRefs.length > 0 &&
+      !wantsComboRecipe &&
+      (unit === "g" || (!bestBrand && (!bestRecipe || bestRecipe.r.ingredients.length >= 2)))
+    ) {
+      const ref = matchingRefs[0]!;
+      const key = `reference:${ref.id}`;
+      if (usedKeys.has(key)) continue;
+      usedKeys.add(key);
+      const effUnit: MealLogItem["unit"] =
+        unit ??
+        (ref.unitWeightsG.scoop ? "scoop" : ref.unitWeightsG.piece ? "piece" : "cup");
+      const q = round2(qty ?? (effUnit === "g" ? 100 : 1));
+      items.push({
+        id: `offline_${Date.now()}_${items.length}`,
+        sourceType: "reference",
+        sourceId: ref.id,
+        name: `${ref.name} (${q} ${effUnit})`,
+        unit: effUnit,
+        aiEstimatedQty: q,
+        confirmedQty: q,
+        modifierApplied: false,
+        confidence: "high",
+        alternatives: [],
+        userEdited: false,
+        nutrientsSnapshot: calculateReferenceServing({
+          foodRef: ref,
+          quantity: q,
+          unit: effUnit,
+        }),
+      });
+      continue;
+    }
+
+    if (bestBrand && (!bestRecipe || bestBrand.score > bestRecipe.score)) {
+      const b = bestBrand.b;
+      const key = `brand:${b.id}`;
+      if (usedKeys.has(key)) continue;
+      usedKeys.add(key);
+      const effUnit: MealLogItem["unit"] =
+        unit === "g" || unit === "ml" ? unit : "serving";
+      const effQty = round2(qty ?? 1);
+      items.push({
+        id: `offline_${Date.now()}_${items.length}`,
+        sourceType: "brand",
+        sourceId: b.id,
+        name: `${b.productName} (${effQty} ${effUnit})`,
+        unit: effUnit,
+        aiEstimatedQty: effQty,
+        confirmedQty: effQty,
+        modifierApplied: false,
+        confidence: "high",
+        alternatives: [],
+        userEdited: false,
+        nutrientsSnapshot: calculateBrandServing({
+          brand: b,
+          quantity: effQty,
+          unit: effUnit,
+        }),
+      });
+      continue;
+    }
+
+    if (bestRecipe && bestRecipe.score >= 5) {
+      const r = bestRecipe.r;
+      const key = `recipe:${r.id}`;
+      if (usedKeys.has(key)) continue;
+      usedKeys.add(key);
+      const effUnit: MealLogItem["unit"] =
+        unit ?? (r.yieldType === "pieces" ? "piece" : "serving");
+      const effQty = round2(qty ?? (r.yieldType === "pieces" ? 2 : 1));
+      items.push({
+        id: `offline_${Date.now()}_${items.length}`,
+        sourceType: "recipe",
+        sourceId: r.id,
+        name: `${r.name} (${effQty}×)`,
+        unit: effUnit,
+        aiEstimatedQty: effQty,
+        confirmedQty: effQty,
+        modifierApplied: false,
+        confidence: "medium",
+        alternatives: [],
+        userEdited: false,
+        nutrientsSnapshot: calculateRecipeServing({
+          recipe: r,
+          quantity: effQty,
+          unit: effUnit,
+        }),
+      });
+      continue;
+    }
+
+    let bestRef = matchingRefs[0];
+    if (!bestRef) {
+      let bestRefScore = 0;
+      for (const f of FOOD_REFERENCE_DB) {
+        const s = scoreFoodNameMatch(seg, `${f.name} ${f.aliases.join(" ")}`);
+        if (s > bestRefScore) {
+          bestRefScore = s;
+          bestRef = f;
+        }
+      }
+    }
+    if (bestRef) {
+      const key = `reference:${bestRef.id}`;
+      if (usedKeys.has(key)) continue;
+      usedKeys.add(key);
+      const effUnit: MealLogItem["unit"] =
+        unit ??
+        (bestRef.unitWeightsG.scoop
+          ? "scoop"
+          : bestRef.unitWeightsG.piece
+            ? "piece"
+            : "cup");
+      const effQty = round2(qty ?? 1);
+      items.push({
+        id: `offline_${Date.now()}_${items.length}`,
+        sourceType: "reference",
+        sourceId: bestRef.id,
+        name: `${bestRef.name} (${effQty} ${effUnit})`,
+        unit: effUnit,
+        aiEstimatedQty: effQty,
+        confirmedQty: effQty,
+        modifierApplied: false,
+        confidence: "medium",
+        alternatives: [],
+        userEdited: false,
+        nutrientsSnapshot: calculateReferenceServing({
+          foodRef: bestRef,
+          quantity: effQty,
+          unit: effUnit,
+        }),
+      });
+    }
+  }
+
+  return {
+    items,
+    totalNutrients: aggregateMealNutrients(items),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Helpers & Monochrome Editorial SVG Icons
+// ---------------------------------------------------------------------------
 
 function weeksToMonthsDisplay(weeks?: number): number {
   const w = weeks && weeks > 0 ? weeks : 26;
@@ -119,6 +483,45 @@ function estimateFoodDensityGPerMl(ref: FoodReferenceItem): number {
     return round2(ref.unitWeightsG.cup / 240);
   }
   return 0.8;
+}
+
+function parseQueryParamsFromUrl(rawUrl: string): Record<string, string> {
+  const qIndex = rawUrl.indexOf("?");
+  if (qIndex < 0) return {};
+  const query = rawUrl.slice(qIndex + 1).split("#")[0] ?? "";
+  const out: Record<string, string> = {};
+  for (const pair of query.split("&")) {
+    if (!pair) continue;
+    const eq = pair.indexOf("=");
+    if (eq < 0) continue;
+    const k = decodeURIComponent(pair.slice(0, eq).replace(/\+/g, " "));
+    const v = decodeURIComponent(pair.slice(eq + 1).replace(/\+/g, " "));
+    out[k] = v;
+  }
+  return out;
+}
+
+function formatDateStepperLabel(offset: number, dateKey: string): string {
+  if (offset === 0) return "Today";
+  if (offset === -1) return "Yesterday";
+  const parts = dateKey.split("-");
+  const monthIdx = Number(parts[1] || "1") - 1;
+  const dayNum = Number(parts[2] || "1");
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+  ];
+  return `${months[monthIdx] ?? parts[1]} ${dayNum}`;
 }
 
 function detectEquipment(title: string): EquipmentKind {
@@ -276,19 +679,42 @@ function IconCompassNative({ color, size = 17 }: { color: string; size?: number 
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Circle cx="12" cy="12" r="8.5" stroke={color} strokeWidth={1.8} />
       <Circle cx="12" cy="12" r="2.5" stroke={color} strokeWidth={1.8} />
-      <Path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+      <Path
+        d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinecap="round"
+      />
     </Svg>
   );
 }
 
-function normalizeHydratedState(raw: Partial<CutBulkAppState>, todayKey: string): CutBulkAppState {
+function createDefaultMobileState(todayKey: string): CutBulkAppState {
   const clean = createCleanAppState({ todayDateKey: todayKey });
+  return {
+    ...clean,
+    profile: {
+      ...clean.profile,
+      sex: "male",
+      dailyActivityLevel: "lightly_active",
+    },
+  };
+}
+
+function normalizeHydratedState(raw: Partial<CutBulkAppState>, todayKey: string): CutBulkAppState {
+  const clean = createDefaultMobileState(todayKey);
+  const rawSex = raw.profile?.sex;
   return {
     ...clean,
     ...raw,
     profile: {
       ...clean.profile,
       ...(raw.profile ?? {}),
+      sex:
+        !raw.phaseConfig?.onboardingCompleted && (!rawSex || rawSex === "unspecified")
+          ? "male"
+          : (rawSex ?? "male"),
+      dailyActivityLevel: raw.profile?.dailyActivityLevel ?? "lightly_active",
     },
     phaseConfig: {
       ...clean.phaseConfig,
@@ -317,9 +743,29 @@ function CutBulkMobileScreen() {
   const [hydrated, setHydrated] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [activeTab, setActiveTab] = useState<"today" | "routine">("today");
-  const [appState, setAppState] = useState<CutBulkAppState>(() =>
-    createCleanAppState({ todayDateKey: todayKey })
+  const [selectedDateOffset, setSelectedDateOffset] = useState<number>(0);
+  const activeDateKey = useMemo(
+    () => addDaysToDateKey(todayKey, selectedDateOffset),
+    [todayKey, selectedDateOffset]
   );
+
+  const [appState, setAppState] = useState<CutBulkAppState>(() =>
+    createDefaultMobileState(todayKey)
+  );
+
+  // Two-Way Hevy Deep-Link OAuth + Dev API Key + Remote Catalog/History State
+  const [hevyToken, setHevyToken] = useState<string>("");
+  const [hevyDevApiKey, setHevyDevApiKey] = useState<string>("");
+  const [devApiKeyDraft, setDevApiKeyDraft] = useState<string>("");
+  const [extraHevyTemplates, setExtraHevyTemplates] = useState<HevyExerciseTemplate[]>([]);
+  const [exerciseHistoryById, setExerciseHistoryById] = useState<
+    Record<string, HevyExerciseHistoryEntry[]>
+  >({});
+  const [isSyncingHevy, setIsSyncingHevy] = useState(false);
+  const [isPushingRoutine, setIsPushingRoutine] = useState(false);
+  const [pendingReplaceRoutines, setPendingReplaceRoutines] = useState<
+    Array<{ id: string; title: string }>
+  >([]);
 
   // Onboarding wizard (auto-shown when !onboardingCompleted, or re-opened from Settings)
   const [reopenOnboarding, setReopenOnboarding] = useState(false);
@@ -329,9 +775,15 @@ function CutBulkMobileScreen() {
   const [obMonths, setObMonths] = useState("6");
   const [obAge, setObAge] = useState("29");
   const [obHeightCm, setObHeightCm] = useState("176");
+  const [obHeightFt, setObHeightFt] = useState("5");
+  const [obHeightIn, setObHeightIn] = useState("9");
+  const [obSex, setObSex] = useState<BiologicalSex>("male");
+  const [obActivityLevel, setObActivityLevel] = useState<DailyActivityLevel>("lightly_active");
 
-  // Meal composer + Kitchen Bowl / Grams selector
+  // Meal composer + Slot + Quick Text + Kitchen Bowl / Grams selector
+  const [activeMealSlot, setActiveMealSlot] = useState<MealSlot>("lunch");
   const [foodComposer, setFoodComposer] = useState<"none" | "search" | "custom">("none");
+  const [quickMealText, setQuickMealText] = useState("");
   const [foodQuery, setFoodQuery] = useState("");
   const [selectedUtensilId, setSelectedUtensilId] = useState<string | null>(null);
   const [gramsOverride, setGramsOverride] = useState("");
@@ -343,10 +795,11 @@ function CutBulkMobileScreen() {
   const [customMealCarb, setCustomMealCarb] = useState("");
   const [customMealFat, setCustomMealFat] = useState("");
 
-  // Extra Activity composer
+  // Extra Activity composer (including Walk/Cycle/Run distance km)
   const [showActivityComposer, setShowActivityComposer] = useState(false);
   const [actType, setActType] = useState<ExtraActivityType>("run");
   const [actMinutes, setActMinutes] = useState("30");
+  const [actDistanceKm, setActDistanceKm] = useState("");
   const [actIntensity, setActIntensity] = useState<ActivityIntensity>("moderate");
   const [actKcalOverride, setActKcalOverride] = useState("");
 
@@ -363,11 +816,16 @@ function CutBulkMobileScreen() {
   // Settings Modal (Goal | Kitchen | Hevy)
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [settingsTab, setSettingsTab] = useState<"goal" | "kitchen" | "hevy">("goal");
-  const [stCurrentWeight, setStCurrentWeight] = useState("80");
+  const [checkInWeightInput, setCheckInWeightInput] = useState("");
+  const [stStartWeight, setStStartWeight] = useState("80");
   const [stGoalWeight, setStGoalWeight] = useState("70");
   const [stMonths, setStMonths] = useState("6");
   const [stAge, setStAge] = useState("29");
   const [stHeightCm, setStHeightCm] = useState("176");
+  const [stHeightFt, setStHeightFt] = useState("5");
+  const [stHeightIn, setStHeightIn] = useState("9");
+  const [stSex, setStSex] = useState<BiologicalSex>("male");
+  const [stActivityLevel, setStActivityLevel] = useState<DailyActivityLevel>("lightly_active");
 
   // Kitchen settings: Add Bowl & Add Custom Food
   const [newBowlName, setNewBowlName] = useState("");
@@ -409,38 +867,226 @@ function CutBulkMobileScreen() {
     motivateAccent: isDark ? "#EEAA3B" : "#B45309",
   };
 
-  function syncDraftFormsFromState(state: CutBulkAppState) {
+  const isHevyConnected = Boolean(hevyToken || hevyDevApiKey);
+
+  const mergedTemplatesById = useMemo(() => {
+    if (extraHevyTemplates.length === 0) return CURATED_HEVY_TEMPLATES_BY_ID;
+    const map: Record<string, HevyExerciseTemplate> = { ...CURATED_HEVY_TEMPLATES_BY_ID };
+    for (const tpl of extraHevyTemplates) {
+      map[tpl.id] = tpl;
+    }
+    return map;
+  }, [extraHevyTemplates]);
+
+  const mergedExerciseCatalog = useMemo(() => {
+    if (extraHevyTemplates.length === 0) return CURATED_HEVY_EXERCISE_CATALOG;
+    const seen = new Set<string>();
+    const combined: HevyExerciseTemplate[] = [];
+    for (const tpl of [...CURATED_HEVY_EXERCISE_CATALOG, ...extraHevyTemplates]) {
+      if (seen.has(tpl.id)) continue;
+      seen.add(tpl.id);
+      combined.push(tpl);
+    }
+    return combined;
+  }, [extraHevyTemplates]);
+
+  function flashNotice(text: string) {
+    setNotice(text);
+    setTimeout(() => {
+      setNotice((cur) => (cur === text ? null : cur));
+    }, 2400);
+  }
+
+  function persistHevyAuthSnapshot(next: PersistedHevyMobileAuth) {
+    void Storage.setItemAsync(MOBILE_HEVY_AUTH_STORAGE_KEY, JSON.stringify(next)).catch(
+      () => {}
+    );
+  }
+
+  const syncDraftFormsFromState = useCallback((state: CutBulkAppState) => {
     const u = state.profile.weightUnit;
     const latestScaleKg =
       state.scaleEntries.length > 0
         ? state.scaleEntries[state.scaleEntries.length - 1]!.weightKg
         : undefined;
-    const curKg = latestScaleKg ?? state.profile.baselineWeightKg ?? state.phaseConfig.startWeightKg ?? 80;
-    const goalKg = state.phaseConfig.goalWeightKg ?? Math.max(45, curKg - 10);
+    const curKg =
+      latestScaleKg ?? state.profile.baselineWeightKg ?? state.phaseConfig.startWeightKg ?? 80;
+    const startKg = state.phaseConfig.startWeightKg ?? curKg;
+    const goalKg = state.phaseConfig.goalWeightKg ?? Math.max(45, startKg - 10);
     const months = String(weeksToMonthsDisplay(state.phaseConfig.targetDurationWeeks));
     const age = String(state.profile.ageYears || 29);
-    const height = String(state.profile.heightCm || 176);
+    const cm = state.profile.heightCm || 176;
+    const fi = cmToFeetInches(cm);
+    const sexVal: BiologicalSex = state.profile.sex ?? "male";
+    const actVal: DailyActivityLevel = state.profile.dailyActivityLevel ?? "lightly_active";
 
     setObCurrentWeight(formatWeightNumber(curKg, u));
     setObGoalWeight(formatWeightNumber(goalKg, u));
     setObMonths(months);
     setObAge(age);
-    setObHeightCm(height);
+    setObHeightCm(String(cm));
+    setObHeightFt(String(fi.feet));
+    setObHeightIn(String(fi.inches));
+    setObSex(sexVal);
+    setObActivityLevel(actVal);
 
-    setStCurrentWeight(formatWeightNumber(curKg, u));
+    setCheckInWeightInput(formatWeightNumber(curKg, u));
+    setStStartWeight(formatWeightNumber(startKg, u));
     setStGoalWeight(formatWeightNumber(goalKg, u));
     setStMonths(months);
     setStAge(age);
-    setStHeightCm(height);
+    setStHeightCm(String(cm));
+    setStHeightFt(String(fi.feet));
+    setStHeightIn(String(fi.inches));
+    setStSex(sexVal);
+    setStActivityLevel(actVal);
+  }, []);
+
+  function commitState(
+    updater: (prev: CutBulkAppState) => CutBulkAppState,
+    tokenForCloud?: string
+  ) {
+    setAppState((prev) => {
+      const next = updater(prev);
+      void Storage.setItemAsync(MOBILE_STATE_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+      const activeJwt = tokenForCloud ?? hevyToken;
+      if (activeJwt) {
+        void fetch(`${PRODUCTION_WEB_ORIGIN}/api/state`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${activeJwt}`,
+          },
+          body: JSON.stringify({ state: next }),
+        }).catch(() => {});
+      }
+      return next;
+    });
   }
 
+  const handleSyncWithHevy = useCallback(
+    async (opts?: { tokenOverride?: string; devApiKeyOverride?: string; silent?: boolean }) => {
+      const token = opts?.tokenOverride ?? hevyToken;
+      const apiKey = opts?.devApiKeyOverride ?? hevyDevApiKey;
+      if (!token && !apiKey) {
+        if (!opts?.silent) flashNotice("Connect Hevy first");
+        return;
+      }
+
+      setIsSyncingHevy(true);
+      try {
+        const res = await fetch(`${PRODUCTION_WEB_ORIGIN}/api/hevy/sync`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(apiKey ? { devApiKey: apiKey } : {}),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          error?: string;
+          userInfo?: {
+            id?: string;
+            username?: string;
+            weight_unit?: WeightUnit;
+            is_pro?: boolean;
+          };
+          workouts?: HevyWorkout[];
+          routines?: HevyRoutine[];
+          scaleEntries?: ScaleEntry[];
+          exerciseTemplates?: HevyExerciseTemplate[];
+          exerciseHistoryById?: Record<string, HevyExerciseHistoryEntry[]>;
+          syncedAt?: string;
+        };
+
+        if (!res.ok || !data.ok) {
+          if (!opts?.silent) flashNotice(data.error || "Hevy sync failed");
+          return;
+        }
+
+        const nextTemplates = Array.isArray(data.exerciseTemplates)
+          ? data.exerciseTemplates
+          : [];
+        const nextHistory =
+          data.exerciseHistoryById && typeof data.exerciseHistoryById === "object"
+            ? data.exerciseHistoryById
+            : {};
+
+        setExtraHevyTemplates(nextTemplates);
+        setExerciseHistoryById(nextHistory);
+        persistHevyAuthSnapshot({
+          hevyToken: token || undefined,
+          hevyDevApiKey: apiKey || undefined,
+          extraTemplates: nextTemplates,
+          exerciseHistoryById: nextHistory,
+        });
+
+        commitState((prev) => {
+          const remoteWorkouts = Array.isArray(data.workouts) ? data.workouts : [];
+          const workoutMap = new Map<string, HevyWorkout>();
+          for (const w of prev.hevyWorkouts) workoutMap.set(w.id, w);
+          for (const w of remoteWorkouts) workoutMap.set(w.id, w);
+          const mergedWorkouts = Array.from(workoutMap.values()).sort((a, b) =>
+            b.start_time.localeCompare(a.start_time)
+          );
+
+          const remoteRoutines = Array.isArray(data.routines) ? data.routines : [];
+          const localOnlyRoutines = prev.hevyRoutines.filter((r) => r.id.startsWith("rt_"));
+          const mergedRoutines = [...remoteRoutines, ...localOnlyRoutines];
+
+          const scaleMap = new Map<string, ScaleEntry>();
+          for (const s of prev.scaleEntries) scaleMap.set(s.dateKey, s);
+          for (const s of data.scaleEntries ?? []) scaleMap.set(s.dateKey, s);
+          const mergedScale = Array.from(scaleMap.values()).sort((a, b) =>
+            a.dateKey.localeCompare(b.dateKey)
+          );
+
+          const latestScaleKg =
+            mergedScale.length > 0 ? mergedScale[mergedScale.length - 1]!.weightKg : undefined;
+
+          return {
+            ...prev,
+            profile: {
+              ...prev.profile,
+              hevyUsername: data.userInfo?.username || prev.profile.hevyUsername,
+              hevyUserId: data.userInfo?.id || prev.profile.hevyUserId,
+              isHevyPro:
+                typeof data.userInfo?.is_pro === "boolean"
+                  ? data.userInfo.is_pro
+                  : prev.profile.isHevyPro,
+              baselineWeightKg: latestScaleKg ?? prev.profile.baselineWeightKg,
+            },
+            hevyWorkouts: mergedWorkouts,
+            hevyRoutines: mergedRoutines,
+            scaleEntries: mergedScale,
+            lastHevySyncAt: data.syncedAt || new Date().toISOString(),
+          };
+        }, token);
+
+        if (!opts?.silent) {
+          flashNotice(
+            `Synced ${data.workouts?.length ?? 0} workouts & ${data.routines?.length ?? 0} routines`
+          );
+        }
+      } catch {
+        if (!opts?.silent) flashNotice("Network error syncing Hevy");
+      } finally {
+        setIsSyncingHevy(false);
+      }
+    },
+    [hevyToken, hevyDevApiKey]
+  );
+
+  // Hydrate persisted SQLite KV state + Hevy token
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const [rawState, rawTheme] = await Promise.all([
+        const [rawState, rawTheme, rawAuth] = await Promise.all([
           Storage.getItemAsync(MOBILE_STATE_STORAGE_KEY),
           Storage.getItemAsync(MOBILE_THEME_STORAGE_KEY),
+          Storage.getItemAsync(MOBILE_HEVY_AUTH_STORAGE_KEY),
         ]);
         if (!active) return;
         if (rawTheme === "dark" || rawTheme === "light") {
@@ -454,6 +1100,20 @@ function CutBulkMobileScreen() {
             syncDraftFormsFromState(normalized);
           }
         }
+        if (rawAuth) {
+          const authParsed = JSON.parse(rawAuth) as PersistedHevyMobileAuth;
+          if (authParsed.hevyToken) setHevyToken(authParsed.hevyToken);
+          if (authParsed.hevyDevApiKey) {
+            setHevyDevApiKey(authParsed.hevyDevApiKey);
+            setDevApiKeyDraft(authParsed.hevyDevApiKey);
+          }
+          if (Array.isArray(authParsed.extraTemplates)) {
+            setExtraHevyTemplates(authParsed.extraTemplates);
+          }
+          if (authParsed.exerciseHistoryById) {
+            setExerciseHistoryById(authParsed.exerciseHistoryById);
+          }
+        }
       } catch {
         // Fresh state
       } finally {
@@ -463,14 +1123,59 @@ function CutBulkMobileScreen() {
     return () => {
       active = false;
     };
-  }, [todayKey]);
+  }, [todayKey, syncDraftFormsFromState]);
 
-  function commitState(updater: (prev: CutBulkAppState) => CutBulkAppState) {
-    setAppState((prev) => {
-      const next = updater(prev);
-      void Storage.setItemAsync(MOBILE_STATE_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
-      return next;
+  // Listen for `cutbulk://auth?hevy_token=<JWT>&username=<user>&unit=<kg|lbs>` deep-link callback
+  useEffect(() => {
+    const consumeDeepLink = (url: string | null | undefined) => {
+      if (!url || !url.includes("hevy_token=")) return;
+      const params = parseQueryParamsFromUrl(url);
+      const token = params.hevy_token?.trim();
+      if (!token) return;
+
+      setHevyToken(token);
+      persistHevyAuthSnapshot({
+        hevyToken: token,
+        hevyDevApiKey: hevyDevApiKey || undefined,
+        extraTemplates: extraHevyTemplates,
+        exerciseHistoryById,
+      });
+
+      commitState((prev) => ({
+        ...prev,
+        profile: {
+          ...prev.profile,
+          hevyUsername: params.username || prev.profile.hevyUsername,
+          weightUnit:
+            params.unit === "lbs" || params.unit === "kg"
+              ? params.unit
+              : prev.profile.weightUnit,
+        },
+      }), token);
+
+      flashNotice(
+        params.username ? `Connected Hevy (@${params.username})` : "Connected to Hevy"
+      );
+      void handleSyncWithHevy({ tokenOverride: token });
+    };
+
+    void Linking.getInitialURL()
+      .then((initialUrl) => consumeDeepLink(initialUrl))
+      .catch(() => {});
+
+    const sub = Linking.addEventListener("url", (event) => {
+      consumeDeepLink(event.url);
     });
+    return () => {
+      sub.remove();
+    };
+  }, [hevyDevApiKey, extraHevyTemplates, exerciseHistoryById, handleSyncWithHevy]);
+
+  function openHevyOAuthFlow() {
+    const returnTo = encodeURIComponent("cutbulk://auth");
+    void Linking.openURL(
+      `${PRODUCTION_WEB_ORIGIN}/api/hevy/oauth/start?client=mobile&return_to=${returnTo}`
+    );
   }
 
   function toggleTheme(nextTheme: "light" | "dark") {
@@ -478,58 +1183,81 @@ function CutBulkMobileScreen() {
     void Storage.setItemAsync(MOBILE_THEME_STORAGE_KEY, nextTheme).catch(() => {});
   }
 
-  function flashNotice(text: string) {
-    setNotice(text);
-    setTimeout(() => {
-      setNotice((cur) => (cur === text ? null : cur));
-    }, 2200);
-  }
-
   const unit = appState.profile.weightUnit;
   const phase = appState.phaseConfig.phaseType;
 
   function handleChangeWeightUnit(nextUnit: WeightUnit) {
     if (nextUnit === unit) return;
-    const convertDraft = (val: string) => {
+    const convertDraftWeight = (val: string) => {
       const num = Number.parseFloat(val);
       if (!Number.isFinite(num) || num <= 0) return val;
       const kg = unit === "lbs" ? lbsToKg(num) : num;
       return formatWeightNumber(kg, nextUnit);
     };
-    setObCurrentWeight(convertDraft);
-    setObGoalWeight(convertDraft);
-    setStCurrentWeight(convertDraft);
-    setStGoalWeight(convertDraft);
+
+    if (nextUnit === "lbs") {
+      const obCm = Math.max(120, Math.min(230, Math.round(Number.parseFloat(obHeightCm) || 176)));
+      const obFi = cmToFeetInches(obCm);
+      setObHeightFt(String(obFi.feet));
+      setObHeightIn(String(obFi.inches));
+
+      const stCm = Math.max(120, Math.min(230, Math.round(Number.parseFloat(stHeightCm) || 176)));
+      const stFi = cmToFeetInches(stCm);
+      setStHeightFt(String(stFi.feet));
+      setStHeightIn(String(stFi.inches));
+    } else {
+      const obCm = feetInchesToCm(
+        Number.parseFloat(obHeightFt) || 5,
+        Number.parseFloat(obHeightIn) || 9
+      );
+      setObHeightCm(String(obCm));
+
+      const stCm = feetInchesToCm(
+        Number.parseFloat(stHeightFt) || 5,
+        Number.parseFloat(stHeightIn) || 9
+      );
+      setStHeightCm(String(stCm));
+    }
+
+    setObCurrentWeight(convertDraftWeight);
+    setObGoalWeight(convertDraftWeight);
+    setCheckInWeightInput(convertDraftWeight);
+    setStStartWeight(convertDraftWeight);
+    setStGoalWeight(convertDraftWeight);
+
     commitState((prev) => ({
       ...prev,
       profile: { ...prev.profile, weightUnit: nextUnit },
     }));
   }
 
-  // Core Daily Energy Ledger & Journey Coach Insight
+  // Core Daily Energy Ledger & Journey Coach Insight (for activeDateKey)
   const ledger = useMemo(
     () =>
       computeDailyEnergyLedger({
         state: appState,
-        dateKey: todayKey,
-        templatesById: CURATED_HEVY_TEMPLATES_BY_ID,
+        dateKey: activeDateKey,
+        templatesById: mergedTemplatesById,
       }),
-    [appState, todayKey]
+    [appState, activeDateKey, mergedTemplatesById]
   );
 
-  const todayMeals = useMemo(
-    () => appState.mealLogs.filter((m) => m.dateKey === todayKey),
-    [appState.mealLogs, todayKey]
+  const activeDateMeals = useMemo(
+    () => appState.mealLogs.filter((m) => m.dateKey === activeDateKey),
+    [appState.mealLogs, activeDateKey]
   );
 
-  const todayNutrients = useMemo(() => aggregateDailyNutrients(todayMeals), [todayMeals]);
+  const activeDateNutrients = useMemo(
+    () => aggregateDailyNutrients(activeDateMeals),
+    [activeDateMeals]
+  );
 
   const consumedKcal = useMemo(() => {
-    if (todayMeals.length > 0 && ledger.consumedKcal === 0) {
-      return Math.round(todayNutrients.calories);
+    if (activeDateMeals.length > 0 && ledger.consumedKcal === 0) {
+      return Math.round(activeDateNutrients.calories);
     }
     return Math.round(ledger.consumedKcal);
-  }, [todayMeals.length, ledger.consumedKcal, todayNutrients.calories]);
+  }, [activeDateMeals.length, ledger.consumedKcal, activeDateNutrients.calories]);
 
   const remainingKcal = Math.round(ledger.recommendedIntakeKcal - consumedKcal);
 
@@ -538,20 +1266,27 @@ function CutBulkMobileScreen() {
       evaluateJourneyCoachInsight({
         state: appState,
         ledger,
-        dateKey: todayKey,
-        templatesById: CURATED_HEVY_TEMPLATES_BY_ID,
+        dateKey: activeDateKey,
+        exerciseHistoryById,
+        templatesById: mergedTemplatesById,
       }),
-    [appState, ledger, todayKey]
+    [appState, ledger, activeDateKey, exerciseHistoryById, mergedTemplatesById]
   );
 
-  // Onboarding Live Preview
+  // Onboarding Live Preview (with Sex, DailyActivity, and Imperial ft/in Height support)
   const onboardingPreview = useMemo(() => {
     const curKg = parseWeightToKg(obCurrentWeight, unit, 80);
     const goalKg = parseWeightToKg(obGoalWeight, unit, 70);
     const months = Math.max(1, Math.min(24, Number.parseFloat(obMonths) || 6));
     const weeks = monthsToWeeks(months);
     const age = Math.max(18, Math.min(100, Math.round(Number.parseFloat(obAge) || 29)));
-    const height = Math.max(120, Math.min(230, Math.round(Number.parseFloat(obHeightCm) || 176)));
+    const height =
+      unit === "lbs"
+        ? feetInchesToCm(
+            Number.parseFloat(obHeightFt) || 5,
+            Number.parseFloat(obHeightIn) || 9
+          )
+        : Math.max(120, Math.min(230, Math.round(Number.parseFloat(obHeightCm) || 176)));
 
     const rate = computeGoalRateFromTimeline({
       startWeightKg: curKg,
@@ -566,6 +1301,8 @@ function CutBulkMobileScreen() {
         baselineWeightKg: curKg,
         ageYears: age,
         heightCm: height,
+        sex: obSex,
+        dailyActivityLevel: obActivityLevel,
       },
       phaseConfig: {
         ...appState.phaseConfig,
@@ -588,7 +1325,7 @@ function CutBulkMobileScreen() {
     const draftLedger = computeDailyEnergyLedger({
       state: draftState,
       dateKey: todayKey,
-      templatesById: CURATED_HEVY_TEMPLATES_BY_ID,
+      templatesById: mergedTemplatesById,
     });
 
     return {
@@ -603,36 +1340,80 @@ function CutBulkMobileScreen() {
       dailyTargetKcal: Math.round(draftLedger.recommendedIntakeKcal),
       proteinG: Math.round(draftLedger.macroTargets.proteinG),
     };
-  }, [obCurrentWeight, obGoalWeight, obMonths, obAge, obHeightCm, unit, appState, todayKey]);
+  }, [
+    obCurrentWeight,
+    obGoalWeight,
+    obMonths,
+    obAge,
+    obHeightCm,
+    obHeightFt,
+    obHeightIn,
+    obSex,
+    obActivityLevel,
+    unit,
+    appState,
+    todayKey,
+    mergedTemplatesById,
+  ]);
 
-  // Settings Goal Live Preview
+  // Settings Goal Live Preview (Start Weight -> Target Weight timeline)
   const settingsGoalPreview = useMemo(() => {
-    const curKg = parseWeightToKg(stCurrentWeight, unit, ledger.currentWeightKg || 80);
+    const startKg = parseWeightToKg(
+      stStartWeight,
+      unit,
+      appState.phaseConfig.startWeightKg ?? ledger.currentWeightKg ?? 80
+    );
     const goalKg = parseWeightToKg(
       stGoalWeight,
       unit,
-      appState.phaseConfig.goalWeightKg ?? curKg
+      appState.phaseConfig.goalWeightKg ?? startKg
     );
     const months = Math.max(1, Math.min(24, Number.parseFloat(stMonths) || 6));
     const weeks = monthsToWeeks(months);
     const age = Math.max(18, Math.min(100, Math.round(Number.parseFloat(stAge) || 29)));
-    const height = Math.max(120, Math.min(230, Math.round(Number.parseFloat(stHeightCm) || 176)));
+    const height =
+      unit === "lbs"
+        ? feetInchesToCm(
+            Number.parseFloat(stHeightFt) || 5,
+            Number.parseFloat(stHeightIn) || 9
+          )
+        : Math.max(120, Math.min(230, Math.round(Number.parseFloat(stHeightCm) || 176)));
     const rate = computeGoalRateFromTimeline({
-      startWeightKg: curKg,
+      startWeightKg: startKg,
       goalWeightKg: goalKg,
       targetDurationWeeks: weeks,
     });
-    return { curKg, goalKg, months, weeks, age, height, rate };
-  }, [stCurrentWeight, stGoalWeight, stMonths, stAge, stHeightCm, unit, ledger.currentWeightKg, appState.phaseConfig.goalWeightKg]);
+    return { startKg, goalKg, months, weeks, age, height, rate };
+  }, [
+    stStartWeight,
+    stGoalWeight,
+    stMonths,
+    stAge,
+    stHeightCm,
+    stHeightFt,
+    stHeightIn,
+    unit,
+    appState.phaseConfig.startWeightKg,
+    appState.phaseConfig.goalWeightKg,
+    ledger.currentWeightKg,
+  ]);
 
   function applyOnboardingPreset(preset: "cut_10" | "bulk_5" | "maintain") {
     setObPreset(preset);
     const curKg = parseWeightToKg(obCurrentWeight, unit, 80);
     if (preset === "cut_10") {
-      setObGoalWeight(formatWeightNumber(Math.max(42, curKg - 10), unit));
+      const targetKg =
+        unit === "lbs"
+          ? Math.max(42, lbsToKg(Math.round(kgToLbs(curKg)) - 22))
+          : Math.max(42, curKg - 10);
+      setObGoalWeight(formatWeightNumber(targetKg, unit));
       setObMonths("6");
     } else if (preset === "bulk_5") {
-      setObGoalWeight(formatWeightNumber(Math.min(240, curKg + 5), unit));
+      const targetKg =
+        unit === "lbs"
+          ? Math.min(240, lbsToKg(Math.round(kgToLbs(curKg)) + 11))
+          : Math.min(240, curKg + 5);
+      setObGoalWeight(formatWeightNumber(targetKg, unit));
       setObMonths("5");
     } else {
       setObGoalWeight(formatWeightNumber(curKg, unit));
@@ -642,6 +1423,7 @@ function CutBulkMobileScreen() {
 
   function handleCompleteOnboarding() {
     const { curKg, goalKg, weeks, age, height, rate } = onboardingPreview;
+    const fi = cmToFeetInches(height);
     commitState((prev) => ({
       ...prev,
       profile: {
@@ -649,6 +1431,8 @@ function CutBulkMobileScreen() {
         baselineWeightKg: curKg,
         ageYears: age,
         heightCm: height,
+        sex: obSex,
+        dailyActivityLevel: obActivityLevel,
       },
       phaseConfig: {
         ...prev.phaseConfig,
@@ -674,49 +1458,103 @@ function CutBulkMobileScreen() {
     }));
     setEditedDayRows({});
     setReopenOnboarding(false);
-    setStCurrentWeight(formatWeightNumber(curKg, unit));
+    setCheckInWeightInput(formatWeightNumber(curKg, unit));
+    setStStartWeight(formatWeightNumber(curKg, unit));
     setStGoalWeight(formatWeightNumber(goalKg, unit));
     setStMonths(String(weeksToMonthsDisplay(weeks)));
     setStAge(String(age));
     setStHeightCm(String(height));
+    setStHeightFt(String(fi.feet));
+    setStHeightIn(String(fi.inches));
+    setStSex(obSex);
+    setStActivityLevel(obActivityLevel);
     flashNotice("Plan active");
   }
 
-  function handleSaveGoalSettings() {
-    const { curKg, goalKg, weeks, age, height, rate } = settingsGoalPreview;
+  // Non-Hevy & Hevy Weight Check-In (does NOT overwrite phaseConfig.startWeightKg!)
+  function handleWeightCheckIn() {
+    const parsed = Number.parseFloat(checkInWeightInput);
+    if (!Number.isFinite(parsed) || parsed <= 20) return;
+    const weightKg = parseWeightToKg(checkInWeightInput, unit, ledger.currentWeightKg || 80);
+
     commitState((prev) => ({
       ...prev,
       profile: {
         ...prev.profile,
-        baselineWeightKg: curKg,
+        baselineWeightKg: weightKg,
+      },
+      scaleEntries: [
+        ...prev.scaleEntries.filter((e) => e.dateKey !== activeDateKey),
+        {
+          dateKey: activeDateKey,
+          weightKg,
+          source: "local" as const,
+          syncedToHevy: isHevyConnected,
+        },
+      ].sort((a, b) => a.dateKey.localeCompare(b.dateKey)),
+    }));
+
+    if (isHevyConnected) {
+      void fetch(`${PRODUCTION_WEB_ORIGIN}/api/hevy/measurements`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(hevyToken ? { Authorization: `Bearer ${hevyToken}` } : {}),
+        },
+        body: JSON.stringify({
+          dateKey: activeDateKey,
+          weightKg,
+          ...(hevyDevApiKey ? { devApiKey: hevyDevApiKey } : {}),
+        }),
+      }).catch(() => {});
+    }
+
+    flashNotice(`Checked in ${formatWeight(weightKg, unit, 1)}`);
+  }
+
+  function handleSaveGoalSettings() {
+    const { startKg, goalKg, weeks, age, height, rate } = settingsGoalPreview;
+    commitState((prev) => ({
+      ...prev,
+      profile: {
+        ...prev.profile,
         ageYears: age,
         heightCm: height,
+        sex: stSex,
+        dailyActivityLevel: stActivityLevel,
       },
       phaseConfig: {
         ...prev.phaseConfig,
         onboardingCompleted: true,
         phaseType: rate.phaseType,
-        startWeightKg: prev.phaseConfig.startWeightKg ?? curKg,
+        startWeightKg: startKg,
         goalWeightKg: goalKg,
         targetDurationWeeks: weeks,
         targetWeeklyRatePctBW: rate.targetWeeklyRatePctBW,
       },
-      scaleEntries: [
-        ...prev.scaleEntries.filter((e) => e.dateKey !== todayKey),
-        {
-          dateKey: todayKey,
-          weightKg: curKg,
-          source: "local" as const,
-          syncedToHevy: false,
-        },
-      ].sort((a, b) => a.dateKey.localeCompare(b.dateKey)),
     }));
     setEditedDayRows({});
     setShowSettingsModal(false);
     flashNotice("Goal updated");
   }
 
-  // Kitchen Bowl / Grams Food Logging
+  function handleLockMaintenanceAtCurrentWeight() {
+    const holdKg = round1(ledger.currentWeightKg);
+    commitState((prev) => ({
+      ...prev,
+      phaseConfig: {
+        ...prev.phaseConfig,
+        phaseType: "recomp",
+        startWeightKg: holdKg,
+        goalWeightKg: holdKg,
+        targetWeeklyRatePctBW: 0,
+      },
+    }));
+    setEditedDayRows({});
+    flashNotice("Maintenance locked in");
+  }
+
+  // Kitchen Bowl / Grams & Quick Text Food Logging
   const activeUtensil = useMemo(
     () => appState.utensils.find((u) => u.id === selectedUtensilId) ?? null,
     [appState.utensils, selectedUtensilId]
@@ -725,7 +1563,7 @@ function CutBulkMobileScreen() {
   function computeReferenceSelection(ref: FoodReferenceItem): {
     grams: number;
     label: string;
-    nutrients: ReturnType<typeof calculateReferenceServing>;
+    nutrients: NutrientProfile;
   } {
     if (activeUtensil) {
       const fill = activeUtensil.defaultFillPct || 0.85;
@@ -762,7 +1600,7 @@ function CutBulkMobileScreen() {
     qty: number;
     unitType: MealLogItem["unit"];
     label: string;
-    nutrients: ReturnType<typeof calculateBrandServing>;
+    nutrients: NutrientProfile;
   } {
     if (activeUtensil) {
       const fill = activeUtensil.defaultFillPct || 0.85;
@@ -773,7 +1611,12 @@ function CutBulkMobileScreen() {
         utensil: activeUtensil,
         fillRatio: fill,
       });
-      const approxG = Math.round(activeUtensil.volumeMl * fill * bowlPortionMult);
+      const isScoopLike =
+        activeUtensil.utensilType === "shaker" ||
+        (brand.servingGrams <= 45 && brand.nutrientsPer100g.calories >= 320);
+      const approxG = isScoopLike
+        ? Math.round(bowlPortionMult * brand.servingGrams)
+        : Math.round(activeUtensil.volumeMl * 0.85 * bowlPortionMult * fill);
       return {
         qty: bowlPortionMult,
         unitType: "utensil",
@@ -793,6 +1636,35 @@ function CutBulkMobileScreen() {
         unit: "g",
       }),
     };
+  }
+
+  function handleQuickTextMealParse() {
+    if (!quickMealText.trim()) return;
+    const parsed = analyzeMealOfflineSmart({
+      userHint: quickMealText,
+      recipes: appState.recipes,
+      brands: appState.brands,
+    });
+    if (parsed.items.length === 0) {
+      flashNotice("No matching food — try search below");
+      return;
+    }
+    const meal: MealLog = {
+      id: `meal_${Date.now()}`,
+      userId: appState.profile.userId,
+      dateKey: activeDateKey,
+      loggedAt: new Date().toISOString(),
+      mealSlot: activeMealSlot,
+      items: parsed.items,
+      totalNutrients: parsed.totalNutrients,
+    };
+    commitState((prev) => ({
+      ...prev,
+      mealLogs: [meal, ...prev.mealLogs],
+    }));
+    setQuickMealText("");
+    setFoodComposer("none");
+    flashNotice(`+${Math.round(meal.totalNutrients.calories)} kcal`);
   }
 
   function handleAddUsdaFood(refId: string) {
@@ -817,9 +1689,9 @@ function CutBulkMobileScreen() {
     const meal: MealLog = {
       id: `meal_${Date.now()}`,
       userId: appState.profile.userId,
-      dateKey: todayKey,
+      dateKey: activeDateKey,
       loggedAt: new Date().toISOString(),
-      mealSlot: "lunch",
+      mealSlot: activeMealSlot,
       items: [item],
       totalNutrients: item.nutrientsSnapshot,
     };
@@ -854,9 +1726,9 @@ function CutBulkMobileScreen() {
     const meal: MealLog = {
       id: `meal_${Date.now()}`,
       userId: appState.profile.userId,
-      dateKey: todayKey,
+      dateKey: activeDateKey,
       loggedAt: new Date().toISOString(),
-      mealSlot: "lunch",
+      mealSlot: activeMealSlot,
       items: [item],
       totalNutrients: item.nutrientsSnapshot,
     };
@@ -869,8 +1741,31 @@ function CutBulkMobileScreen() {
     flashNotice(`+${Math.round(meal.totalNutrients.calories)} kcal`);
   }
 
+  // Atwater Macro-Calorie Validation for both Custom Food forms
+  const customMealAtwater = useMemo(
+    () =>
+      validateOrEstimateAtwaterCalories({
+        caloriesInput: Number.parseFloat(customMealKcal) || undefined,
+        proteinG: Number.parseFloat(customMealProt) || 0,
+        carbsG: Number.parseFloat(customMealCarb) || 0,
+        fatG: Number.parseFloat(customMealFat) || 0,
+      }),
+    [customMealKcal, customMealProt, customMealCarb, customMealFat]
+  );
+
+  const kitchenBrandAtwater = useMemo(
+    () =>
+      validateOrEstimateAtwaterCalories({
+        caloriesInput: Number.parseFloat(newBrandKcal) || undefined,
+        proteinG: Number.parseFloat(newBrandProt) || 0,
+        carbsG: Number.parseFloat(newBrandCarb) || 0,
+        fatG: Number.parseFloat(newBrandFat) || 0,
+      }),
+    [newBrandKcal, newBrandProt, newBrandCarb, newBrandFat]
+  );
+
   function handleAddCustomMeal() {
-    const kcal = Number.parseFloat(customMealKcal);
+    const kcal = customMealAtwater.effectiveCalories;
     if (!customMealName.trim() || !Number.isFinite(kcal) || kcal <= 0) return;
     const p = Number.parseFloat(customMealProt) || 0;
     const c = Number.parseFloat(customMealCarb) || 0;
@@ -911,9 +1806,9 @@ function CutBulkMobileScreen() {
     const meal: MealLog = {
       id: `meal_${Date.now()}`,
       userId: appState.profile.userId,
-      dateKey: todayKey,
+      dateKey: activeDateKey,
       loggedAt: new Date().toISOString(),
-      mealSlot: "lunch",
+      mealSlot: activeMealSlot,
       items: [item],
       totalNutrients: item.nutrientsSnapshot,
     };
@@ -952,7 +1847,14 @@ function CutBulkMobileScreen() {
     }));
   }
 
-  // Extra Activity & Burn handlers
+  // Extra Activity & Burn handlers (with Distance km for Run / Walk / Cycle)
+  const supportsDistanceKm = actType === "run" || actType === "walk" || actType === "cycle";
+  const parsedActDistanceKm = useMemo(() => {
+    if (!supportsDistanceKm) return undefined;
+    const d = Number.parseFloat(actDistanceKm);
+    return Number.isFinite(d) && d > 0 ? round2(d) : undefined;
+  }, [supportsDistanceKm, actDistanceKm]);
+
   const estimatedActivityKcal = useMemo(() => {
     const mins = Math.max(1, Number.parseFloat(actMinutes) || 30);
     return estimateExtraActivityBurn({
@@ -960,8 +1862,9 @@ function CutBulkMobileScreen() {
       durationMinutes: mins,
       weightKg: ledger.currentWeightKg || 78,
       intensity: actIntensity,
+      distanceKm: parsedActDistanceKm,
     });
-  }, [actType, actMinutes, actIntensity, ledger.currentWeightKg]);
+  }, [actType, actMinutes, actIntensity, ledger.currentWeightKg, parsedActDistanceKm]);
 
   const effectiveActivityKcal = useMemo(() => {
     const manual = Number.parseFloat(actKcalOverride);
@@ -969,9 +1872,14 @@ function CutBulkMobileScreen() {
     return estimatedActivityKcal;
   }, [actKcalOverride, estimatedActivityKcal]);
 
-  const todayActivities = useMemo(
-    () => (appState.extraActivities ?? []).filter((a) => a.dateKey === todayKey),
-    [appState.extraActivities, todayKey]
+  const activeDateActivities = useMemo(
+    () => (appState.extraActivities ?? []).filter((a) => a.dateKey === activeDateKey),
+    [appState.extraActivities, activeDateKey]
+  );
+
+  const activeDateHevyWorkouts = useMemo(
+    () => appState.hevyWorkouts.filter((w) => w.start_time.slice(0, 10) === activeDateKey),
+    [appState.hevyWorkouts, activeDateKey]
   );
 
   function handleAddActivity() {
@@ -979,12 +1887,13 @@ function CutBulkMobileScreen() {
     const label = ACTIVITY_OPTIONS.find((o) => o.type === actType)?.label ?? "Activity";
     const entry: ExtraActivityLog = {
       id: `act_${Date.now()}`,
-      dateKey: todayKey,
+      dateKey: activeDateKey,
       loggedAt: new Date().toISOString(),
       activityType: actType,
       title: label,
       durationMinutes: mins,
       intensity: actIntensity,
+      ...(parsedActDistanceKm ? { distanceKm: parsedActDistanceKm } : {}),
       caloriesBurned: effectiveActivityKcal,
     };
     commitState((prev) => ({
@@ -992,6 +1901,7 @@ function CutBulkMobileScreen() {
       extraActivities: [entry, ...(prev.extraActivities ?? [])],
     }));
     setActKcalOverride("");
+    setActDistanceKm("");
     setShowActivityComposer(false);
     flashNotice(`+${effectiveActivityKcal} kcal burn`);
   }
@@ -1002,12 +1912,21 @@ function CutBulkMobileScreen() {
     return recommendJourneyRoutine({
       state: { ...appState, hevyRoutines: syncedHevyRoutines },
       ledger,
-      dateKey: todayKey,
-      catalog: CURATED_HEVY_EXERCISE_CATALOG,
-      templatesById: CURATED_HEVY_TEMPLATES_BY_ID,
+      dateKey: activeDateKey,
+      catalog: mergedExerciseCatalog,
+      templatesById: mergedTemplatesById,
+      exerciseHistoryById,
       dayOffset: selectedDayOffset,
     });
-  }, [appState, ledger, todayKey, selectedDayOffset]);
+  }, [
+    appState,
+    ledger,
+    activeDateKey,
+    mergedExerciseCatalog,
+    mergedTemplatesById,
+    exerciseHistoryById,
+    selectedDayOffset,
+  ]);
 
   const activeSavedRoutine =
     appState.hevyRoutines[
@@ -1018,7 +1937,7 @@ function CutBulkMobileScreen() {
     if (routineSource === "saved" && activeSavedRoutine) {
       return activeSavedRoutine.exercises.map((ex) => ({
         templateId: ex.exercise_template_id,
-        title: ex.title ?? ex.exercise_template_id,
+        title: ex.title ?? mergedTemplatesById[ex.exercise_template_id]?.title ?? ex.exercise_template_id,
         sets: Math.max(1, ex.sets.length),
         repStart: ex.sets[0]?.rep_range?.start ?? 8,
         repEnd: ex.sets[0]?.rep_range?.end ?? ex.sets[0]?.reps ?? 10,
@@ -1026,9 +1945,20 @@ function CutBulkMobileScreen() {
       }));
     }
     return editedDayRows[selectedDayOffset] ?? suggestedRoutine.exercises;
-  }, [routineSource, activeSavedRoutine, editedDayRows, selectedDayOffset, suggestedRoutine]);
+  }, [
+    routineSource,
+    activeSavedRoutine,
+    editedDayRows,
+    selectedDayOffset,
+    suggestedRoutine,
+    mergedTemplatesById,
+  ]);
 
   const totalWorkingSets = displayedExercises.reduce((acc, e) => acc + e.sets, 0);
+  const liveMinutes = useMemo(
+    () => estimateRoutineDurationMinutes(displayedExercises),
+    [displayedExercises]
+  );
 
   function updateRoutineExercises(
     fn: (rows: SuggestedRoutineExerciseItem[]) => SuggestedRoutineExerciseItem[]
@@ -1066,16 +1996,25 @@ function CutBulkMobileScreen() {
     }));
   }
 
+  function handleResetEditedDayRoutine() {
+    setEditedDayRows((prev) => {
+      const next = { ...prev };
+      delete next[selectedDayOffset];
+      return next;
+    });
+    flashNotice("Reset to calibrated session");
+  }
+
   function handleSwapExercise(rowIdx: number) {
     const row = displayedExercises[rowIdx];
     if (!row) return;
-    const primary = CURATED_HEVY_TEMPLATES_BY_ID[row.templateId]?.primary_muscle_group;
+    const primary = mergedTemplatesById[row.templateId]?.primary_muscle_group;
     const used = new Set(displayedExercises.map((e) => e.templateId));
     const pick =
-      CURATED_HEVY_EXERCISE_CATALOG.find(
+      mergedExerciseCatalog.find(
         (t) => t.primary_muscle_group === primary && !used.has(t.id)
       ) ??
-      CURATED_HEVY_EXERCISE_CATALOG.find(
+      mergedExerciseCatalog.find(
         (t) => t.primary_muscle_group === primary && t.id !== row.templateId
       );
     if (!pick) return;
@@ -1087,14 +2026,17 @@ function CutBulkMobileScreen() {
     flashNotice(`Swapped to ${pick.title}`);
   }
 
-  function handleSaveRoutine() {
-    if (!displayedExercises.length) return;
+  function resolveCurrentRoutineTitle(): string {
     const dayLabel =
       ROUTINE_DAY_TABS.find((t) => t.offset === selectedDayOffset)?.label ?? "Today";
-    const title =
-      routineSource === "saved" && activeSavedRoutine
-        ? activeSavedRoutine.title
-        : `${suggestedRoutine.sessionTitle} (${dayLabel})`;
+    return routineSource === "saved" && activeSavedRoutine
+      ? activeSavedRoutine.title
+      : `${suggestedRoutine.sessionTitle} (${dayLabel})`;
+  }
+
+  function handleSaveRoutine() {
+    if (!displayedExercises.length) return;
+    const title = resolveCurrentRoutineTitle();
     const newRoutine: HevyRoutine = {
       id: `rt_${Date.now()}`,
       title,
@@ -1131,6 +2073,138 @@ function CutBulkMobileScreen() {
     flashNotice("Routine saved");
   }
 
+  async function handlePushRoutineToHevy(replaceRoutineId?: string) {
+    if (!displayedExercises.length || !isHevyConnected) return;
+    setIsPushingRoutine(true);
+    try {
+      const title = resolveCurrentRoutineTitle();
+      const existingRemoteId =
+        replaceRoutineId ??
+        (routineSource === "saved" &&
+        activeSavedRoutine &&
+        !activeSavedRoutine.id.startsWith("rt_")
+          ? activeSavedRoutine.id
+          : suggestedRoutine.sourceHevyRoutineId);
+
+      const plan: RoutineConversionPlan = {
+        ...(existingRemoteId ? { sourceRoutineId: existingRemoteId } : {}),
+        title,
+        targetPhase: phase,
+        estimatedDurationMinutes: Math.max(20, liveMinutes),
+        exerciseDiffs: displayedExercises.map((ex) => ({
+          exerciseTemplateId: ex.templateId,
+          exerciseTitle: ex.title,
+          primaryMuscle:
+            mergedTemplatesById[ex.templateId]?.primary_muscle_group ?? "other",
+          beforeWorkingSets: ex.sets,
+          afterWorkingSets: ex.sets,
+          warmupSetsPreserved: 0,
+          beforeRepRange: `${ex.repStart}-${ex.repEnd}`,
+          afterRepRange: `${ex.repStart}-${ex.repEnd}`,
+          restSeconds: ex.restSeconds || 120,
+          coachingNote: ex.note || suggestedRoutine.adaptationTag,
+          changeReason: suggestedRoutine.adaptationTag,
+        })),
+        hevyWritePayload: {
+          routine: {
+            title,
+            folder_id: null,
+            notes: null,
+            exercises: displayedExercises.map((ex) => ({
+              exercise_template_id: ex.templateId,
+              superset_id: null,
+              rest_seconds: ex.restSeconds || 120,
+              pinned_notes: ex.note ? [{ content: `[CutBulk AI] ${ex.note}` }] : [],
+              sets: Array.from({ length: ex.sets }, () => ({
+                type: "normal" as const,
+                weight_kg: null,
+                reps: ex.repEnd,
+                rep_range: { start: ex.repStart, end: ex.repEnd },
+              })),
+            })),
+          },
+        },
+      };
+
+      const res = await fetch(`${PRODUCTION_WEB_ORIGIN}/api/hevy/routines/apply`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(hevyToken ? { Authorization: `Bearer ${hevyToken}` } : {}),
+        },
+        body: JSON.stringify({
+          mode: existingRemoteId ? "update_in_place" : "create_folder",
+          folderTitle: "[CutBulk AI]",
+          reason:
+            phase === "cut"
+              ? "cut_conversion"
+              : phase === "lean_bulk"
+                ? "bulk_conversion"
+                : "ai_new_split",
+          ...(replaceRoutineId ? { replaceRoutineId } : {}),
+          ...(hevyDevApiKey ? { devApiKey: hevyDevApiKey } : {}),
+          plans: [plan],
+        }),
+      });
+
+      const data = (await res.json()) as {
+        ok?: boolean;
+        code?: string;
+        error?: string;
+        existingRoutines?: Array<{ id: string; title: string }>;
+        syncedRoutines?: HevyRoutine[];
+      };
+
+      if (res.status === 403 && data.code === "ROUTINE_LIMIT_EXCEEDED_403") {
+        setPendingReplaceRoutines(data.existingRoutines ?? []);
+        flashNotice("Free Hevy 4-routine cap — pick one to replace");
+        return;
+      }
+
+      if (!res.ok || !data.ok) {
+        flashNotice(data.error || "Could not sync routine to Hevy");
+        return;
+      }
+
+      setPendingReplaceRoutines([]);
+      if (Array.isArray(data.syncedRoutines) && data.syncedRoutines.length > 0) {
+        const synced = data.syncedRoutines[0]!;
+        commitState((prev) => ({
+          ...prev,
+          hevyRoutines: [
+            synced,
+            ...prev.hevyRoutines.filter((r) => r.id !== synced.id),
+          ],
+        }));
+      }
+      flashNotice("Synced routine to Hevy");
+    } catch {
+      flashNotice("Network error pushing routine");
+    } finally {
+      setIsPushingRoutine(false);
+    }
+  }
+
+  function handleLogOfflineSessionBurn() {
+    if (!displayedExercises.length) return;
+    const estBurn = Math.max(60, Math.round(liveMinutes * 5.2));
+    const entry: ExtraActivityLog = {
+      id: `lift_${Date.now()}`,
+      dateKey: activeDateKey,
+      loggedAt: new Date().toISOString(),
+      activityType: "other",
+      title: resolveCurrentRoutineTitle(),
+      durationMinutes: Math.max(15, liveMinutes),
+      intensity: "moderate",
+      caloriesBurned: estBurn,
+    };
+    commitState((prev) => ({
+      ...prev,
+      extraActivities: [entry, ...(prev.extraActivities ?? [])],
+    }));
+    flashNotice(`+${estBurn} kcal session burn logged`);
+  }
+
   // Settings Kitchen CRUD: Utensils & Custom Brands
   function handleAddKitchenBowl() {
     const ml = Math.round(Number.parseFloat(newBowlMl));
@@ -1143,7 +2217,7 @@ function CutBulkMobileScreen() {
       volumeMl: ml,
       defaultFillPct: 0.85,
       calibrationMode: "water_measured",
-      visualSummary: `${ml}ml ${newBowlType}`,
+      visualSummary: `${ml}ml ${newBowlType.replace(/_/g, " ")}`,
       createdAt: new Date().toISOString(),
     };
     commitState((prev) => ({
@@ -1156,7 +2230,7 @@ function CutBulkMobileScreen() {
   }
 
   function handleAddKitchenCustomFood() {
-    const kcal = Number.parseFloat(newBrandKcal);
+    const kcal = kitchenBrandAtwater.effectiveCalories;
     const grams = Math.max(1, Number.parseFloat(newBrandGrams) || 100);
     if (!newBrandName.trim() || !Number.isFinite(kcal) || kcal <= 0) return;
     const p = Number.parseFloat(newBrandProt) || 0;
@@ -1218,11 +2292,11 @@ function CutBulkMobileScreen() {
 
   const filteredExerciseCatalog = useMemo(() => {
     const q = exerciseSearch.trim().toLowerCase();
-    if (!q) return CURATED_HEVY_EXERCISE_CATALOG.slice(0, 12);
-    return CURATED_HEVY_EXERCISE_CATALOG.filter((t) =>
-      t.title.toLowerCase().includes(q)
-    ).slice(0, 16);
-  }, [exerciseSearch]);
+    if (!q) return mergedExerciseCatalog.slice(0, 12);
+    return mergedExerciseCatalog
+      .filter((t) => t.title.toLowerCase().includes(q))
+      .slice(0, 16);
+  }, [exerciseSearch, mergedExerciseCatalog]);
 
   const topSafePadding = Math.max(insets.top, StatusBar.currentHeight ?? 28) + 10;
   const bottomSafePadding = Math.max(insets.bottom, 12);
@@ -1242,7 +2316,10 @@ function CutBulkMobileScreen() {
   // ---------------------------------------------------------------------------
   if (showOnboardingScreen) {
     return (
-      <View style={{ flex: 1, backgroundColor: palette.bg }}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={{ flex: 1, backgroundColor: palette.bg }}
+      >
         <StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
 
         <View
@@ -1281,6 +2358,7 @@ function CutBulkMobileScreen() {
             {(["kg", "lbs"] as const).map((u) => (
               <Pressable
                 key={u}
+                testID={u === "kg" ? "ob-unit-kg" : "ob-unit-lbs"}
                 onPress={() => handleChangeWeightUnit(u)}
                 style={{
                   paddingHorizontal: 10,
@@ -1339,18 +2417,24 @@ function CutBulkMobileScreen() {
             </Text>
           </View>
 
-          {/* 3 Goal Presets */}
+          {/* 3 Goal Presets (Localized for KG vs LBS) */}
           <View style={{ gap: 8 }}>
             {(
               [
                 {
                   id: "cut_10" as const,
-                  title: "Cut · Lose 10 kg in 6 mo",
+                  title:
+                    unit === "lbs"
+                      ? "Cut · Lose 22 lbs in 6 mo"
+                      : "Cut · Lose 10 kg in 6 mo",
                   sub: "Steady deficit with muscle-retaining lifting volume",
                 },
                 {
                   id: "bulk_5" as const,
-                  title: "Bulk · Gain 5 kg in 5 mo",
+                  title:
+                    unit === "lbs"
+                      ? "Bulk · Gain 11 lbs in 5 mo"
+                      : "Bulk · Gain 5 kg in 5 mo",
                   sub: "Measured lean surplus with progressive hypertrophy sets",
                 },
                 {
@@ -1391,7 +2475,7 @@ function CutBulkMobileScreen() {
               padding: 14,
               borderWidth: 1,
               borderColor: palette.border,
-              gap: 12,
+              gap: 11,
             }}
           >
             <View style={{ flexDirection: "row", gap: 8 }}>
@@ -1406,7 +2490,7 @@ function CutBulkMobileScreen() {
                     setObCurrentWeight(t);
                   }}
                   keyboardType="decimal-pad"
-                  placeholder="80"
+                  placeholder={unit === "lbs" ? "176" : "80"}
                   placeholderTextColor={palette.muted}
                   style={{
                     backgroundColor: palette.subtle,
@@ -1431,7 +2515,7 @@ function CutBulkMobileScreen() {
                     setObGoalWeight(t);
                   }}
                   keyboardType="decimal-pad"
-                  placeholder="70"
+                  placeholder={unit === "lbs" ? "154" : "70"}
                   placeholderTextColor={palette.muted}
                   style={{
                     backgroundColor: palette.subtle,
@@ -1445,7 +2529,7 @@ function CutBulkMobileScreen() {
                 />
               </View>
 
-              <View style={{ width: 86, gap: 4 }}>
+              <View style={{ width: 82, gap: 4 }}>
                 <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
                   Months
                 </Text>
@@ -1494,26 +2578,144 @@ function CutBulkMobileScreen() {
                 />
               </View>
 
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
-                  Height (cm)
+              {unit === "lbs" ? (
+                <>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                      Height (ft)
+                    </Text>
+                    <TextInput
+                      value={obHeightFt}
+                      onChangeText={setObHeightFt}
+                      keyboardType="numeric"
+                      placeholder="5"
+                      placeholderTextColor={palette.muted}
+                      style={{
+                        backgroundColor: palette.subtle,
+                        color: palette.text,
+                        borderRadius: 8,
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        fontSize: 14,
+                        fontWeight: "600",
+                      }}
+                    />
+                  </View>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                      Height (in)
+                    </Text>
+                    <TextInput
+                      value={obHeightIn}
+                      onChangeText={setObHeightIn}
+                      keyboardType="numeric"
+                      placeholder="9"
+                      placeholderTextColor={palette.muted}
+                      style={{
+                        backgroundColor: palette.subtle,
+                        color: palette.text,
+                        borderRadius: 8,
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        fontSize: 14,
+                        fontWeight: "600",
+                      }}
+                    />
+                  </View>
+                </>
+              ) : (
+                <View style={{ flex: 1.4, gap: 4 }}>
+                  <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                    Height (cm)
+                  </Text>
+                  <TextInput
+                    value={obHeightCm}
+                    onChangeText={setObHeightCm}
+                    keyboardType="numeric"
+                    placeholder="176"
+                    placeholderTextColor={palette.muted}
+                    style={{
+                      backgroundColor: palette.subtle,
+                      color: palette.text,
+                      borderRadius: 8,
+                      paddingHorizontal: 10,
+                      paddingVertical: 8,
+                      fontSize: 14,
+                      fontWeight: "600",
+                    }}
+                  />
+                </View>
+              )}
+            </View>
+
+            {/* Compact Sex & Daily Activity Chips for Exact Mifflin-St Jeor + NEAT BMR Parity */}
+            <View style={{ gap: 6 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600", width: 52 }}>
+                  Sex
                 </Text>
-                <TextInput
-                  value={obHeightCm}
-                  onChangeText={setObHeightCm}
-                  keyboardType="numeric"
-                  placeholder="176"
-                  placeholderTextColor={palette.muted}
-                  style={{
-                    backgroundColor: palette.subtle,
-                    color: palette.text,
-                    borderRadius: 8,
-                    paddingHorizontal: 10,
-                    paddingVertical: 8,
-                    fontSize: 14,
-                    fontWeight: "600",
-                  }}
-                />
+                {SEX_OPTIONS.map((opt) => {
+                  const active = obSex === opt.key;
+                  return (
+                    <Pressable
+                      key={opt.key}
+                      onPress={() => setObSex(opt.key)}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 6,
+                        borderRadius: 7,
+                        borderWidth: 1,
+                        borderColor: active ? palette.ink : palette.border,
+                        backgroundColor: active ? palette.ink : palette.subtle,
+                        alignItems: "center",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: active ? palette.inkText : palette.sub,
+                          fontSize: 12,
+                          fontWeight: "600",
+                        }}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600", width: 52 }}>
+                  Activity
+                </Text>
+                {DAILY_ACTIVITY_OPTIONS.map((opt) => {
+                  const active = obActivityLevel === opt.key;
+                  return (
+                    <Pressable
+                      key={opt.key}
+                      onPress={() => setObActivityLevel(opt.key)}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 6,
+                        borderRadius: 7,
+                        borderWidth: 1,
+                        borderColor: active ? palette.ink : palette.border,
+                        backgroundColor: active ? palette.ink : palette.subtle,
+                        alignItems: "center",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: active ? palette.inkText : palette.sub,
+                          fontSize: 11.5,
+                          fontWeight: "600",
+                        }}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
             </View>
 
@@ -1545,6 +2747,7 @@ function CutBulkMobileScreen() {
           </View>
 
           <Pressable
+            testID="ob-start-plan"
             onPress={handleCompleteOnboarding}
             style={{
               backgroundColor: palette.ink,
@@ -1559,20 +2762,20 @@ function CutBulkMobileScreen() {
           </Pressable>
 
           <Pressable
-            onPress={() =>
-              void Linking.openURL(`${PRODUCTION_WEB_ORIGIN}/api/hevy/oauth/start`)
-            }
+            onPress={openHevyOAuthFlow}
             style={{
               paddingVertical: 8,
               alignItems: "center",
             }}
           >
             <Text style={{ color: palette.hevyLink, fontSize: 13, fontWeight: "600" }}>
-              Connect Hevy Account →
+              {isHevyConnected
+                ? `Hevy Connected${appState.profile.hevyUsername ? ` (@${appState.profile.hevyUsername})` : ""} · Reconnect`
+                : "Connect Hevy Account →"}
             </Text>
           </Pressable>
         </ScrollView>
-      </View>
+      </KeyboardAvoidingView>
     );
   }
 
@@ -1582,10 +2785,19 @@ function CutBulkMobileScreen() {
   const startKgBadge = appState.phaseConfig.startWeightKg ?? ledger.currentWeightKg ?? 80;
   const goalKgBadge = appState.phaseConfig.goalWeightKg ?? startKgBadge;
   const monthsBadge = weeksToMonthsDisplay(appState.phaseConfig.targetDurationWeeks);
-  const compactGoalBadgeText = `${formatWeightNumber(startKgBadge, unit)} → ${formatWeightNumber(
-    goalKgBadge,
-    unit
-  )} ${unit} · ${monthsBadge}m`;
+  const compactGoalBadgeText = ledger.goalReached
+    ? `${formatWeightNumber(ledger.currentWeightKg, unit)} ${unit} · Goal Reached`
+    : Math.abs(goalKgBadge - startKgBadge) < 0.25
+      ? `${formatWeightNumber(ledger.currentWeightKg, unit)} ${unit} · Maintain`
+      : coachInsight.progressPct > 0
+        ? `${formatWeightNumber(ledger.currentWeightKg, unit)} → ${formatWeightNumber(
+            goalKgBadge,
+            unit
+          )} ${unit} · ${coachInsight.progressPct}%`
+        : `${formatWeightNumber(startKgBadge, unit)} → ${formatWeightNumber(
+            goalKgBadge,
+            unit
+          )} ${unit} · ${monthsBadge}m`;
 
   const stripBg =
     coachInsight.tone === "shoutout"
@@ -1607,10 +2819,13 @@ function CutBulkMobileScreen() {
         : palette.sub;
 
   return (
-    <View style={{ flex: 1, backgroundColor: palette.bg }}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
+      style={{ flex: 1, backgroundColor: palette.bg }}
+    >
       <StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
 
-      {/* Top Safe-Area Editorial Header: [CB] CutBulk + Compact Goal Badge + Single Settings Gear */}
+      {/* Top Safe-Area Editorial Header: [CB] CutBulk + Dynamic Progress Goal Pill + Settings Gear */}
       <View
         style={{
           paddingTop: topSafePadding,
@@ -1642,6 +2857,8 @@ function CutBulkMobileScreen() {
           </Text>
 
           <Pressable
+            testID="btn-goal-pill"
+            hitSlop={6}
             onPress={() => {
               syncDraftFormsFromState(appState);
               setSettingsTab("goal");
@@ -1653,7 +2870,8 @@ function CutBulkMobileScreen() {
               borderColor: palette.border,
               borderRadius: 6,
               paddingHorizontal: 8,
-              paddingVertical: 3,
+              paddingVertical: 4,
+              flexShrink: 1,
             }}
           >
             <Text
@@ -1671,7 +2889,9 @@ function CutBulkMobileScreen() {
         </View>
 
         <Pressable
+          testID="btn-settings"
           accessibilityLabel="Settings"
+          hitSlop={6}
           onPress={() => {
             syncDraftFormsFromState(appState);
             setShowSettingsModal(true);
@@ -1712,13 +2932,13 @@ function CutBulkMobileScreen() {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
           padding: 16,
-          paddingBottom: 94 + bottomSafePadding,
+          paddingBottom: 96 + bottomSafePadding,
           gap: 12,
         }}
       >
         {activeTab === "today" ? (
           <>
-            {/* 1. Shoutout / Motivation Strip */}
+            {/* 1. Shoutout / Motivation Strip (with 1-Tap "Maintain Here" when goalReached) */}
             <View
               style={{
                 backgroundColor: stripBg,
@@ -1741,8 +2961,15 @@ function CutBulkMobileScreen() {
                 )}
               </View>
 
-              <View style={{ flex: 1, gap: 2 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <View style={{ flex: 1, gap: 3 }}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                  }}
+                >
                   <Text
                     style={{
                       color: stripAccent,
@@ -1754,7 +2981,25 @@ function CutBulkMobileScreen() {
                   >
                     {coachInsight.badge}
                   </Text>
+
+                  {ledger.goalReached && phase !== "recomp" && (
+                    <Pressable
+                      hitSlop={6}
+                      onPress={handleLockMaintenanceAtCurrentWeight}
+                      style={{
+                        backgroundColor: palette.ink,
+                        paddingHorizontal: 9,
+                        paddingVertical: 4,
+                        borderRadius: 6,
+                      }}
+                    >
+                      <Text style={{ color: palette.inkText, fontSize: 11, fontWeight: "700" }}>
+                        Maintain Here
+                      </Text>
+                    </Pressable>
+                  )}
                 </View>
+
                 <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>
                   {coachInsight.headline}
                 </Text>
@@ -1764,7 +3009,7 @@ function CutBulkMobileScreen() {
               </View>
             </View>
 
-            {/* 2. Energy Balance Card */}
+            {/* 2. Energy Balance Card (with subtle ‹ Today › Date Stepper) */}
             <View
               style={{
                 backgroundColor: palette.card,
@@ -1779,26 +3024,95 @@ function CutBulkMobileScreen() {
                 style={{
                   flexDirection: "row",
                   justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
+                <Text style={{ color: palette.muted, fontSize: 12, fontWeight: "600" }}>
+                  Energy Balance
+                </Text>
+
+                {/* ‹ Today › Date Stepper (0 down to -14 days) */}
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    backgroundColor: palette.subtle,
+                    borderRadius: 7,
+                    borderWidth: 1,
+                    borderColor: palette.border,
+                    paddingHorizontal: 2,
+                    paddingVertical: 1,
+                  }}
+                >
+                  <Pressable
+                    hitSlop={6}
+                    disabled={selectedDateOffset <= -14}
+                    onPress={() => setSelectedDateOffset((d) => Math.max(-14, d - 1))}
+                    style={{
+                      width: 28,
+                      height: 26,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      opacity: selectedDateOffset <= -14 ? 0.35 : 1,
+                    }}
+                  >
+                    <Text style={{ color: palette.sub, fontSize: 14, fontWeight: "700" }}>‹</Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => setSelectedDateOffset(0)}
+                    style={{ paddingHorizontal: 6 }}
+                  >
+                    <Text
+                      style={{
+                        color: palette.text,
+                        fontSize: 11.5,
+                        fontWeight: "600",
+                        fontVariant: ["tabular-nums"],
+                      }}
+                    >
+                      {formatDateStepperLabel(selectedDateOffset, activeDateKey)}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    hitSlop={6}
+                    disabled={selectedDateOffset >= 0}
+                    onPress={() => setSelectedDateOffset((d) => Math.min(0, d + 1))}
+                    style={{
+                      width: 28,
+                      height: 26,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      opacity: selectedDateOffset >= 0 ? 0.35 : 1,
+                    }}
+                  >
+                    <Text style={{ color: palette.sub, fontSize: 14, fontWeight: "700" }}>›</Text>
+                  </Pressable>
+                </View>
+              </View>
+
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
                   alignItems: "flex-end",
                 }}
               >
-                <View>
-                  <Text style={{ color: palette.muted, fontSize: 12 }}>Energy Balance</Text>
-                  <Text
-                    selectable
-                    style={{
-                      color: palette.text,
-                      fontSize: 25,
-                      fontWeight: "700",
-                      fontVariant: ["tabular-nums"],
-                    }}
-                  >
-                    {consumedKcal}{" "}
-                    <Text style={{ color: palette.muted, fontSize: 14, fontWeight: "500" }}>
-                      / {Math.round(ledger.recommendedIntakeKcal)} kcal
-                    </Text>
+                <Text
+                  selectable
+                  style={{
+                    color: palette.text,
+                    fontSize: 25,
+                    fontWeight: "700",
+                    fontVariant: ["tabular-nums"],
+                  }}
+                >
+                  {consumedKcal}{" "}
+                  <Text style={{ color: palette.muted, fontSize: 14, fontWeight: "500" }}>
+                    / {Math.round(ledger.recommendedIntakeKcal)} kcal
                   </Text>
-                </View>
+                </Text>
 
                 <View
                   style={{
@@ -1844,19 +3158,19 @@ function CutBulkMobileScreen() {
                 {[
                   {
                     label: "Protein",
-                    val: Math.round(todayNutrients.proteinG),
+                    val: Math.round(activeDateNutrients.proteinG),
                     target: Math.round(ledger.macroTargets.proteinG),
                     color: palette.protein,
                   },
                   {
                     label: "Carbs",
-                    val: Math.round(todayNutrients.carbsG),
+                    val: Math.round(activeDateNutrients.carbsG),
                     target: Math.round(ledger.macroTargets.carbsG),
                     color: palette.carbs,
                   },
                   {
                     label: "Fat",
-                    val: Math.round(todayNutrients.fatG),
+                    val: Math.round(activeDateNutrients.fatG),
                     target: Math.round(ledger.macroTargets.fatG),
                     color: palette.fat,
                   },
@@ -1911,7 +3225,7 @@ function CutBulkMobileScreen() {
               </View>
             </View>
 
-            {/* 3. Meals Card (with Kitchen Bowl / Grams Selector) */}
+            {/* 3. Meals Card (Meal Slots + Quick Text Parse + Kitchen Bowl / Grams + Atwater) */}
             <View
               style={{
                 backgroundColor: palette.card,
@@ -1934,6 +3248,8 @@ function CutBulkMobileScreen() {
                 </Text>
                 <View style={{ flexDirection: "row", gap: 6 }}>
                   <Pressable
+                    testID="btn-add-food"
+                    hitSlop={6}
                     onPress={() =>
                       setFoodComposer((m) => (m === "search" ? "none" : "search"))
                     }
@@ -1941,8 +3257,8 @@ function CutBulkMobileScreen() {
                       borderWidth: 1,
                       borderColor: foodComposer === "search" ? palette.ink : palette.border,
                       backgroundColor: foodComposer === "search" ? palette.ink : palette.card,
-                      paddingHorizontal: 10,
-                      paddingVertical: 5,
+                      paddingHorizontal: 11,
+                      paddingVertical: 6,
                       borderRadius: 7,
                     }}
                   >
@@ -1957,6 +3273,8 @@ function CutBulkMobileScreen() {
                     </Text>
                   </Pressable>
                   <Pressable
+                    testID="btn-add-custom"
+                    hitSlop={6}
                     onPress={() =>
                       setFoodComposer((m) => (m === "custom" ? "none" : "custom"))
                     }
@@ -1964,8 +3282,8 @@ function CutBulkMobileScreen() {
                       borderWidth: 1,
                       borderColor: foodComposer === "custom" ? palette.ink : palette.border,
                       backgroundColor: foodComposer === "custom" ? palette.ink : palette.card,
-                      paddingHorizontal: 10,
-                      paddingVertical: 5,
+                      paddingHorizontal: 11,
+                      paddingVertical: 6,
                       borderRadius: 7,
                     }}
                   >
@@ -1982,6 +3300,38 @@ function CutBulkMobileScreen() {
                 </View>
               </View>
 
+              {/* Compact Meal-Slot Chips */}
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                {MEAL_SLOT_OPTIONS.map((slot) => {
+                  const active = activeMealSlot === slot.key;
+                  return (
+                    <Pressable
+                      key={slot.key}
+                      onPress={() => setActiveMealSlot(slot.key)}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 5,
+                        borderRadius: 7,
+                        borderWidth: 1,
+                        borderColor: active ? palette.ink : palette.border,
+                        backgroundColor: active ? palette.subtle : palette.card,
+                        alignItems: "center",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: active ? palette.text : palette.muted,
+                          fontSize: 11.5,
+                          fontWeight: active ? "700" : "500",
+                        }}
+                      >
+                        {slot.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
               {foodComposer === "search" && (
                 <View
                   style={{
@@ -1991,6 +3341,40 @@ function CutBulkMobileScreen() {
                     gap: 8,
                   }}
                 >
+                  {/* 1-Line Quick Text Meal Parser ($0 offline analyzeMealOfflineSmart) */}
+                  <View style={{ flexDirection: "row", gap: 6 }}>
+                    <TextInput
+                      value={quickMealText}
+                      onChangeText={setQuickMealText}
+                      onSubmitEditing={handleQuickTextMealParse}
+                      returnKeyType="done"
+                      placeholder="Quick text: 2 eggs and 1 bowl oats"
+                      placeholderTextColor={palette.muted}
+                      style={{
+                        flex: 1,
+                        backgroundColor: palette.card,
+                        color: palette.text,
+                        borderRadius: 7,
+                        paddingHorizontal: 10,
+                        paddingVertical: 7,
+                        fontSize: 12.5,
+                      }}
+                    />
+                    <Pressable
+                      onPress={handleQuickTextMealParse}
+                      style={{
+                        backgroundColor: palette.ink,
+                        paddingHorizontal: 12,
+                        justifyContent: "center",
+                        borderRadius: 7,
+                      }}
+                    >
+                      <Text style={{ color: palette.inkText, fontSize: 12, fontWeight: "700" }}>
+                        Parse
+                      </Text>
+                    </Pressable>
+                  </View>
+
                   {/* Kitchen Bowl / Grams Selector */}
                   <ScrollView
                     horizontal
@@ -2067,7 +3451,6 @@ function CutBulkMobileScreen() {
                     </Pressable>
                   </ScrollView>
 
-                  {/* Portion Control for Grams vs Selected Kitchen Bowl */}
                   {activeUtensil ? (
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                       <Text style={{ color: palette.muted, fontSize: 11.5 }}>Fill:</Text>
@@ -2164,7 +3547,7 @@ function CutBulkMobileScreen() {
                           flexDirection: "row",
                           justifyContent: "space-between",
                           alignItems: "center",
-                          paddingVertical: 5,
+                          paddingVertical: 6,
                           gap: 8,
                         }}
                       >
@@ -2205,7 +3588,7 @@ function CutBulkMobileScreen() {
                           flexDirection: "row",
                           justifyContent: "space-between",
                           alignItems: "center",
-                          paddingVertical: 5,
+                          paddingVertical: 6,
                           gap: 8,
                         }}
                       >
@@ -2288,6 +3671,41 @@ function CutBulkMobileScreen() {
                       />
                     ))}
                   </View>
+
+                  {customMealAtwater.atwaterKcal > 0 &&
+                    (!customMealKcal.trim() || customMealAtwater.hasMacroMismatch) && (
+                      <Pressable
+                        onPress={() =>
+                          setCustomMealKcal(String(customMealAtwater.atwaterKcal))
+                        }
+                        style={{
+                          alignSelf: "flex-start",
+                          backgroundColor: customMealAtwater.hasMacroMismatch
+                            ? palette.motivateBg
+                            : palette.card,
+                          borderWidth: 1,
+                          borderColor: customMealAtwater.hasMacroMismatch
+                            ? palette.motivateBorder
+                            : palette.border,
+                          paddingHorizontal: 9,
+                          paddingVertical: 4,
+                          borderRadius: 6,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: customMealAtwater.hasMacroMismatch
+                              ? palette.motivateAccent
+                              : palette.sub,
+                            fontSize: 11.5,
+                            fontWeight: "600",
+                          }}
+                        >
+                          Macros ≈ {customMealAtwater.atwaterKcal} kcal · Use
+                        </Text>
+                      </Pressable>
+                    )}
+
                   <Pressable
                     onPress={handleAddCustomMeal}
                     style={{
@@ -2304,96 +3722,104 @@ function CutBulkMobileScreen() {
                 </View>
               )}
 
-              {todayMeals.length === 0 ? (
+              {activeDateMeals.length === 0 ? (
                 <Text style={{ color: palette.muted, fontSize: 13 }}>
-                  No meals logged today.
+                  No meals logged for {formatDateStepperLabel(selectedDateOffset, activeDateKey).toLowerCase()}.
                 </Text>
               ) : (
-                todayMeals.map((meal) => (
-                  <View
-                    key={meal.id}
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      paddingVertical: 6,
-                      borderTopWidth: 1,
-                      borderTopColor: palette.border,
-                      gap: 8,
-                    }}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text
-                        numberOfLines={1}
-                        style={{ color: palette.text, fontSize: 13.5, fontWeight: "600" }}
-                      >
-                        {meal.items.map((i) => i.name).join(" + ")}
-                      </Text>
-                      <Text
-                        style={{
-                          color: palette.muted,
-                          fontSize: 12,
-                          fontVariant: ["tabular-nums"],
-                        }}
-                      >
-                        {Math.round(meal.totalNutrients.calories)} kcal ·{" "}
-                        {Math.round(meal.totalNutrients.proteinG)}g P ·{" "}
-                        {Math.round(meal.totalNutrients.carbsG)}g C ·{" "}
-                        {Math.round(meal.totalNutrients.fatG)}g F
-                      </Text>
+                activeDateMeals.map((meal) => {
+                  const slotLabel =
+                    MEAL_SLOT_OPTIONS.find((s) => s.key === meal.mealSlot)?.label ??
+                    meal.mealSlot.replace(/_/g, " ");
+                  return (
+                    <View
+                      key={meal.id}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        paddingVertical: 7,
+                        borderTopWidth: 1,
+                        borderTopColor: palette.border,
+                        gap: 8,
+                      }}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          numberOfLines={2}
+                          style={{ color: palette.text, fontSize: 13.5, fontWeight: "600" }}
+                        >
+                          {meal.items.map((i) => i.name).join(" + ")}
+                        </Text>
+                        <Text
+                          style={{
+                            color: palette.muted,
+                            fontSize: 12,
+                            fontVariant: ["tabular-nums"],
+                          }}
+                        >
+                          {slotLabel} · {Math.round(meal.totalNutrients.calories)} kcal ·{" "}
+                          {Math.round(meal.totalNutrients.proteinG)}g P ·{" "}
+                          {Math.round(meal.totalNutrients.carbsG)}g C ·{" "}
+                          {Math.round(meal.totalNutrients.fatG)}g F
+                        </Text>
+                      </View>
+                      <View style={{ flexDirection: "row", gap: 5 }}>
+                        <Pressable
+                          hitSlop={6}
+                          onPress={() => handleScaleMeal(meal.id, 0.8)}
+                          style={{
+                            width: 34,
+                            height: 34,
+                            borderRadius: 7,
+                            backgroundColor: palette.subtle,
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <Text style={{ color: palette.sub, fontWeight: "700" }}>−</Text>
+                        </Pressable>
+                        <Pressable
+                          hitSlop={6}
+                          onPress={() => handleScaleMeal(meal.id, 1.25)}
+                          style={{
+                            width: 34,
+                            height: 34,
+                            borderRadius: 7,
+                            backgroundColor: palette.subtle,
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <Text style={{ color: palette.sub, fontWeight: "700" }}>+</Text>
+                        </Pressable>
+                        <Pressable
+                          hitSlop={6}
+                          onPress={() =>
+                            commitState((prev) => ({
+                              ...prev,
+                              mealLogs: prev.mealLogs.filter((m) => m.id !== meal.id),
+                            }))
+                          }
+                          style={{
+                            width: 34,
+                            height: 34,
+                            borderRadius: 7,
+                            backgroundColor: palette.subtle,
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <Text style={{ color: palette.sub, fontSize: 12 }}>✕</Text>
+                        </Pressable>
+                      </View>
                     </View>
-                    <View style={{ flexDirection: "row", gap: 4 }}>
-                      <Pressable
-                        onPress={() => handleScaleMeal(meal.id, 0.8)}
-                        style={{
-                          width: 26,
-                          height: 26,
-                          borderRadius: 6,
-                          backgroundColor: palette.subtle,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <Text style={{ color: palette.sub, fontWeight: "700" }}>−</Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => handleScaleMeal(meal.id, 1.25)}
-                        style={{
-                          width: 26,
-                          height: 26,
-                          borderRadius: 6,
-                          backgroundColor: palette.subtle,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <Text style={{ color: palette.sub, fontWeight: "700" }}>+</Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() =>
-                          commitState((prev) => ({
-                            ...prev,
-                            mealLogs: prev.mealLogs.filter((m) => m.id !== meal.id),
-                          }))
-                        }
-                        style={{
-                          width: 26,
-                          height: 26,
-                          borderRadius: 6,
-                          backgroundColor: palette.subtle,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <Text style={{ color: palette.sub, fontSize: 11 }}>✕</Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                ))
+                  );
+                })
               )}
             </View>
 
-            {/* 4. Activity & Burn Card */}
+            {/* 4. Activity & Burn Card (Synced Hevy Workouts + Distance km + 34x34 targets) */}
             <View
               style={{
                 backgroundColor: palette.card,
@@ -2415,7 +3841,7 @@ function CutBulkMobileScreen() {
                   <Text style={{ color: palette.text, fontSize: 15, fontWeight: "700" }}>
                     Activity & Burn
                   </Text>
-                  {ledger.extraActivityBurnKcal > 0 && (
+                  {ledger.hevyLiftBurnKcal + ledger.extraActivityBurnKcal > 0 && (
                     <Text
                       style={{
                         color: palette.muted,
@@ -2424,19 +3850,21 @@ function CutBulkMobileScreen() {
                         fontVariant: ["tabular-nums"],
                       }}
                     >
-                      +{Math.round(ledger.extraActivityBurnKcal)} kcal
+                      +{Math.round(ledger.hevyLiftBurnKcal + ledger.extraActivityBurnKcal)} kcal
                     </Text>
                   )}
                 </View>
 
                 <Pressable
+                  testID="btn-add-activity"
+                  hitSlop={6}
                   onPress={() => setShowActivityComposer((v) => !v)}
                   style={{
                     borderWidth: 1,
                     borderColor: showActivityComposer ? palette.ink : palette.border,
                     backgroundColor: showActivityComposer ? palette.ink : palette.card,
-                    paddingHorizontal: 10,
-                    paddingVertical: 5,
+                    paddingHorizontal: 11,
+                    paddingVertical: 6,
                     borderRadius: 7,
                   }}
                 >
@@ -2539,16 +3967,37 @@ function CutBulkMobileScreen() {
                           backgroundColor: palette.card,
                           color: palette.text,
                           borderRadius: 7,
-                          paddingHorizontal: 10,
+                          paddingHorizontal: 9,
                           paddingVertical: 6,
                           fontSize: 13,
                         }}
                       />
                     </View>
 
+                    {supportsDistanceKm && (
+                      <View style={{ width: 68, gap: 3 }}>
+                        <Text style={{ color: palette.muted, fontSize: 11 }}>km (opt)</Text>
+                        <TextInput
+                          value={actDistanceKm}
+                          onChangeText={setActDistanceKm}
+                          keyboardType="decimal-pad"
+                          placeholder="5.0"
+                          placeholderTextColor={palette.muted}
+                          style={{
+                            backgroundColor: palette.card,
+                            color: palette.text,
+                            borderRadius: 7,
+                            paddingHorizontal: 8,
+                            paddingVertical: 6,
+                            fontSize: 13,
+                          }}
+                        />
+                      </View>
+                    )}
+
                     <View style={{ flex: 1, gap: 3 }}>
                       <Text style={{ color: palette.muted, fontSize: 11 }}>
-                        Burn kcal (est. {estimatedActivityKcal})
+                        kcal (~{estimatedActivityKcal})
                       </Text>
                       <TextInput
                         value={actKcalOverride}
@@ -2560,7 +4009,7 @@ function CutBulkMobileScreen() {
                           backgroundColor: palette.card,
                           color: palette.text,
                           borderRadius: 7,
-                          paddingHorizontal: 10,
+                          paddingHorizontal: 9,
                           paddingVertical: 6,
                           fontSize: 13,
                         }}
@@ -2568,6 +4017,7 @@ function CutBulkMobileScreen() {
                     </View>
 
                     <Pressable
+                      testID="btn-submit-activity"
                       onPress={handleAddActivity}
                       style={{
                         alignSelf: "flex-end",
@@ -2585,14 +4035,15 @@ function CutBulkMobileScreen() {
                 </View>
               )}
 
-              {todayActivities.length === 0 ? (
-                <Text style={{ color: palette.muted, fontSize: 13 }}>
-                  No extra cardio or sports logged today.
-                </Text>
-              ) : (
-                todayActivities.map((act) => (
+              {/* Synced Hevy Workouts on activeDateKey */}
+              {activeDateHevyWorkouts.map((wk) => {
+                const workingSets = wk.exercises.reduce(
+                  (s, ex) => s + ex.sets.filter((st) => st.type !== "warmup").length,
+                  0
+                );
+                return (
                   <View
-                    key={act.id}
+                    key={wk.id}
                     style={{
                       flexDirection: "row",
                       alignItems: "center",
@@ -2602,9 +4053,51 @@ function CutBulkMobileScreen() {
                       borderTopColor: palette.border,
                     }}
                   >
+                    <View style={{ flex: 1, gap: 1 }}>
+                      <Text style={{ color: palette.text, fontSize: 13.5, fontWeight: "600" }}>
+                        {wk.title}
+                      </Text>
+                      <Text style={{ color: palette.hevyLink, fontSize: 11.5, fontWeight: "600" }}>
+                        Hevy · {wk.exercises.length} movements · {workingSets} sets
+                      </Text>
+                    </View>
+                    {activeDateHevyWorkouts.length === 1 && ledger.hevyLiftBurnKcal > 0 && (
+                      <Text
+                        style={{
+                          color: palette.text,
+                          fontSize: 13,
+                          fontWeight: "600",
+                          fontVariant: ["tabular-nums"],
+                        }}
+                      >
+                        +{Math.round(ledger.hevyLiftBurnKcal)} kcal
+                      </Text>
+                    )}
+                  </View>
+                );
+              })}
+
+              {activeDateHevyWorkouts.length === 0 && activeDateActivities.length === 0 ? (
+                <Text style={{ color: palette.muted, fontSize: 13 }}>
+                  No workouts or extra cardio logged.
+                </Text>
+              ) : (
+                activeDateActivities.map((act) => (
+                  <View
+                    key={act.id}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      paddingVertical: 7,
+                      borderTopWidth: 1,
+                      borderTopColor: palette.border,
+                    }}
+                  >
                     <View style={{ flex: 1 }}>
                       <Text style={{ color: palette.text, fontSize: 13.5, fontWeight: "600" }}>
                         {act.title} · {act.durationMinutes}m
+                        {act.distanceKm ? ` · ${act.distanceKm} km` : ""}
                       </Text>
                       <Text style={{ color: palette.muted, fontSize: 11.5 }}>
                         {act.intensity.charAt(0).toUpperCase() + act.intensity.slice(1)} intensity
@@ -2622,6 +4115,7 @@ function CutBulkMobileScreen() {
                         +{Math.round(act.caloriesBurned)} kcal
                       </Text>
                       <Pressable
+                        hitSlop={6}
                         onPress={() =>
                           commitState((prev) => ({
                             ...prev,
@@ -2631,15 +4125,15 @@ function CutBulkMobileScreen() {
                           }))
                         }
                         style={{
-                          width: 26,
-                          height: 26,
-                          borderRadius: 6,
+                          width: 34,
+                          height: 34,
+                          borderRadius: 7,
                           backgroundColor: palette.subtle,
                           alignItems: "center",
                           justifyContent: "center",
                         }}
                       >
-                        <Text style={{ color: palette.sub, fontSize: 11 }}>✕</Text>
+                        <Text style={{ color: palette.sub, fontSize: 12 }}>✕</Text>
                       </Pressable>
                     </View>
                   </View>
@@ -2649,7 +4143,7 @@ function CutBulkMobileScreen() {
           </>
         ) : (
           <>
-            {/* TAB 2 — ROUTINE: Suggested Daily/Weekly Routine + Saved Routines */}
+            {/* TAB 2 — ROUTINE: Suggested Daily/Weekly Routine + Saved + Two-Way Hevy Push */}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -2773,7 +4267,14 @@ function CutBulkMobileScreen() {
                       ? activeSavedRoutine.title
                       : suggestedRoutine.sessionTitle}
                   </Text>
-                  <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      gap: 6,
+                    }}
+                  >
                     <View
                       style={{
                         backgroundColor: palette.subtle,
@@ -2786,7 +4287,9 @@ function CutBulkMobileScreen() {
                     >
                       <Text style={{ color: palette.sub, fontSize: 11, fontWeight: "600" }}>
                         {routineSource === "saved"
-                          ? "Saved Routine"
+                          ? activeSavedRoutine?.id.startsWith("rt_")
+                            ? "Saved Routine"
+                            : "Hevy Routine"
                           : suggestedRoutine.adaptationTag}
                       </Text>
                     </View>
@@ -2797,26 +4300,49 @@ function CutBulkMobileScreen() {
                         fontVariant: ["tabular-nums"],
                       }}
                     >
-                      {totalWorkingSets} sets · ~{suggestedRoutine.estimatedMinutes}m
+                      {totalWorkingSets} sets · ~{liveMinutes}m
                     </Text>
                   </View>
                 </View>
 
-                <Pressable
-                  onPress={() => setShowAddExercise((v) => !v)}
-                  style={{
-                    borderWidth: 1,
-                    borderColor: palette.border,
-                    backgroundColor: palette.card,
-                    paddingHorizontal: 10,
-                    paddingVertical: 5,
-                    borderRadius: 7,
-                  }}
-                >
-                  <Text style={{ color: palette.text, fontSize: 12, fontWeight: "600" }}>
-                    + Movement
-                  </Text>
-                </Pressable>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  {routineSource === "suggested" &&
+                    Boolean(editedDayRows[selectedDayOffset]) && (
+                      <Pressable
+                        hitSlop={6}
+                        onPress={handleResetEditedDayRoutine}
+                        style={{
+                          borderWidth: 1,
+                          borderColor: palette.border,
+                          backgroundColor: palette.subtle,
+                          paddingHorizontal: 9,
+                          paddingVertical: 5,
+                          borderRadius: 7,
+                        }}
+                      >
+                        <Text style={{ color: palette.sub, fontSize: 12, fontWeight: "600" }}>
+                          Reset
+                        </Text>
+                      </Pressable>
+                    )}
+
+                  <Pressable
+                    hitSlop={6}
+                    onPress={() => setShowAddExercise((v) => !v)}
+                    style={{
+                      borderWidth: 1,
+                      borderColor: palette.border,
+                      backgroundColor: palette.card,
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: 7,
+                    }}
+                  >
+                    <Text style={{ color: palette.text, fontSize: 12, fontWeight: "600" }}>
+                      + Movement
+                    </Text>
+                  </Pressable>
+                </View>
               </View>
 
               {showAddExercise && (
@@ -2863,13 +4389,13 @@ function CutBulkMobileScreen() {
                       style={{
                         flexDirection: "row",
                         justifyContent: "space-between",
-                        paddingVertical: 5,
+                        paddingVertical: 6,
                       }}
                     >
                       <Text style={{ color: palette.text, fontSize: 13, fontWeight: "500" }}>
                         {tpl.title}
                       </Text>
-                      <Text style={{ color: palette.text, fontSize: 13, fontWeight: "700" }}>
+                      <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>
                         +
                       </Text>
                     </Pressable>
@@ -2877,188 +4403,307 @@ function CutBulkMobileScreen() {
                 </View>
               )}
 
-              {displayedExercises.map((ex, idx) => {
-                const eqKind = detectEquipment(ex.title);
-                return (
-                  <View
-                    key={`${ex.templateId}_${idx}`}
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 10,
-                      paddingVertical: 7,
-                      borderBottomWidth: idx === displayedExercises.length - 1 ? 0 : 1,
-                      borderBottomColor: palette.border,
-                    }}
-                  >
+              {displayedExercises.length === 0 ? (
+                <Text style={{ color: palette.muted, fontSize: 13, paddingVertical: 6 }}>
+                  No movements in this session. Tap + Movement or Reset.
+                </Text>
+              ) : (
+                displayedExercises.map((ex, idx) => {
+                  const eqKind = detectEquipment(ex.title);
+                  return (
                     <View
+                      key={`${ex.templateId}_${idx}`}
                       style={{
-                        width: 36,
-                        height: 36,
-                        borderRadius: 8,
-                        backgroundColor: palette.tile,
-                        borderWidth: 1,
-                        borderColor: palette.border,
-                        alignItems: "center",
-                        justifyContent: "center",
+                        paddingVertical: 9,
+                        borderBottomWidth: idx === displayedExercises.length - 1 ? 0 : 1,
+                        borderBottomColor: palette.border,
+                        gap: 8,
                       }}
                     >
-                      <EquipmentGlyphNative kind={eqKind} color={palette.sub} size={17} />
-                    </View>
+                      {/* Top Row: Monochrome Equipment Glyph + Full Readable Exercise Title */}
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                        <View
+                          style={{
+                            width: 36,
+                            height: 36,
+                            borderRadius: 8,
+                            backgroundColor: palette.tile,
+                            borderWidth: 1,
+                            borderColor: palette.border,
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <EquipmentGlyphNative kind={eqKind} color={palette.sub} size={17} />
+                        </View>
 
-                    <View style={{ flex: 1 }}>
-                      <Text
-                        numberOfLines={1}
-                        style={{ color: palette.text, fontSize: 14, fontWeight: "600" }}
-                      >
-                        {ex.title}
-                      </Text>
+                        <View style={{ flex: 1 }}>
+                          <Text
+                            numberOfLines={2}
+                            style={{
+                              color: palette.text,
+                              fontSize: 14,
+                              fontWeight: "600",
+                              lineHeight: 19,
+                            }}
+                          >
+                            {ex.title}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {/* Bottom Row: Visual Set Pips + 34x34 Touch Targets [-][+][Swap][Remove] */}
                       <View
                         style={{
                           flexDirection: "row",
                           alignItems: "center",
-                          gap: 6,
-                          marginTop: 2,
+                          justifyContent: "space-between",
+                          paddingLeft: 46,
                         }}
                       >
-                        <View style={{ flexDirection: "row", gap: 3 }}>
-                          {Array.from({ length: ex.sets }).map((_, pi) => (
-                            <View
-                              key={pi}
-                              style={{
-                                width: 6,
-                                height: 6,
-                                borderRadius: 2,
-                                backgroundColor:
-                                  phase === "lean_bulk"
-                                    ? palette.bulkAccent
-                                    : palette.cutAccent,
-                              }}
-                            />
-                          ))}
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                          <View style={{ flexDirection: "row", gap: 3 }}>
+                            {Array.from({ length: ex.sets }).map((_, pi) => (
+                              <View
+                                key={pi}
+                                style={{
+                                  width: 6,
+                                  height: 6,
+                                  borderRadius: 2,
+                                  backgroundColor:
+                                    phase === "lean_bulk"
+                                      ? palette.bulkAccent
+                                      : palette.cutAccent,
+                                }}
+                              />
+                            ))}
+                          </View>
+                          <Text
+                            style={{
+                              color: palette.muted,
+                              fontSize: 12.5,
+                              fontWeight: "600",
+                              fontVariant: ["tabular-nums"],
+                            }}
+                          >
+                            {ex.sets} × {ex.repStart}–{ex.repEnd}
+                          </Text>
                         </View>
-                        <Text
-                          style={{
-                            color: palette.muted,
-                            fontSize: 12,
-                            fontVariant: ["tabular-nums"],
-                          }}
-                        >
-                          {ex.sets} × {ex.repStart}–{ex.repEnd}
-                        </Text>
+
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                          <Pressable
+                            hitSlop={6}
+                            onPress={() =>
+                              updateRoutineExercises((rows) =>
+                                rows.map((r, i) =>
+                                  i === idx ? { ...r, sets: Math.max(1, r.sets - 1) } : r
+                                )
+                              )
+                            }
+                            style={{
+                              width: 34,
+                              height: 34,
+                              borderRadius: 7,
+                              borderWidth: 1,
+                              borderColor: palette.border,
+                              backgroundColor: palette.subtle,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <Text style={{ color: palette.sub, fontWeight: "700", fontSize: 15 }}>
+                              −
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            hitSlop={6}
+                            onPress={() =>
+                              updateRoutineExercises((rows) =>
+                                rows.map((r, i) =>
+                                  i === idx ? { ...r, sets: Math.min(6, r.sets + 1) } : r
+                                )
+                              )
+                            }
+                            style={{
+                              width: 34,
+                              height: 34,
+                              borderRadius: 7,
+                              borderWidth: 1,
+                              borderColor: palette.border,
+                              backgroundColor: palette.subtle,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <Text style={{ color: palette.sub, fontWeight: "700", fontSize: 15 }}>
+                              +
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            hitSlop={6}
+                            onPress={() => handleSwapExercise(idx)}
+                            style={{
+                              width: 34,
+                              height: 34,
+                              borderRadius: 7,
+                              borderWidth: 1,
+                              borderColor: palette.border,
+                              backgroundColor: palette.subtle,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <Text style={{ color: palette.sub, fontSize: 13 }}>⇄</Text>
+                          </Pressable>
+                          <Pressable
+                            hitSlop={6}
+                            onPress={() =>
+                              updateRoutineExercises((rows) => rows.filter((_, i) => i !== idx))
+                            }
+                            style={{
+                              width: 34,
+                              height: 34,
+                              borderRadius: 7,
+                              borderWidth: 1,
+                              borderColor: palette.border,
+                              backgroundColor: palette.subtle,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <Text style={{ color: palette.sub, fontSize: 12 }}>✕</Text>
+                          </Pressable>
+                        </View>
                       </View>
                     </View>
+                  );
+                })
+              )}
 
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                      <Pressable
-                        onPress={() =>
-                          updateRoutineExercises((rows) =>
-                            rows.map((r, i) =>
-                              i === idx ? { ...r, sets: Math.max(1, r.sets - 1) } : r
-                            )
-                          )
-                        }
-                        style={{
-                          width: 26,
-                          height: 26,
-                          borderRadius: 6,
-                          borderWidth: 1,
-                          borderColor: palette.border,
-                          backgroundColor: palette.subtle,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <Text style={{ color: palette.sub, fontWeight: "700" }}>−</Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() =>
-                          updateRoutineExercises((rows) =>
-                            rows.map((r, i) =>
-                              i === idx ? { ...r, sets: Math.min(6, r.sets + 1) } : r
-                            )
-                          )
-                        }
-                        style={{
-                          width: 26,
-                          height: 26,
-                          borderRadius: 6,
-                          borderWidth: 1,
-                          borderColor: palette.border,
-                          backgroundColor: palette.subtle,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <Text style={{ color: palette.sub, fontWeight: "700" }}>+</Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => handleSwapExercise(idx)}
-                        style={{
-                          width: 26,
-                          height: 26,
-                          borderRadius: 6,
-                          borderWidth: 1,
-                          borderColor: palette.border,
-                          backgroundColor: palette.subtle,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <Text style={{ color: palette.sub, fontSize: 12 }}>⇄</Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() =>
-                          updateRoutineExercises((rows) => rows.filter((_, i) => i !== idx))
-                        }
-                        style={{
-                          width: 26,
-                          height: 26,
-                          borderRadius: 6,
-                          borderWidth: 1,
-                          borderColor: palette.border,
-                          backgroundColor: palette.subtle,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <Text style={{ color: palette.sub, fontSize: 11 }}>✕</Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                );
-              })}
-
-              {routineSource === "suggested" ? (
-                <Pressable
-                  onPress={handleSaveRoutine}
+              {/* Free Hevy 4-Routine Cap Inline Replacement Picker */}
+              {pendingReplaceRoutines.length > 0 && (
+                <View
                   style={{
-                    marginTop: 4,
-                    backgroundColor: palette.ink,
-                    paddingVertical: 12,
+                    backgroundColor: palette.motivateBg,
+                    borderWidth: 1,
+                    borderColor: palette.motivateBorder,
                     borderRadius: 9,
-                    alignItems: "center",
+                    padding: 10,
+                    gap: 6,
                   }}
                 >
-                  <Text style={{ color: palette.inkText, fontSize: 14, fontWeight: "700" }}>
-                    Save Routine
+                  <Text
+                    style={{
+                      color: palette.motivateAccent,
+                      fontSize: 12,
+                      fontWeight: "700",
+                    }}
+                  >
+                    Free Hevy 4-routine limit — tap a routine to replace in-place:
                   </Text>
-                </Pressable>
+                  {pendingReplaceRoutines.map((er) => (
+                    <Pressable
+                      key={er.id}
+                      onPress={() => void handlePushRoutineToHevy(er.id)}
+                      style={{
+                        backgroundColor: palette.card,
+                        borderWidth: 1,
+                        borderColor: palette.border,
+                        borderRadius: 7,
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        flexDirection: "row",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                      }}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={{ color: palette.text, fontSize: 13, fontWeight: "600", flex: 1 }}
+                      >
+                        {er.title}
+                      </Text>
+                      <Text style={{ color: palette.hevyLink, fontSize: 12, fontWeight: "700" }}>
+                        Replace →
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+
+              {routineSource === "suggested" ? (
+                <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
+                  <Pressable
+                    testID="btn-save-routine"
+                    disabled={displayedExercises.length === 0}
+                    onPress={handleSaveRoutine}
+                    style={{
+                      flex: 1,
+                      backgroundColor: palette.ink,
+                      paddingVertical: 12,
+                      borderRadius: 9,
+                      alignItems: "center",
+                      opacity: displayedExercises.length === 0 ? 0.45 : 1,
+                    }}
+                  >
+                    <Text style={{ color: palette.inkText, fontSize: 14, fontWeight: "700" }}>
+                      Save Routine
+                    </Text>
+                  </Pressable>
+
+                  {isHevyConnected && (
+                    <Pressable
+                      disabled={displayedExercises.length === 0 || isPushingRoutine}
+                      onPress={() => void handlePushRoutineToHevy()}
+                      style={{
+                        flex: 1,
+                        backgroundColor: palette.hevyLink,
+                        paddingVertical: 12,
+                        borderRadius: 9,
+                        alignItems: "center",
+                        opacity:
+                          displayedExercises.length === 0 || isPushingRoutine ? 0.45 : 1,
+                      }}
+                    >
+                      <Text style={{ color: "#FFFFFF", fontSize: 14, fontWeight: "700" }}>
+                        {isPushingRoutine ? "Syncing..." : "Sync to Hevy"}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
               ) : (
                 activeSavedRoutine && (
                   <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
                     <Pressable
-                      onPress={handleSaveRoutine}
+                      testID="btn-save-routine"
+                      disabled={displayedExercises.length === 0}
+                      onPress={
+                        isHevyConnected
+                          ? () => void handlePushRoutineToHevy()
+                          : handleSaveRoutine
+                      }
                       style={{
                         flex: 1,
-                        backgroundColor: palette.ink,
+                        backgroundColor: isHevyConnected ? palette.hevyLink : palette.ink,
                         paddingVertical: 11,
                         borderRadius: 9,
                         alignItems: "center",
+                        opacity:
+                          displayedExercises.length === 0 || isPushingRoutine ? 0.45 : 1,
                       }}
                     >
-                      <Text style={{ color: palette.inkText, fontSize: 13.5, fontWeight: "700" }}>
-                        Save Copy
+                      <Text
+                        style={{
+                          color: isHevyConnected ? "#FFFFFF" : palette.inkText,
+                          fontSize: 13.5,
+                          fontWeight: "700",
+                        }}
+                      >
+                        {isHevyConnected
+                          ? isPushingRoutine
+                            ? "Syncing..."
+                            : "Sync to Hevy"
+                          : "Save Copy"}
                       </Text>
                     </Pressable>
                     <Pressable
@@ -3089,19 +4734,46 @@ function CutBulkMobileScreen() {
                   </View>
                 )
               )}
+
+              {/* Non-Hevy Offline Session Burn Credit Button */}
+              {!isHevyConnected && displayedExercises.length > 0 && (
+                <Pressable
+                  onPress={handleLogOfflineSessionBurn}
+                  style={{
+                    borderWidth: 1,
+                    borderColor: palette.border,
+                    backgroundColor: palette.subtle,
+                    paddingVertical: 9,
+                    borderRadius: 8,
+                    alignItems: "center",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: palette.text,
+                      fontSize: 12.5,
+                      fontWeight: "600",
+                      fontVariant: ["tabular-nums"],
+                    }}
+                  >
+                    Log Session Burn (+~{Math.round(liveMinutes * 5.2)} kcal)
+                  </Text>
+                </Pressable>
+              )}
             </View>
           </>
         )}
       </ScrollView>
 
-      {/* Settings Modal (`Goal` | `Kitchen` | `Hevy` tabs) */}
+      {/* Settings Modal (`Goal` | `Kitchen` | `Hevy` tabs) wrapped in KeyboardAvoidingView */}
       <Modal
         visible={showSettingsModal}
         transparent
         animationType="slide"
         onRequestClose={() => setShowSettingsModal(false)}
       >
-        <View
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
           style={{
             flex: 1,
             backgroundColor: "rgba(10,10,12,0.48)",
@@ -3110,7 +4782,7 @@ function CutBulkMobileScreen() {
         >
           <View
             style={{
-              maxHeight: "86%",
+              maxHeight: "88%",
               backgroundColor: palette.card,
               borderTopLeftRadius: 18,
               borderTopRightRadius: 18,
@@ -3131,11 +4803,12 @@ function CutBulkMobileScreen() {
                 Settings
               </Text>
               <Pressable
+                hitSlop={6}
                 onPress={() => setShowSettingsModal(false)}
                 style={{
-                  width: 30,
-                  height: 30,
-                  borderRadius: 7,
+                  width: 34,
+                  height: 34,
+                  borderRadius: 8,
                   backgroundColor: palette.subtle,
                   alignItems: "center",
                   justifyContent: "center",
@@ -3157,15 +4830,16 @@ function CutBulkMobileScreen() {
             >
               {(
                 [
-                  ["goal", "Goal"],
-                  ["kitchen", "Kitchen"],
-                  ["hevy", "Hevy"],
+                  ["goal", "Goal", "settings-tab-goal"],
+                  ["kitchen", "Kitchen", "settings-tab-kitchen"],
+                  ["hevy", "Hevy", "settings-tab-hevy"],
                 ] as const
-              ).map(([tabKey, label]) => {
+              ).map(([tabKey, label, tid]) => {
                 const active = settingsTab === tabKey;
                 return (
                   <Pressable
                     key={tabKey}
+                    testID={tid}
                     onPress={() => setSettingsTab(tabKey)}
                     style={{
                       flex: 1,
@@ -3191,18 +4865,65 @@ function CutBulkMobileScreen() {
 
             <ScrollView
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ gap: 12, paddingBottom: 8 }}
+              contentContainerStyle={{ gap: 12, paddingBottom: 14 }}
             >
               {settingsTab === "goal" ? (
                 <>
+                  {/* 1-Row Current Weight Check-In (does NOT overwrite Start Weight) */}
+                  <View
+                    style={{
+                      backgroundColor: palette.subtle,
+                      borderRadius: 10,
+                      padding: 10,
+                      gap: 6,
+                    }}
+                  >
+                    <Text style={{ color: palette.text, fontSize: 12.5, fontWeight: "700" }}>
+                      Current Weight Check-In ({unit})
+                    </Text>
+                    <View style={{ flexDirection: "row", gap: 8 }}>
+                      <TextInput
+                        value={checkInWeightInput}
+                        onChangeText={setCheckInWeightInput}
+                        keyboardType="decimal-pad"
+                        placeholder={formatWeightNumber(ledger.currentWeightKg, unit)}
+                        placeholderTextColor={palette.muted}
+                        style={{
+                          flex: 1,
+                          backgroundColor: palette.card,
+                          color: palette.text,
+                          borderRadius: 8,
+                          paddingHorizontal: 10,
+                          paddingVertical: 8,
+                          fontSize: 14,
+                          fontWeight: "600",
+                        }}
+                      />
+                      <Pressable
+                        testID="btn-weight-checkin"
+                        onPress={handleWeightCheckIn}
+                        style={{
+                          backgroundColor: palette.ink,
+                          paddingHorizontal: 16,
+                          justifyContent: "center",
+                          borderRadius: 8,
+                        }}
+                      >
+                        <Text style={{ color: palette.inkText, fontSize: 13, fontWeight: "700" }}>
+                          Check In
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+
                   <View style={{ flexDirection: "row", gap: 8 }}>
                     <View style={{ flex: 1, gap: 4 }}>
                       <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
-                        Current Weight ({unit})
+                        Start ({unit})
                       </Text>
                       <TextInput
-                        value={stCurrentWeight}
-                        onChangeText={setStCurrentWeight}
+                        value={stStartWeight}
+                        onChangeText={setStStartWeight}
                         keyboardType="decimal-pad"
                         placeholder="80"
                         placeholderTextColor={palette.muted}
@@ -3219,7 +4940,7 @@ function CutBulkMobileScreen() {
 
                     <View style={{ flex: 1, gap: 4 }}>
                       <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
-                        Target Weight ({unit})
+                        Target ({unit})
                       </Text>
                       <TextInput
                         value={stGoalWeight}
@@ -3238,7 +4959,7 @@ function CutBulkMobileScreen() {
                       />
                     </View>
 
-                    <View style={{ width: 82, gap: 4 }}>
+                    <View style={{ width: 78, gap: 4 }}>
                       <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
                         Months
                       </Text>
@@ -3282,25 +5003,145 @@ function CutBulkMobileScreen() {
                       />
                     </View>
 
-                    <View style={{ flex: 1, gap: 4 }}>
-                      <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
-                        Height (cm)
+                    {unit === "lbs" ? (
+                      <>
+                        <View style={{ flex: 1, gap: 4 }}>
+                          <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                            Height (ft)
+                          </Text>
+                          <TextInput
+                            value={stHeightFt}
+                            onChangeText={setStHeightFt}
+                            keyboardType="numeric"
+                            placeholder="5"
+                            placeholderTextColor={palette.muted}
+                            style={{
+                              backgroundColor: palette.subtle,
+                              color: palette.text,
+                              borderRadius: 8,
+                              paddingHorizontal: 10,
+                              paddingVertical: 8,
+                              fontSize: 13.5,
+                            }}
+                          />
+                        </View>
+                        <View style={{ flex: 1, gap: 4 }}>
+                          <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                            Height (in)
+                          </Text>
+                          <TextInput
+                            value={stHeightIn}
+                            onChangeText={setStHeightIn}
+                            keyboardType="numeric"
+                            placeholder="9"
+                            placeholderTextColor={palette.muted}
+                            style={{
+                              backgroundColor: palette.subtle,
+                              color: palette.text,
+                              borderRadius: 8,
+                              paddingHorizontal: 10,
+                              paddingVertical: 8,
+                              fontSize: 13.5,
+                            }}
+                          />
+                        </View>
+                      </>
+                    ) : (
+                      <View style={{ flex: 1.4, gap: 4 }}>
+                        <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                          Height (cm)
+                        </Text>
+                        <TextInput
+                          value={stHeightCm}
+                          onChangeText={setStHeightCm}
+                          keyboardType="numeric"
+                          placeholder="176"
+                          placeholderTextColor={palette.muted}
+                          style={{
+                            backgroundColor: palette.subtle,
+                            color: palette.text,
+                            borderRadius: 8,
+                            paddingHorizontal: 10,
+                            paddingVertical: 8,
+                            fontSize: 13.5,
+                          }}
+                        />
+                      </View>
+                    )}
+                  </View>
+
+                  {/* Sex & Activity Chips in Settings -> Goal */}
+                  <View style={{ gap: 6 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <Text
+                        style={{ color: palette.muted, fontSize: 11, fontWeight: "600", width: 50 }}
+                      >
+                        Sex
                       </Text>
-                      <TextInput
-                        value={stHeightCm}
-                        onChangeText={setStHeightCm}
-                        keyboardType="numeric"
-                        placeholder="176"
-                        placeholderTextColor={palette.muted}
-                        style={{
-                          backgroundColor: palette.subtle,
-                          color: palette.text,
-                          borderRadius: 8,
-                          paddingHorizontal: 10,
-                          paddingVertical: 8,
-                          fontSize: 13.5,
-                        }}
-                      />
+                      {SEX_OPTIONS.map((opt) => {
+                        const active = stSex === opt.key;
+                        return (
+                          <Pressable
+                            key={opt.key}
+                            onPress={() => setStSex(opt.key)}
+                            style={{
+                              flex: 1,
+                              paddingVertical: 6,
+                              borderRadius: 7,
+                              borderWidth: 1,
+                              borderColor: active ? palette.ink : palette.border,
+                              backgroundColor: active ? palette.ink : palette.subtle,
+                              alignItems: "center",
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: active ? palette.inkText : palette.sub,
+                                fontSize: 12,
+                                fontWeight: "600",
+                              }}
+                            >
+                              {opt.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <Text
+                        style={{ color: palette.muted, fontSize: 11, fontWeight: "600", width: 50 }}
+                      >
+                        Activity
+                      </Text>
+                      {DAILY_ACTIVITY_OPTIONS.map((opt) => {
+                        const active = stActivityLevel === opt.key;
+                        return (
+                          <Pressable
+                            key={opt.key}
+                            onPress={() => setStActivityLevel(opt.key)}
+                            style={{
+                              flex: 1,
+                              paddingVertical: 6,
+                              borderRadius: 7,
+                              borderWidth: 1,
+                              borderColor: active ? palette.ink : palette.border,
+                              backgroundColor: active ? palette.ink : palette.subtle,
+                              alignItems: "center",
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: active ? palette.inkText : palette.sub,
+                                fontSize: 11.5,
+                                fontWeight: "600",
+                              }}
+                            >
+                              {opt.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
                     </View>
                   </View>
 
@@ -3542,10 +5383,11 @@ function CutBulkMobileScreen() {
                             {ut.name}
                           </Text>
                           <Text style={{ color: palette.muted, fontSize: 11.5 }}>
-                            {ut.volumeMl} ml · {ut.utensilType.replace("_", " ")}
+                            {ut.volumeMl} ml · {ut.utensilType.replace(/_/g, " ")}
                           </Text>
                         </View>
                         <Pressable
+                          hitSlop={6}
                           onPress={() => {
                             if (selectedUtensilId === ut.id) setSelectedUtensilId(null);
                             commitState((prev) => ({
@@ -3554,21 +5396,21 @@ function CutBulkMobileScreen() {
                             }));
                           }}
                           style={{
-                            width: 26,
-                            height: 26,
-                            borderRadius: 6,
+                            width: 34,
+                            height: 34,
+                            borderRadius: 7,
                             backgroundColor: palette.subtle,
                             alignItems: "center",
                             justifyContent: "center",
                           }}
                         >
-                          <Text style={{ color: palette.sub, fontSize: 11 }}>✕</Text>
+                          <Text style={{ color: palette.sub, fontSize: 12 }}>✕</Text>
                         </Pressable>
                       </View>
                     ))}
                   </View>
 
-                  {/* Custom Foods (appState.brands) */}
+                  {/* Custom Foods (appState.brands) with Atwater Auto-Fill / Validation */}
                   <View style={{ gap: 8, paddingTop: 6 }}>
                     <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>
                       Custom Foods
@@ -3646,11 +5488,45 @@ function CutBulkMobileScreen() {
                         ))}
                       </View>
 
+                      {kitchenBrandAtwater.atwaterKcal > 0 &&
+                        (!newBrandKcal.trim() || kitchenBrandAtwater.hasMacroMismatch) && (
+                          <Pressable
+                            onPress={() =>
+                              setNewBrandKcal(String(kitchenBrandAtwater.atwaterKcal))
+                            }
+                            style={{
+                              alignSelf: "flex-start",
+                              backgroundColor: kitchenBrandAtwater.hasMacroMismatch
+                                ? palette.motivateBg
+                                : palette.card,
+                              borderWidth: 1,
+                              borderColor: kitchenBrandAtwater.hasMacroMismatch
+                                ? palette.motivateBorder
+                                : palette.border,
+                              paddingHorizontal: 9,
+                              paddingVertical: 4,
+                              borderRadius: 6,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: kitchenBrandAtwater.hasMacroMismatch
+                                  ? palette.motivateAccent
+                                  : palette.sub,
+                                fontSize: 11.5,
+                                fontWeight: "600",
+                              }}
+                            >
+                              Macros ≈ {kitchenBrandAtwater.atwaterKcal} kcal · Use
+                            </Text>
+                          </Pressable>
+                        )}
+
                       <Pressable
                         onPress={handleAddKitchenCustomFood}
                         style={{
                           backgroundColor: palette.ink,
-                          paddingVertical: 8,
+                          paddingVertical: 9,
                           borderRadius: 7,
                           alignItems: "center",
                         }}
@@ -3689,6 +5565,7 @@ function CutBulkMobileScreen() {
                             </Text>
                           </View>
                           <Pressable
+                            hitSlop={6}
                             onPress={() =>
                               commitState((prev) => ({
                                 ...prev,
@@ -3696,15 +5573,15 @@ function CutBulkMobileScreen() {
                               }))
                             }
                             style={{
-                              width: 26,
-                              height: 26,
-                              borderRadius: 6,
+                              width: 34,
+                              height: 34,
+                              borderRadius: 7,
                               backgroundColor: palette.subtle,
                               alignItems: "center",
                               justifyContent: "center",
                             }}
                           >
-                            <Text style={{ color: palette.sub, fontSize: 11 }}>✕</Text>
+                            <Text style={{ color: palette.sub, fontSize: 12 }}>✕</Text>
                           </Pressable>
                         </View>
                       );
@@ -3713,7 +5590,7 @@ function CutBulkMobileScreen() {
                 </>
               ) : (
                 <>
-                  {/* Hevy Account, Privacy & Reset Tab */}
+                  {/* Hevy Account Two-Way OAuth, API Key, Sync Now, Disconnect, Privacy & Reset */}
                   <View
                     style={{
                       backgroundColor: palette.subtle,
@@ -3724,30 +5601,135 @@ function CutBulkMobileScreen() {
                   >
                     <View style={{ gap: 2 }}>
                       <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>
-                        Hevy Sync
+                        Hevy Two-Way Sync
                       </Text>
                       <Text style={{ color: palette.sub, fontSize: 12 }}>
-                        {appState.profile.hevyUsername
-                          ? `Connected as @${appState.profile.hevyUsername}`
-                          : "Sync your logged workouts, routines, and body measurements with Hevy."}
+                        {isHevyConnected
+                          ? `Connected${appState.profile.hevyUsername ? ` as @${appState.profile.hevyUsername}` : ""}${
+                              appState.lastHevySyncAt
+                                ? ` · Last sync ${appState.lastHevySyncAt.slice(0, 10)}`
+                                : ""
+                            }`
+                          : "Sync workouts, routines, strength history, and weigh-ins with Hevy."}
                       </Text>
                     </View>
 
-                    <Pressable
-                      onPress={() =>
-                        void Linking.openURL(`${PRODUCTION_WEB_ORIGIN}/api/hevy/oauth/start`)
-                      }
-                      style={{
-                        backgroundColor: palette.hevyLink,
-                        paddingVertical: 10,
-                        borderRadius: 8,
-                        alignItems: "center",
-                      }}
-                    >
-                      <Text style={{ color: "#FFFFFF", fontSize: 13.5, fontWeight: "700" }}>
-                        Connect Hevy
+                    <View style={{ flexDirection: "row", gap: 8 }}>
+                      <Pressable
+                        onPress={openHevyOAuthFlow}
+                        style={{
+                          flex: 1,
+                          backgroundColor: palette.hevyLink,
+                          paddingVertical: 10,
+                          borderRadius: 8,
+                          alignItems: "center",
+                        }}
+                      >
+                        <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "700" }}>
+                          {hevyToken ? "Reconnect OAuth" : "Connect Hevy"}
+                        </Text>
+                      </Pressable>
+
+                      {isHevyConnected && (
+                        <Pressable
+                          disabled={isSyncingHevy}
+                          onPress={() => void handleSyncWithHevy()}
+                          style={{
+                            flex: 1,
+                            backgroundColor: palette.ink,
+                            paddingVertical: 10,
+                            borderRadius: 8,
+                            alignItems: "center",
+                            opacity: isSyncingHevy ? 0.55 : 1,
+                          }}
+                        >
+                          <Text style={{ color: palette.inkText, fontSize: 13, fontWeight: "700" }}>
+                            {isSyncingHevy ? "Syncing..." : "Sync Now"}
+                          </Text>
+                        </Pressable>
+                      )}
+                    </View>
+
+                    {/* Optional Hevy Developer API Key */}
+                    <View style={{ gap: 6, paddingTop: 2 }}>
+                      <Text style={{ color: palette.muted, fontSize: 11.5, fontWeight: "600" }}>
+                        Or Hevy Pro Developer API Key
                       </Text>
-                    </Pressable>
+                      <View style={{ flexDirection: "row", gap: 6 }}>
+                        <TextInput
+                          value={devApiKeyDraft}
+                          onChangeText={setDevApiKeyDraft}
+                          secureTextEntry
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          placeholder="Paste Hevy API key..."
+                          placeholderTextColor={palette.muted}
+                          style={{
+                            flex: 1,
+                            backgroundColor: palette.card,
+                            color: palette.text,
+                            borderRadius: 7,
+                            paddingHorizontal: 10,
+                            paddingVertical: 7,
+                            fontSize: 12.5,
+                          }}
+                        />
+                        <Pressable
+                          onPress={() => {
+                            const key = devApiKeyDraft.trim();
+                            setHevyDevApiKey(key);
+                            persistHevyAuthSnapshot({
+                              hevyToken: hevyToken || undefined,
+                              hevyDevApiKey: key || undefined,
+                              extraTemplates: extraHevyTemplates,
+                              exerciseHistoryById,
+                            });
+                            if (key) {
+                              void handleSyncWithHevy({ devApiKeyOverride: key });
+                            } else {
+                              flashNotice("Cleared API key");
+                            }
+                          }}
+                          style={{
+                            backgroundColor: palette.card,
+                            borderWidth: 1,
+                            borderColor: palette.border,
+                            paddingHorizontal: 12,
+                            justifyContent: "center",
+                            borderRadius: 7,
+                          }}
+                        >
+                          <Text style={{ color: palette.text, fontSize: 12, fontWeight: "700" }}>
+                            Save Key
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+
+                    {isHevyConnected && (
+                      <Pressable
+                        onPress={() => {
+                          setHevyToken("");
+                          setHevyDevApiKey("");
+                          setDevApiKeyDraft("");
+                          persistHevyAuthSnapshot({});
+                          commitState((prev) => ({
+                            ...prev,
+                            profile: {
+                              ...prev.profile,
+                              hevyUsername: undefined,
+                              hevyUserId: undefined,
+                            },
+                          }));
+                          flashNotice("Disconnected Hevy");
+                        }}
+                        style={{ alignSelf: "flex-start", paddingVertical: 2 }}
+                      >
+                        <Text style={{ color: palette.protein, fontSize: 12, fontWeight: "600" }}>
+                          Disconnect Hevy
+                        </Text>
+                      </Pressable>
+                    )}
                   </View>
 
                   <View
@@ -3819,14 +5801,21 @@ function CutBulkMobileScreen() {
 
                     <Pressable
                       onPress={() => {
-                        const fresh = createCleanAppState({ todayDateKey: todayKey });
+                        const fresh = createDefaultMobileState(todayKey);
                         setAppState(fresh);
                         syncDraftFormsFromState(fresh);
                         setEditedDayRows({});
+                        setHevyToken("");
+                        setHevyDevApiKey("");
+                        setDevApiKeyDraft("");
+                        setExtraHevyTemplates([]);
+                        setExerciseHistoryById({});
+                        setSelectedDateOffset(0);
                         void Storage.setItemAsync(
                           MOBILE_STATE_STORAGE_KEY,
                           JSON.stringify(fresh)
                         ).catch(() => {});
+                        persistHevyAuthSnapshot({});
                         setShowSettingsModal(false);
                         flashNotice("Cleared local data");
                       }}
@@ -3840,7 +5829,7 @@ function CutBulkMobileScreen() {
               )}
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Minimal Floating 2-Tab Bottom Dock (`Today` | `Routine`) */}
@@ -3859,14 +5848,15 @@ function CutBulkMobileScreen() {
         }}
       >
         <Pressable
+          testID="tab-today"
           onPress={() => setActiveTab("today")}
           style={{
-            width: 116,
+            width: 118,
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "center",
             gap: 6,
-            paddingVertical: 8,
+            paddingVertical: 9,
             borderRadius: 8,
             backgroundColor: activeTab === "today" ? palette.ink : "transparent",
           }}
@@ -3887,14 +5877,15 @@ function CutBulkMobileScreen() {
         </Pressable>
 
         <Pressable
+          testID="tab-routine"
           onPress={() => setActiveTab("routine")}
           style={{
-            width: 116,
+            width: 118,
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "center",
             gap: 6,
-            paddingVertical: 8,
+            paddingVertical: 9,
             borderRadius: 8,
             backgroundColor: activeTab === "routine" ? palette.ink : "transparent",
           }}
@@ -3914,7 +5905,7 @@ function CutBulkMobileScreen() {
           </Text>
         </Pressable>
       </View>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 

@@ -13,23 +13,23 @@
 | **Phase 6** | 4-Tab Athletic Telemetry PWA & 30-Day Interactive Sample Athlete Demo | `CB-032`..`CB-036` | **DONE** | `100%` |
 | **Phase 7** | Opt-In `800x800` Workout Card, Responsive QA & Production Build | `CB-037`..`CB-039` | **DONE** | `100%` |
 | **Phase 8** | Expo Mobile Companion (`SDK 58`, `API 36`) & Isolated Cloud Run Deploy | `CB-040`..`CB-041` | **LIVE** | `95%` *(Portal URL paste `CB-042` remaining)* |
-| **Phase 9** | Focused 1-CUJ Time-Bound Goal Journey, Energy Ledger & Minimal UX | `CB-043`, `CB-049` | **DONE** | `100%` |
+| **Phase 9** | Focused 1-CUJ Time-Bound Goal Journey & `P0–P2` Multi-Platform Hardening | `CB-043`, `CB-049`, `CB-050` | **DONE** | `100%` |
 
 ---
 
-## 2. Package & App Health Matrix (`56/56` Vitest Tests Passing · `9/9` Typechecks Passing)
+## 2. Package & App Health Matrix (`58/58` Vitest Tests Passing · `9/9` Typechecks Passing)
 
 | Workspace Project | Typecheck | Unit / E2E Tests | Build / Bundle | Isolation / Sanitization |
 |---|---|---|---|---|
 | `@cutbulk/shared` | **PASS** | **PASS** (`6` tests) | Workspace TS | **PASS** (`cb_*`) |
-| `@cutbulk/nutrition-engine` | **PASS** | **PASS** (`4` tests) | Workspace TS | **PASS** (`42` USDA foods) |
+| `@cutbulk/nutrition-engine` | **PASS** | **PASS** (`5` tests) | Workspace TS | **PASS** (`42` USDA foods) |
 | `@cutbulk/habit-engine` | **PASS** | **PASS** (`1` test) | Workspace TS | **PASS** |
 | `@cutbulk/storage` | **PASS** | **PASS** (`2` tests) | Workspace TS | **PASS** (`cutbulk_hevy_*`) |
-| `@cutbulk/phase-engine` | **PASS** | **PASS** (`25` tests) | Workspace TS | **PASS** |
+| `@cutbulk/phase-engine` | **PASS** | **PASS** (`26` tests) | Workspace TS | **PASS** |
 | `@cutbulk/hevy-client` | **PASS** | **PASS** (`12` tests) | Workspace TS | **PASS** (`76` Hevy templates) |
 | `@cutbulk/ai-vision` | **PASS** | **PASS** (`3` tests) | Workspace TS | **PASS** |
 | `@cutbulk/web` (`apps/web` PWA) | **PASS** | **PASS** (`3` unit + live HTTPS E2E) | **PASS** (`21/21` Next.js 15 routes) | **PASS** |
-| `@cutbulk/mobile` (`apps/mobile` Expo) | **PASS** | `20/20` Expo Doctor + `emulator-5554` E2E | **PASS** (`SDK 58.1.5`, `targetSdkVersion 36`, `versionCode 5`) | **PASS** |
+| `@cutbulk/mobile` (`apps/mobile` Expo) | **PASS** | `20/20` Expo Doctor + iOS & Android Simulators E2E | **PASS** (`SDK 58.1.5`, `targetSdkVersion 36`, `versionCode 6`) | **PASS** |
 
 ---
 
@@ -73,3 +73,7 @@
 - Removed main-shell `Cut | Maintain | Bulk` switcher and standalone `Weight` tab across `apps/web` and `apps/mobile` (`versionCode: 5`); bodyweight is captured once in first-run **Goal Onboarding** and synced automatically from Hevy `GET /v1/body_measurements`.
 - Implemented `packages/phase-engine/src/journeyCoach.ts` + `journeyCoach.test.ts` (`12` new scenario tests; `56/56` monorepo tests passing): Katch-McArdle / Mifflin-St Jeor BMR + scale-calibrated NEAT, non-double-counted Hevy lift burn + Compendium net-MET / Margaria running extra activity burn, Shoutout & Motivation rule engine, and 48-hour muscle-freshness + calorie-adapted daily/weekly routine recommendations.
 - Added calibrated **Kitchen Bowl (`ml` / fill fraction)** & **Custom Food** onboarding/logging plus `+ Log` Extra Activity (`Run`, `Walk`, `Cycle`, `Swim`, `HIIT`, `Sports`) across Web PWA and Native Mobile.
+
+### `2026-12-25` — Session 8: Deep Multi-Platform Stress Testing (PWA, iOS Simulator, Android Emulator) & Full `P0–P2` Hardening (`CB-050`)
+- Stress-tested live builds across iOS Simulator (`iPhone`, SDK `58.1.5`), Android Emulator (`emulator-5554`), live Cloud Run PWA (`412×892` & `320×568`), and 6 physiological boundary probes, then resolved all `P0–P2` corners (`58/58` tests passing).
+- Hardened Kitchen Bowl multipliers (`unit: "utensil"`), Shaker dry-scoop mass scaling, Atwater `4/4/9` macro validation, imperial `LBS` `Ft`/`In` height & unit-localized Coach copy, non-Hevy `"Current Weight"` check-in (with `upsertBodyWeightSafe` sync & preserved `startWeightKg`), Goal-Reached maintenance landing, 2-week plateau detection, crash-deficit guards, `‹ Today ›` date stepping, non-destructive Hevy `PUT` merges + folder reuse + Free-tier `replaceRoutineId` picker, Native Mobile `cutbulk://auth` Hevy OAuth deep-link + `KeyboardAvoidingView`, and `320px` responsive wrapping + `34×34` touch targets (`versionCode: 6`).

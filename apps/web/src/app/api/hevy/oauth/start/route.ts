@@ -4,7 +4,20 @@ import { buildHevyOAuthAuthorizeUrl } from "@cutbulk/hevy-client";
 import { CUTBULK_NAMESPACE } from "@cutbulk/shared";
 import { getHevyOAuthEnv, resolvePublicOrigin } from "@/lib/hevyServerHelper";
 
+function isAllowedMobileReturnUri(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith("cutbulk://") || trimmed.startsWith("exp://")) &&
+    trimmed.length <= 240
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
 export async function GET(req: Request) {
+  const reqUrl = new URL(req.url);
   const publicOrigin = resolvePublicOrigin(req);
   const { clientId, redirectUri } = getHevyOAuthEnv(req);
 
@@ -14,7 +27,15 @@ export async function GET(req: Request) {
     );
   }
 
-  const state = randomBytes(24).toString("base64url");
+  const mobileReturnUri =
+    isAllowedMobileReturnUri(reqUrl.searchParams.get("return_to")) ??
+    (reqUrl.searchParams.get("client") === "mobile" ? "cutbulk://auth" : null);
+
+  const nonce = randomBytes(20).toString("base64url");
+  const state = mobileReturnUri
+    ? `m.${Buffer.from(mobileReturnUri, "utf8").toString("base64url")}.${nonce}`
+    : nonce;
+
   const authorizeUrl = buildHevyOAuthAuthorizeUrl({
     clientId,
     redirectUri,

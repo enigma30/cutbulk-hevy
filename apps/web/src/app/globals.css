@@ -68,7 +68,7 @@ body {
   min-height: 100vh;
   max-width: 640px;
   margin: 0 auto;
-  padding: calc(12px + env(safe-area-inset-top, 0px)) 16px calc(88px + env(safe-area-inset-bottom, 0px));
+  padding: calc(12px + env(safe-area-inset-top, 0px)) 16px calc(108px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
   gap: 11px;
@@ -86,7 +86,7 @@ body {
 .cb-brand-group {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -168,6 +168,48 @@ body {
   flex-shrink: 0;
 }
 
+/* Subtle Date Stepper (‹ Today ›) */
+.cb-date-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-line);
+  border-radius: 7px;
+  padding: 1px 2px;
+}
+
+.cb-date-step-arrow {
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+  font-weight: 700;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.cb-date-step-arrow:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.cb-date-step-label {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 2px 5px;
+  cursor: pointer;
+}
+
 /* Segmented Tab Bar (Settings Modal & Intensity Selector) */
 .cb-seg-tabs {
   display: grid;
@@ -203,7 +245,7 @@ body {
 /* Coach Status Strip */
 .cb-coach-strip {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   padding: 10px 13px;
   border-radius: 11px;
@@ -215,6 +257,7 @@ body {
 .cb-coach-icon {
   width: 28px;
   height: 28px;
+  margin-top: 1px;
   border-radius: 7px;
   display: inline-flex;
   align-items: center;
@@ -232,6 +275,17 @@ body {
 .cb-coach-strip[data-tone="motivate"] .cb-coach-icon {
   background: var(--phase-cut-bg);
   color: var(--phase-cut);
+}
+
+.cb-coach-detail {
+  color: var(--text-muted);
+  font-size: 0.77rem;
+  line-height: 1.35;
+  margin-top: 1px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .cb-card {
@@ -273,6 +327,7 @@ body {
   font-size: 0.75rem;
   font-weight: 600;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .cb-badge-rect[data-over="true"] {
@@ -330,7 +385,7 @@ body {
   color: var(--cta-ink-text);
 }
 
-/*Onboarding Preset Cards*/
+/* Onboarding Preset Cards */
 .cb-preset-list {
   display: flex;
   flex-direction: column;
@@ -349,7 +404,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
 }
 
 .cb-preset-card:hover {
@@ -452,18 +508,18 @@ body {
 .cb-row-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   flex-shrink: 0;
 }
 
 .cb-step-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
   border: 1px solid var(--border-line);
   background: var(--bg-subtle);
   color: var(--text-secondary);
-  font-size: 0.82rem;
+  font-size: 0.88rem;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -475,6 +531,35 @@ body {
 .cb-step-btn:hover {
   color: var(--text-primary);
   border-color: var(--border-bright);
+}
+
+@media (max-width: 420px) {
+  .cb-app {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .cb-card {
+    padding: 12px 13px;
+  }
+
+  .cb-list-row {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .cb-row-main {
+    min-width: calc(100% - 48px);
+  }
+
+  .cb-row-title {
+    white-space: normal;
+    line-height: 1.28;
+  }
+
+  .cb-row-actions {
+    margin-left: auto;
+  }
 }
 
 /* Primary Editorial Button (Charcoal Block) */

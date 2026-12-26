@@ -17,6 +17,24 @@ function readCookie(req: Request, name: string): string | null {
   return null;
 }
 
+function decodeMobileReturnUriFromVerifiedState(state: string): string | null {
+  if (!state.startsWith("m.")) return null;
+  const parts = state.split(".");
+  if (parts.length !== 3) return null;
+  try {
+    const decoded = Buffer.from(parts[1], "base64url").toString("utf8");
+    if (
+      (decoded.startsWith("cutbulk://") || decoded.startsWith("exp://")) &&
+      decoded.length <= 240
+    ) {
+      return decoded;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const publicOrigin = resolvePublicOrigin(req);
@@ -64,7 +82,16 @@ export async function GET(req: Request) {
       isPro: tokenRecord.isPro,
     });
 
-    const res = NextResponse.redirect(new URL("/?hevy_connected=1", publicOrigin));
+    const mobileReturnUri = decodeMobileReturnUriFromVerifiedState(state);
+    const redirectTarget = mobileReturnUri
+      ? `${mobileReturnUri}${mobileReturnUri.includes("?") ? "&" : "?"}hevy_token=${encodeURIComponent(
+          sessionJwt
+        )}&username=${encodeURIComponent(tokenRecord.username)}&unit=${encodeURIComponent(
+          tokenRecord.weightUnit
+        )}`
+      : new URL("/?hevy_connected=1", publicOrigin).toString();
+
+    const res = NextResponse.redirect(redirectTarget);
     res.cookies.delete(CUTBULK_NAMESPACE.oauthStateCookie);
     res.cookies.set(CUTBULK_NAMESPACE.sessionCookie, sessionJwt, {
       httpOnly: true,

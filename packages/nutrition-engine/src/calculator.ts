@@ -187,6 +187,51 @@ export function calculateRecipeServing(params: {
   return served;
 }
 
+export interface AtwaterValidationResult {
+  effectiveCalories: number;
+  atwaterKcal: number;
+  hasMacroMismatch: boolean;
+}
+
+/**
+ * Computes Atwater 4/4/9 macro calories, auto-fills blank calories, and flags >25% label mismatches.
+ */
+export function validateOrEstimateAtwaterCalories(params: {
+  caloriesInput?: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+}): AtwaterValidationResult {
+  const p = Math.max(0, Number.isFinite(params.proteinG) ? params.proteinG : 0);
+  const c = Math.max(0, Number.isFinite(params.carbsG) ? params.carbsG : 0);
+  const f = Math.max(0, Number.isFinite(params.fatG) ? params.fatG : 0);
+  const atwaterKcal = Math.round(4 * p + 4 * c + 9 * f);
+  const rawCal =
+    typeof params.caloriesInput === "number" &&
+    Number.isFinite(params.caloriesInput) &&
+    params.caloriesInput > 0
+      ? Math.round(params.caloriesInput)
+      : 0;
+
+  if (rawCal === 0) {
+    return {
+      effectiveCalories: atwaterKcal,
+      atwaterKcal,
+      hasMacroMismatch: false,
+    };
+  }
+
+  const hasMacroMismatch =
+    atwaterKcal >= 40 &&
+    Math.abs(rawCal - atwaterKcal) / Math.max(rawCal, atwaterKcal) > 0.25;
+
+  return {
+    effectiveCalories: rawCal,
+    atwaterKcal,
+    hasMacroMismatch,
+  };
+}
+
 export function calculateBrandServing(params: {
   brand: HouseholdBrand;
   quantity: number;
@@ -201,7 +246,15 @@ export function calculateBrandServing(params: {
   } else if (unit === "ml") {
     grams = quantity;
   } else if (unit === "utensil" && utensil) {
-    grams = utensil.volumeMl * quantity * fillRatio;
+    const isScoopOrPowderSupplement =
+      utensil.utensilType === "shaker" ||
+      (brand.servingGrams <= 45 && brand.nutrientsPer100g.calories >= 320);
+    if (isScoopOrPowderSupplement) {
+      // Shakers and dry scoop supplements scale by scoop/serving mass (e.g. 30g whey), not 600ml liquid volume
+      grams = quantity * brand.servingGrams;
+    } else {
+      grams = Math.round(utensil.volumeMl * 0.85 * quantity * fillRatio);
+    }
   } else if (unit === "cup") {
     grams = quantity * 240;
   } else {

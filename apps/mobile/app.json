@@ -9,11 +9,12 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.cutbulkai.hevy"
+      "bundleIdentifier": "com.cutbulkai.hevy",
+      "buildNumber": "6"
     },
     "android": {
       "package": "com.cutbulkai.hevy",
-      "versionCode": 5,
+      "versionCode": 6,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#1C7ED6"

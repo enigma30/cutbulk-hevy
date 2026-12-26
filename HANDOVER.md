@@ -3,7 +3,7 @@
 > **Last Updated:** `2026-12-25` (Focused 1-CUJ Time-Bound Goal Journey, BMR + Hevy + Activity Energy Ledger, Kitchen Bowl & Custom Food Estimator, `Today` | `Routine` Minimal Shell)
 > **Active Branch:** `main` · **Remote:** `https://github.com/enigma30/cutbulk-hevy` (Public)
 > **Live Cloud Run URL:** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app`
-> **Expo / EAS Project:** `@another-engineer/cutbulk-hevy` (`28fc295c-f32a-43a7-b5bc-63371c450682`, `com.cutbulkai.hevy`, Expo SDK `58.1.5`, `versionCode: 5`, `targetSdkVersion: 36`)
+> **Expo / EAS Project:** `@another-engineer/cutbulk-hevy` (`28fc295c-f32a-43a7-b5bc-63371c450682`, `com.cutbulkai.hevy`, Expo SDK `58.1.5`, `versionCode: 6`, `targetSdkVersion: 36`)
 > **Workspace Path:** `/Users/Javeshg/Documents/Antigravity/HevyFuel`
 
 ---
@@ -18,7 +18,7 @@
     - `evaluateJourneyCoachInsight`: Emits concise Shoutouts when intake, protein, and Hevy weight trends are on pace, and actionable Motivations when calories overshoot, protein lags, or compound lift e1RM dips during a cut.
     - `recommendJourneyRoutine`: Rotates daily/weekly Hevy workout suggestions by 48-hour muscle recovery and adapts set/rep volume to current calorie intake and compound strength retention.
   - **Installable PWA (`apps/web`) & Native Companion (`apps/mobile`):**
-    - Original warm-stone (`#F6F5F2`), white card (`#FFFFFF`), and charcoal (`#18181B`) editorial UI with monochrome geometric line glyphs (`CutBulkIcons.tsx`), calibrated **Kitchen Bowls (`ml`)** + **Custom Foods**, dish photo vision / `$0` offline food parser, and `56/56` passing Vitest tests (`9/9` workspace typechecks, `20/20` Expo Doctor checks).
+    - Original warm-stone (`#F6F5F2`), white card (`#FFFFFF`), and charcoal (`#18181B`) editorial UI with monochrome geometric line glyphs (`CutBulkIcons.tsx`), calibrated **Kitchen Bowls (`ml`)** + **Custom Foods** (Atwater-validated), non-Hevy **Current Weight Check-In** fallback (`upsertBodyWeightSafe`), `‹ Today ›` date stepper, imperial `Ft`/`In` height, Mobile `cutbulk://auth` Hevy deep-link sync + `KeyboardAvoidingView`, and `58/58` passing Vitest tests (`9/9` workspace typechecks, `20/20` Expo Doctor checks).
 
 ---
 

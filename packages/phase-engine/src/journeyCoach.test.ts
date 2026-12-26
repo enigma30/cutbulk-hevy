@@ -11,11 +11,14 @@ import {
 } from "@cutbulk/shared";
 import {
   addDaysToDateKey,
+  cmToFeetInches,
   computeDailyEnergyLedger,
   computeGoalRateFromTimeline,
   createSampleDemoState,
   estimateExtraActivityBurn,
+  estimateRoutineDurationMinutes,
   evaluateJourneyCoachInsight,
+  feetInchesToCm,
   recommendJourneyRoutine,
 } from "./index";
 
@@ -954,6 +957,164 @@ describe("@cutbulk/phase-engine — Journey Coach & Daily Energy Ledger", () => 
       expect(dipRec.adaptationTag).toBe("Cut · Trimmed sets for strength retention");
       const benchEx = dipRec.exercises.find((e) => e.templateId === "79D0BB3A");
       expect(benchEx?.sets).toBe(2);
+    });
+
+    it("handles P0-P2 boundary cases: goal-reached maintenance landing, 2-week plateau check, crash-deficit guard, lbs copy, walk/cycle distance speed, and synced routine preservation", () => {
+      // 1) Goal-reached maintenance landing (80 -> 70 kg cut reaches 69.5 kg)
+      const reachedState = makeBaseJourneyState({
+        scaleEntries: [
+          { dateKey: "2026-12-01", weightKg: 80.0, source: "hevy", syncedToHevy: true },
+          { dateKey: "2027-05-20", weightKg: 69.8, source: "hevy", syncedToHevy: true },
+          { dateKey: "2027-05-27", weightKg: 69.5, source: "hevy", syncedToHevy: true },
+        ],
+      });
+      const reachedLedger = computeDailyEnergyLedger({
+        state: reachedState,
+        dateKey: "2027-05-27",
+        templatesById: TEMPLATES_BY_ID,
+      });
+      expect(reachedLedger.goalReached).toBe(true);
+      expect(reachedLedger.goalDailyDeltaKcal).toBe(0);
+      expect(reachedLedger.recommendedIntakeKcal).toBe(reachedLedger.totalBurnedTodayKcal);
+      const reachedInsight = evaluateJourneyCoachInsight({
+        state: reachedState,
+        ledger: reachedLedger,
+        dateKey: "2027-05-27",
+        templatesById: TEMPLATES_BY_ID,
+      });
+      expect(reachedInsight.tone).toBe("shoutout");
+      expect(reachedInsight.badge).toBe("Goal reached");
+
+      // 2) 2-week plateau nudge at Week 4 when scale held flat at 78.0 kg
+      const plateauState = makeBaseJourneyState({
+        profile: { ...makeBaseJourneyState().profile, weightUnit: "lbs" },
+        scaleEntries: [
+          { dateKey: "2026-12-01", weightKg: 80.0, source: "hevy", syncedToHevy: true },
+          { dateKey: "2026-12-15", weightKg: 78.0, source: "hevy", syncedToHevy: true },
+          { dateKey: "2026-12-22", weightKg: 78.0, source: "hevy", syncedToHevy: true },
+          { dateKey: "2026-12-29", weightKg: 78.0, source: "hevy", syncedToHevy: true },
+        ],
+      });
+      const plateauLedger = computeDailyEnergyLedger({
+        state: plateauState,
+        dateKey: "2026-12-29",
+        templatesById: TEMPLATES_BY_ID,
+      });
+      const plateauInsight = evaluateJourneyCoachInsight({
+        state: plateauState,
+        ledger: plateauLedger,
+        dateKey: "2026-12-29",
+        templatesById: TEMPLATES_BY_ID,
+      });
+      expect(plateauInsight.tone).toBe("motivate");
+      expect(plateauInsight.badge).toBe("Plateau check");
+      expect(plateauInsight.detail).toContain("lbs");
+      expect(plateauInsight.detail).not.toContain("70 kg");
+
+      // 3) Crash-deficit post-workout guard (300 kcal dinner + 600 kcal run must motivate refueling, NOT shoutout)
+      const crashState = makeBaseJourneyState({
+        mealLogs: [
+          {
+            ...makeMeal("2026-12-15", 300, 22),
+            mealSlot: "dinner",
+          },
+        ],
+        extraActivities: [
+          {
+            id: "act_crash_run",
+            dateKey: "2026-12-15",
+            loggedAt: "2026-12-15T18:00:00.000Z",
+            activityType: "run",
+            title: "Run",
+            durationMinutes: 45,
+            intensity: "vigorous",
+            caloriesBurned: 600,
+          },
+        ],
+      });
+      const crashLedger = computeDailyEnergyLedger({
+        state: crashState,
+        dateKey: "2026-12-15",
+        templatesById: TEMPLATES_BY_ID,
+      });
+      const crashInsight = evaluateJourneyCoachInsight({
+        state: crashState,
+        ledger: crashLedger,
+        dateKey: "2026-12-15",
+        templatesById: TEMPLATES_BY_ID,
+      });
+      expect(crashInsight.tone).toBe("motivate");
+      expect(crashInsight.badge).toBe("Refuel muscle");
+
+      // 4) Walk & Cycle distance speed scaling + imperial height round-trip
+      const walkSlow = estimateExtraActivityBurn({
+        activityType: "walk",
+        durationMinutes: 60,
+        weightKg: 80,
+        distanceKm: 3,
+      });
+      const walkBrisk = estimateExtraActivityBurn({
+        activityType: "walk",
+        durationMinutes: 60,
+        weightKg: 80,
+        distanceKm: 6.2,
+      });
+      expect(walkBrisk).toBeGreaterThan(walkSlow + 120);
+
+      const cycleEasy = estimateExtraActivityBurn({
+        activityType: "cycle",
+        durationMinutes: 45,
+        weightKg: 80,
+        distanceKm: 10,
+      });
+      const cycleFast = estimateExtraActivityBurn({
+        activityType: "cycle",
+        durationMinutes: 45,
+        weightKg: 80,
+        distanceKm: 24,
+      });
+      expect(cycleFast).toBeGreaterThan(cycleEasy + 200);
+
+      const fi = cmToFeetInches(178);
+      expect(fi).toEqual({ feet: 5, inches: 10 });
+      expect(feetInchesToCm(fi.feet, fi.inches)).toBe(178);
+
+      // 5) Synced 7-exercise Hevy routine under 45m cap keeps all 7 exercises (zero destructive deletion)
+      const sevenExRoutine = {
+        id: "hevy_rt_7",
+        title: "Full Upper",
+        folder_id: null,
+        exercises: TEST_CATALOG.slice(0, 7).map((tpl, idx) => ({
+          index: idx,
+          title: tpl.title,
+          exercise_template_id: tpl.id,
+          rest_seconds: 150,
+          pinned_notes: [],
+          sets: [
+            { index: 0, type: "normal" as const, weight_kg: 80, reps: 8 },
+            { index: 1, type: "normal" as const, weight_kg: 80, reps: 8 },
+            { index: 2, type: "normal" as const, weight_kg: 80, reps: 8 },
+          ],
+        })),
+      };
+      const capState = makeBaseJourneyState({
+        phaseConfig: { ...makeBaseJourneyState().phaseConfig, sessionCapMinutes: 45 },
+        hevyRoutines: [sevenExRoutine],
+      });
+      const capLedger = computeDailyEnergyLedger({
+        state: capState,
+        dateKey: "2026-12-15",
+        templatesById: TEMPLATES_BY_ID,
+      });
+      const capRec = recommendJourneyRoutine({
+        state: capState,
+        ledger: capLedger,
+        dateKey: "2026-12-15",
+        catalog: TEST_CATALOG,
+        templatesById: TEMPLATES_BY_ID,
+      });
+      expect(capRec.exercises).toHaveLength(7);
+      expect(estimateRoutineDurationMinutes(capRec.exercises)).toBeGreaterThan(20);
     });
   });
 });

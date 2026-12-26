@@ -1,6 +1,7 @@
 import {
   DEFAULT_LIFTER_TARGETS,
   daysBetweenDateKeys,
+  kgToLbs,
   round1,
   round2,
   type ActivityIntensity,
@@ -17,6 +18,7 @@ import {
   type NutrientProfile,
   type PhaseConfig,
   type ScaleEntry,
+  type WeightUnit,
 } from "@cutbulk/shared";
 import { computeAdaptiveTdee, resolveEffectiveLeanMassKg } from "./adaptiveTdee";
 import {
@@ -43,6 +45,7 @@ export interface DailyEnergyLedger {
   consumedKcal: number;
   remainingIntakeKcal: number;
   netBalanceVsBurnKcal: number;
+  goalReached?: boolean;
   macroTargets: NutrientProfile;
 }
 
@@ -125,6 +128,38 @@ function formatSignedKg(kg: number): string {
   return `${clean >= 0 ? "+" : ""}${clean.toFixed(2)} kg`;
 }
 
+function formatWeightForUnit(kg: number, unit: WeightUnit): string {
+  const val = unit === "lbs" ? round1(kgToLbs(kg)) : round1(kg);
+  return `${val} ${unit}`;
+}
+
+function formatSignedRateForUnit(weeklyKg: number, unit: WeightUnit): string {
+  const raw = unit === "lbs" ? kgToLbs(weeklyKg) : weeklyKg;
+  const clean = normalizeZero(round2(raw));
+  return `${clean >= 0 ? "+" : ""}${clean.toFixed(2)} ${unit}`;
+}
+
+/**
+ * Converts height in centimeters to imperial feet & whole inches (e.g. 178 cm -> 5 ft 10 in).
+ */
+export function cmToFeetInches(cm: number): { feet: number; inches: number } {
+  const safeCm = clamp(Number.isFinite(cm) ? cm : 176, 120, 230);
+  const totalInches = Math.round(safeCm / 2.54);
+  const feet = Math.floor(totalInches / 12);
+  const inches = totalInches - feet * 12;
+  return { feet, inches };
+}
+
+/**
+ * Converts imperial feet & inches to clamped centimeters (`[120, 230]`).
+ */
+export function feetInchesToCm(feet: number, inches: number): number {
+  const f = Number.isFinite(feet) ? feet : 5;
+  const ins = Number.isFinite(inches) ? inches : 9;
+  const totalInches = Math.max(47, Math.min(90, f * 12 + ins));
+  return clamp(Math.round(totalInches * 2.54), 120, 230);
+}
+
 function extractWorkoutDateKey(startTime: string): string {
   return startTime.slice(0, 10);
 }
@@ -148,25 +183,48 @@ export function estimateExtraActivityBurn(params: {
   const weightKg = clamp(params.weightKg || DEFAULT_WEIGHT_KG, 35, 250);
   const intensity: ActivityIntensity = params.intensity ?? "moderate";
 
-  if (
-    params.activityType === "run" &&
-    typeof params.distanceKm === "number" &&
-    params.distanceKm > 0
-  ) {
+  if (typeof params.distanceKm === "number" && params.distanceKm > 0) {
     const speedKmh = params.distanceKm / hours;
-    // Margaria net running transport cost (~0.98 kcal/kg/km across standard running speeds),
-    // tapering smoothly toward brisk walk-jog economy below 7 km/h and slight drag above 16 km/h.
-    let netKcalPerKgKm = 0.98;
-    if (speedKmh < 7) {
-      netKcalPerKgKm = clamp(0.62 + ((speedKmh - 4) / 3) * 0.36, 0.55, 0.98);
-    } else if (speedKmh > 16) {
-      netKcalPerKgKm = clamp(0.98 + (speedKmh - 16) * 0.015, 0.98, 1.08);
+
+    if (params.activityType === "run") {
+      // Margaria net running transport cost (~0.98 kcal/kg/km across standard running speeds),
+      // tapering smoothly toward brisk walk-jog economy below 7 km/h and slight drag above 16 km/h.
+      let netKcalPerKgKm = 0.98;
+      if (speedKmh < 7) {
+        netKcalPerKgKm = clamp(0.62 + ((speedKmh - 4) / 3) * 0.36, 0.55, 0.98);
+      } else if (speedKmh > 16) {
+        netKcalPerKgKm = clamp(0.98 + (speedKmh - 16) * 0.015, 0.98, 1.08);
+      }
+
+      const rawNetBurn = netKcalPerKgKm * weightKg * params.distanceKm;
+      const minReasonableBurn = 2.5 * weightKg * hours;
+      const maxReasonableBurn = 16.5 * weightKg * hours;
+      return Math.max(1, Math.round(clamp(rawNetBurn, minReasonableBurn, maxReasonableBurn)));
     }
 
-    const rawNetBurn = netKcalPerKgKm * weightKg * params.distanceKm;
-    const minReasonableBurn = 2.5 * weightKg * hours;
-    const maxReasonableBurn = 16.5 * weightKg * hours;
-    return Math.max(1, Math.round(clamp(rawNetBurn, minReasonableBurn, maxReasonableBurn)));
+    if (params.activityType === "walk") {
+      // Speed-adjusted Pandolf/ACSM net walking METs (~1.8 at 3 km/h, ~2.9 at 4.8 km/h, ~4.0 at 6 km/h, ~5.4 at 7.2 km/h)
+      const walkNetMet = clamp(
+        1.4 +
+          0.52 * Math.max(0, speedKmh - 2.2) +
+          0.08 * Math.max(0, speedKmh - 4.8) ** 2,
+        1.5,
+        6.8
+      );
+      return Math.max(1, Math.round(walkNetMet * weightKg * hours));
+    }
+
+    if (params.activityType === "cycle") {
+      // Speed-adjusted Compendium net cycling METs (~3.2 at 13 km/h, ~6.0 at 20 km/h, ~8.6 at 25 km/h, ~11.5 at 30 km/h)
+      const cycleNetMet = clamp(
+        2.4 +
+          0.32 * Math.max(0, speedKmh - 10) +
+          0.015 * Math.max(0, speedKmh - 16) ** 2,
+        2.4,
+        14.0
+      );
+      return Math.max(1, Math.round(cycleNetMet * weightKg * hours));
+    }
   }
 
   const netMet = NET_METS_BY_ACTIVITY[params.activityType][intensity];
@@ -397,6 +455,7 @@ export function computeDailyEnergyLedger(params: {
 
   let goalDailyDeltaKcal: number;
   let effectivePhaseType: PhaseConfig["phaseType"] = state.phaseConfig.phaseType;
+  let goalReached = false;
 
   if (
     typeof timelineStartKg === "number" &&
@@ -404,13 +463,47 @@ export function computeDailyEnergyLedger(params: {
     typeof timelineGoalKg === "number" &&
     timelineGoalKg > 0
   ) {
-    const timeline = computeGoalRateFromTimeline({
+    const initialPlan = computeGoalRateFromTimeline({
       startWeightKg: timelineStartKg,
       goalWeightKg: timelineGoalKg,
       targetDurationWeeks: state.phaseConfig.targetDurationWeeks ?? 26,
     });
-    goalDailyDeltaKcal = timeline.dailyDeltaKcal;
-    effectivePhaseType = timeline.phaseType;
+
+    const isCutGoal = timelineGoalKg < timelineStartKg - 0.75;
+    const isBulkGoal = timelineGoalKg > timelineStartKg + 0.75;
+
+    if (
+      relevantScale.length > 0 &&
+      ((isCutGoal && currentWeightKg <= timelineGoalKg + 0.2) ||
+        (isBulkGoal && currentWeightKg >= timelineGoalKg - 0.2))
+    ) {
+      goalReached = true;
+      goalDailyDeltaKcal = 0;
+      effectivePhaseType = "recomp";
+    } else if (relevantScale.length > 0 && state.phaseConfig.startedAtDateKey) {
+      const totalWeeks = Math.max(2, state.phaseConfig.targetDurationWeeks ?? 26);
+      const elapsedDays = Math.max(
+        0,
+        daysBetweenDateKeys(state.phaseConfig.startedAtDateKey, dateKey)
+      );
+      const elapsedWeeks = elapsedDays / 7;
+      if (elapsedWeeks >= 1) {
+        const remainingWeeks = Math.max(4, round1(totalWeeks - elapsedWeeks));
+        const dynamicTimeline = computeGoalRateFromTimeline({
+          startWeightKg: currentWeightKg,
+          goalWeightKg: timelineGoalKg,
+          targetDurationWeeks: remainingWeeks,
+        });
+        goalDailyDeltaKcal = dynamicTimeline.dailyDeltaKcal;
+        effectivePhaseType = dynamicTimeline.phaseType;
+      } else {
+        goalDailyDeltaKcal = initialPlan.dailyDeltaKcal;
+        effectivePhaseType = initialPlan.phaseType;
+      }
+    } else {
+      goalDailyDeltaKcal = initialPlan.dailyDeltaKcal;
+      effectivePhaseType = initialPlan.phaseType;
+    }
   } else {
     const clampedPct = clamp(state.phaseConfig.targetWeeklyRatePctBW, -1.0, 0.55);
     const weeklyDeltaKg = (clampedPct / 100) * currentWeightKg;
@@ -437,17 +530,33 @@ export function computeDailyEnergyLedger(params: {
     Math.round(consumedKcal - totalBurnedTodayKcal)
   );
 
-  // 7. Muscle-preserving daily macro & micronutrient targets
+  // 7. Muscle-preserving daily macro & micronutrient targets (guaranteed 4P + 4C + 9F <= recommendedIntakeKcal)
   const isCut = effectivePhaseType === "cut" || goalDailyDeltaKcal <= -150;
   const proteinPerKg = isCut ? 2.1 : 1.85;
-  const proteinG = clamp(
+  let proteinG = clamp(
     Math.round(proteinPerKg * currentWeightKg),
     Math.round(1.5 * currentWeightKg),
     260
   );
-  const fatG = Math.max(40, Math.round(0.8 * currentWeightKg));
+  let fatG = Math.max(40, Math.round(0.8 * currentWeightKg));
+  const minCarbsG = 45;
+  if (4 * proteinG + 9 * fatG + 4 * minCarbsG > recommendedIntakeKcal) {
+    fatG = Math.max(35, Math.round(0.65 * currentWeightKg));
+    if (4 * proteinG + 9 * fatG + 4 * minCarbsG > recommendedIntakeKcal) {
+      proteinG = Math.max(
+        Math.min(proteinG, Math.round(1.6 * currentWeightKg)),
+        Math.floor((recommendedIntakeKcal - 9 * fatG - 4 * minCarbsG) / 4)
+      );
+      if (4 * proteinG + 9 * fatG + 4 * minCarbsG > recommendedIntakeKcal) {
+        fatG = Math.max(
+          28,
+          Math.floor((recommendedIntakeKcal - 4 * proteinG - 4 * minCarbsG) / 9)
+        );
+      }
+    }
+  }
   const carbsG = Math.max(
-    45,
+    minCarbsG,
     Math.round((recommendedIntakeKcal - 4 * proteinG - 9 * fatG) / 4)
   );
   const fiberG = clamp(Math.round((recommendedIntakeKcal / 1000) * 14), 22, 48);
@@ -493,6 +602,7 @@ export function computeDailyEnergyLedger(params: {
     consumedKcal,
     remainingIntakeKcal,
     netBalanceVsBurnKcal,
+    goalReached,
     macroTargets,
   };
 }
@@ -688,6 +798,25 @@ export function evaluateJourneyCoachInsight(params: {
     Math.abs(velocity.weeklyChangeKg - referencePaceKg) <=
       Math.abs(referencePaceKg) * 0.2 + 0.02;
 
+  const unit: WeightUnit = state.profile.weightUnit ?? "kg";
+  const goalLabel = formatWeightForUnit(goalWeightKg, unit);
+  const isGoalReached =
+    Boolean(ledger.goalReached) ||
+    (relevantScale.length > 0 &&
+      Math.abs(totalGoalDeltaKg) >= 0.75 &&
+      progressPct >= 100 &&
+      ((totalGoalDeltaKg < 0 && ledger.currentWeightKg <= goalWeightKg + 0.2) ||
+        (totalGoalDeltaKg > 0 && ledger.currentWeightKg >= goalWeightKg - 0.2)));
+
+  // 2-week plateau detector (when >=3 weeks into cut/bulk and scale velocity < 0.08 kg/wk for >=10 days)
+  const hasTwoWeekPlateau =
+    !isGoalReached &&
+    weeksElapsed >= 3 &&
+    ewmaSeries.length >= 3 &&
+    ewmaSpanDays >= 10 &&
+    Math.abs(totalGoalDeltaKg) >= 1.0 &&
+    Math.abs(velocity.weeklyChangeKg) < 0.08;
+
   const makeResult = (
     tone: JourneyCoachInsight["tone"],
     badge: string,
@@ -706,6 +835,18 @@ export function evaluateJourneyCoachInsight(params: {
   });
 
   // ---------------------------------------------------------------------------
+  // 0. Goal Reached Celebration (auto-landed on maintenance)
+  // ---------------------------------------------------------------------------
+  if (isGoalReached) {
+    return makeResult(
+      "shoutout",
+      "Goal reached",
+      `Goal weight (${goalLabel}) reached — target shifted to maintenance.`,
+      `Hold ${ledger.recommendedIntakeKcal} kcal & ${targetProteinG}g protein, or set your next goal.`
+    );
+  }
+
+  // ---------------------------------------------------------------------------
   // 1. Constructive Motivations (course-correction triggers)
   // ---------------------------------------------------------------------------
   if (effectivePhase === "cut" && intakeDiffKcal > 200) {
@@ -716,7 +857,7 @@ export function evaluateJourneyCoachInsight(params: {
       "motivate",
       "Pace check",
       `${overKcal} kcal above target — a ${walkMins}-min walk keeps your pace.`,
-      `Or go lighter at your next meal to stay right on your ${goalWeightKg} kg cut timeline.`
+      `Or go lighter at your next meal to stay right on your ${goalLabel} cut timeline.`
     );
   }
 
@@ -765,8 +906,41 @@ export function evaluateJourneyCoachInsight(params: {
       "motivate",
       "Fuel growth",
       `${gapKcal} kcal short of bulk target — add carbs and protein today.`,
-      `Consistent daily fuel powers new reps toward your ${goalWeightKg} kg lean bulk goal.`
+      `Consistent daily fuel powers new reps toward your ${goalLabel} lean bulk goal.`
     );
+  }
+
+  // Crash-deficit / post-workout under-fueling guard (prevents green shoutout on 300 kcal + workout!)
+  if (
+    didTrainToday &&
+    todayMeals.length > 0 &&
+    ledger.consumedKcal < 0.45 * ledger.recommendedIntakeKcal &&
+    (todayMeals.length >= 2 || todayMeals.some((m) => m.mealSlot === "dinner"))
+  ) {
+    const remKcal = Math.max(0, ledger.remainingIntakeKcal);
+    const remProt = Math.max(0, Math.round(targetProteinG - consumedProteinG));
+    return makeResult(
+      "motivate",
+      "Refuel muscle",
+      `Intake is far below target after training — add ${remProt}g protein.`,
+      `${remKcal} kcal remaining today to protect muscle recovery toward ${goalLabel}.`
+    );
+  }
+
+  if (hasTwoWeekPlateau && todayMeals.length === 0 && !didTrainToday) {
+    return totalGoalDeltaKg < 0
+      ? makeResult(
+          "motivate",
+          "Plateau check",
+          "Scale held flat over 2 weeks — tighten portions or add a daily walk.",
+          `Aim closely for ${ledger.recommendedIntakeKcal} kcal and ${targetProteinG}g protein toward ${goalLabel}.`
+        )
+      : makeResult(
+          "motivate",
+          "Plateau check",
+          "Scale held flat over 2 weeks — hit your full calorie target daily.",
+          `Aim for ${ledger.recommendedIntakeKcal} kcal and ${targetProteinG}g protein toward ${goalLabel}.`
+        );
   }
 
   // ---------------------------------------------------------------------------
@@ -802,7 +976,7 @@ export function evaluateJourneyCoachInsight(params: {
       "shoutout",
       `Week ${wkLabel} · On pace`,
       "Weight trend is tracking right on pace with your goal timeline.",
-      `Averaging ${formatSignedKg(velocity.weeklyChangeKg)}/wk vs ${formatSignedKg(referencePaceKg)}/wk target (${progressPct}% to ${goalWeightKg} kg).`
+      `Averaging ${formatSignedRateForUnit(velocity.weeklyChangeKg, unit)}/wk vs ${formatSignedRateForUnit(referencePaceKg, unit)}/wk target (${progressPct}% to ${goalLabel}).`
     );
   }
 
@@ -831,7 +1005,7 @@ export function evaluateJourneyCoachInsight(params: {
       "neutral",
       dayBadge,
       `Today's target: ${ledger.recommendedIntakeKcal} kcal and ${targetProteinG}g protein.`,
-      `Calibrated to ${ledger.totalBurnedTodayKcal} kcal daily burn toward ${goalWeightKg} kg.`
+      `Calibrated to ${ledger.totalBurnedTodayKcal} kcal daily burn toward ${goalLabel}.`
     );
   }
 
@@ -1067,12 +1241,15 @@ function scoreMuscleListFatigue(
   return score / muscles.length;
 }
 
-function estimateExercisesMinutes(items: SuggestedRoutineExerciseItem[]): number {
+export function estimateRoutineDurationMinutes(
+  items: ReadonlyArray<{ sets: number; restSeconds: number }>
+): number {
+  if (items.length === 0) return 0;
   let totalSec = 300; // 5-minute general & movement warmup
   for (const item of items) {
-    totalSec += item.sets * (38 + item.restSeconds);
+    totalSec += item.sets * (38 + (item.restSeconds || 120));
   }
-  return Math.max(20, Math.round(totalSec / 60));
+  return Math.max(15, Math.round(totalSec / 60));
 }
 
 function selectCatalogExercisesForSplit(
@@ -1396,12 +1573,12 @@ export function recommendJourneyRoutine(params: {
     );
   }
 
-  // 4. Respect sessionCapMinutes gracefully without dropping below 3 core movements
+  // 4. Respect sessionCapMinutes gracefully without deleting exercises from a user's synced Hevy routine
   while (
     exercises.length > 3 &&
-    estimateExercisesMinutes(exercises) > sessionCapMinutes + 5
+    estimateRoutineDurationMinutes(exercises) > sessionCapMinutes + 5
   ) {
-    // First try trimming 1 set from trailing accessories (>2 sets) before dropping an accessory
+    // First try trimming 1 set from trailing accessories (>2 sets)
     let trimmedSet = false;
     for (let i = exercises.length - 1; i >= 2; i -= 1) {
       if (exercises[i].sets > 2) {
@@ -1411,15 +1588,18 @@ export function recommendJourneyRoutine(params: {
       }
     }
     if (!trimmedSet) {
+      // Never drop movements from a synced Hevy routine (so in-place PUT never deletes user exercises!)
+      if (sourceHevyRoutineId) {
+        break;
+      }
       exercises = exercises.slice(0, -1);
     }
   }
 
   const totalWorkingSets = exercises.reduce((sum, ex) => sum + ex.sets, 0);
-  const estimatedMinutes = Math.min(
-    sessionCapMinutes,
-    estimateExercisesMinutes(exercises)
-  );
+  const estimatedMinutes = sourceHevyRoutineId
+    ? estimateRoutineDurationMinutes(exercises)
+    : Math.min(sessionCapMinutes, estimateRoutineDurationMinutes(exercises));
 
   return {
     sessionTitle,
