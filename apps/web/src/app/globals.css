@@ -12,14 +12,15 @@
   --cta-ink: #18181b;
   --cta-ink-text: #ffffff;
   --phase-cut: #b45309;
-  --phase-cut-bg: rgba(180, 83, 9, 0.1);
+  --phase-cut-bg: rgba(180, 83, 9, 0.09);
   --phase-bulk: #b83b2a;
-  --phase-bulk-bg: rgba(184, 59, 42, 0.1);
+  --phase-bulk-bg: rgba(184, 59, 42, 0.09);
   --hevy-link: #1d64c8;
   --macro-protein: #b83b2a;
   --macro-carbs: #c2781e;
   --macro-fat: #556270;
   --ok-green: #247a3c;
+  --ok-green-bg: rgba(36, 122, 60, 0.08);
   --card-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
 }
 
@@ -36,14 +37,15 @@
   --cta-ink: #f4f4f5;
   --cta-ink-text: #18181b;
   --phase-cut: #e5933a;
-  --phase-cut-bg: rgba(229, 147, 58, 0.15);
+  --phase-cut-bg: rgba(229, 147, 58, 0.14);
   --phase-bulk: #e26452;
-  --phase-bulk-bg: rgba(226, 100, 82, 0.15);
+  --phase-bulk-bg: rgba(226, 100, 82, 0.14);
   --hevy-link: #5294f4;
   --macro-protein: #e26452;
   --macro-carbs: #e5933a;
   --macro-fat: #8a99ad;
   --ok-green: #42b360;
+  --ok-green-bg: rgba(66, 179, 96, 0.14);
   --card-shadow: none;
 }
 
@@ -64,12 +66,12 @@ body {
 
 .cb-app {
   min-height: 100vh;
-  max-width: 680px;
+  max-width: 640px;
   margin: 0 auto;
-  padding: calc(12px + env(safe-area-inset-top, 0px)) 16px calc(86px + env(safe-area-inset-bottom, 0px));
+  padding: calc(12px + env(safe-area-inset-top, 0px)) 16px calc(88px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 11px;
 }
 
 .cb-header {
@@ -77,17 +79,25 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 4px 0 6px;
+  padding: 4px 0 8px;
   border-bottom: 1px solid var(--border-line);
+}
+
+.cb-brand-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 
 .cb-brand {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 1.05rem;
+  font-size: 1.02rem;
   font-weight: 700;
   letter-spacing: -0.02em;
+  flex-shrink: 0;
 }
 
 .cb-mark {
@@ -103,10 +113,33 @@ body {
   justify-content: center;
 }
 
+.cb-goal-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-line);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 0.73rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.cb-goal-pill:hover {
+  border-color: var(--border-bright);
+  color: var(--text-primary);
+}
+
 .cb-header-actions {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .cb-icon-btn {
@@ -128,42 +161,77 @@ body {
   border-color: var(--border-bright);
 }
 
-/* CutBulk Signature: 3-Way Phase Switcher Segmented Bar */
-.cb-phase-bar {
+.cb-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  flex-shrink: 0;
+}
+
+/* Segmented Tab Bar (Settings Modal & Intensity Selector) */
+.cb-seg-tabs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   background: var(--bg-subtle);
   border: 1px solid var(--border-line);
-  border-radius: 10px;
+  border-radius: 9px;
   padding: 3px;
   gap: 3px;
 }
 
-.cb-phase-seg {
+.cb-seg-btn {
   border: none;
   background: transparent;
   color: var(--text-muted);
-  padding: 7px 10px;
-  border-radius: 7px;
-  font-size: 0.8rem;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
 }
 
-.cb-phase-seg[data-active="true"] {
+.cb-seg-btn[data-active="true"] {
   background: var(--bg-card);
   color: var(--text-primary);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
-.cb-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 99px;
+/* Coach Status Strip */
+.cb-coach-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 11px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-line);
+  box-shadow: var(--card-shadow);
+}
+
+.cb-coach-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.cb-coach-strip[data-tone="shoutout"] .cb-coach-icon {
+  background: var(--ok-green-bg);
+  color: var(--ok-green);
+}
+
+.cb-coach-strip[data-tone="motivate"] .cb-coach-icon {
+  background: var(--phase-cut-bg);
+  color: var(--phase-cut);
 }
 
 .cb-card {
@@ -190,10 +258,45 @@ body {
 
 .cb-muted {
   color: var(--text-muted);
-  font-size: 0.78rem;
+  font-size: 0.77rem;
 }
 
-/* Rectangular Tag Chips (Distinct from rounded blue pill clones) */
+.cb-badge-rect {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-line);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cb-badge-rect[data-over="true"] {
+  border-color: var(--phase-cut);
+  background: var(--phase-cut-bg);
+  color: var(--phase-cut);
+}
+
+/* 1-Line Burn Breakdown Strip */
+.cb-burn-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-line);
+  font-size: 0.76rem;
+}
+
+/* Rectangular Tag Chips */
 .cb-tag-row {
   display: flex;
   align-items: center;
@@ -215,7 +318,7 @@ body {
   border: 1px solid var(--border-line);
   background: var(--bg-card);
   color: var(--text-secondary);
-  font-size: 0.78rem;
+  font-size: 0.77rem;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -227,7 +330,48 @@ body {
   color: var(--cta-ink-text);
 }
 
-/* Exercise & Meal Table Rows */
+/*Onboarding Preset Cards*/
+.cb-preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.cb-preset-card {
+  width: 100%;
+  border: 1px solid var(--border-line);
+  border-radius: 9px;
+  padding: 10px 12px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cb-preset-card:hover {
+  border-color: var(--border-bright);
+}
+
+.cb-preset-card[data-active="true"] {
+  border-color: var(--text-primary);
+  background: var(--bg-subtle);
+}
+
+.cb-field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+/* Exercise, Meal & Activity Rows */
 .cb-list {
   display: flex;
   flex-direction: column;
@@ -236,7 +380,7 @@ body {
 .cb-list-row {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 10px;
   padding: 9px 0;
   border-bottom: 1px solid var(--border-line);
 }
@@ -246,8 +390,8 @@ body {
 }
 
 .cb-glyph-box {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   border-radius: 8px;
   background: var(--bg-tile);
   border: 1px solid var(--border-line);
@@ -271,7 +415,7 @@ body {
 }
 
 .cb-row-title {
-  font-size: 0.88rem;
+  font-size: 0.86rem;
   font-weight: 600;
   color: var(--text-primary);
   white-space: nowrap;
@@ -282,8 +426,9 @@ body {
 .cb-row-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 0.75rem;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 0.74rem;
   color: var(--text-muted);
   margin-top: 2px;
 }
@@ -332,7 +477,7 @@ body {
   border-color: var(--border-bright);
 }
 
-/* Primary Editorial Button (10px rounded charcoal block) */
+/* Primary Editorial Button (Charcoal Block) */
 .cb-cta-block {
   width: 100%;
   padding: 11px 16px;
@@ -340,7 +485,7 @@ body {
   border: 1px solid var(--cta-ink);
   background: var(--cta-ink);
   color: var(--cta-ink-text);
-  font-size: 0.86rem;
+  font-size: 0.85rem;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -359,16 +504,20 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 6px 11px;
+  gap: 5px;
+  padding: 6px 10px;
   border-radius: 7px;
   border: 1px solid var(--border-line);
   background: var(--bg-card);
   color: var(--text-primary);
-  font-size: 0.78rem;
+  font-size: 0.77rem;
   font-weight: 600;
   cursor: pointer;
   text-decoration: none;
+}
+
+.cb-action-btn:hover {
+  border-color: var(--border-bright);
 }
 
 .cb-action-btn[data-hevy="true"] {
@@ -381,11 +530,11 @@ body {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 10px;
 }
 
 .cb-macro-tile {
-  padding: 9px 10px;
+  padding: 8px 10px;
   border-radius: 8px;
   background: var(--bg-tile);
   border: 1px solid var(--border-line);
@@ -396,7 +545,7 @@ body {
   border-radius: 2px;
   background: var(--border-line);
   overflow: hidden;
-  margin-top: 6px;
+  margin-top: 5px;
 }
 
 .cb-bar-fill {
@@ -405,12 +554,13 @@ body {
 
 .cb-input,
 .cb-select {
-  padding: 7px 10px;
+  width: 100%;
+  padding: 7px 9px;
   border-radius: 7px;
   border: 1px solid var(--border-line);
   background: var(--bg-subtle);
   color: var(--text-primary);
-  font-size: 0.83rem;
+  font-size: 0.82rem;
   outline: none;
 }
 
@@ -420,7 +570,18 @@ body {
   background: var(--bg-card);
 }
 
-/* Minimal Docked Segmented 3-Tab Bottom Switcher */
+.cb-subpanel {
+  margin-bottom: 10px;
+  padding: 10px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Floating 2-Tab Bottom Dock (Today | Routine) */
 .cb-bottom-dock {
   position: fixed;
   bottom: calc(12px + env(safe-area-inset-bottom, 0px));
@@ -432,7 +593,7 @@ body {
   border-radius: 11px;
   padding: 4px;
   display: inline-grid;
-  grid-template-columns: repeat(3, 102px);
+  grid-template-columns: repeat(2, 116px);
   gap: 4px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
 }
@@ -466,7 +627,7 @@ body {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 16px;
+  padding: 14px;
 }
 
 @media (min-width: 640px) {
@@ -477,14 +638,16 @@ body {
 
 .cb-sheet {
   width: 100%;
-  max-width: 440px;
+  max-width: 460px;
+  max-height: min(86vh, 680px);
+  overflow-y: auto;
   background: var(--bg-card);
   border: 1px solid var(--border-line);
   border-radius: 14px;
   padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 13px;
 }
 
 .cb-toast {

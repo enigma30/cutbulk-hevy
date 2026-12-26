@@ -12,11 +12,12 @@
 | **Phase 5** | Next.js 15 API Routes, `cb_*` Persistence & `/privacy` + `/terms` | `CB-027`..`CB-031` | **DONE** | `100%` |
 | **Phase 6** | 4-Tab Athletic Telemetry PWA & 30-Day Interactive Sample Athlete Demo | `CB-032`..`CB-036` | **DONE** | `100%` |
 | **Phase 7** | Opt-In `800x800` Workout Card, Responsive QA & Production Build | `CB-037`..`CB-039` | **DONE** | `100%` |
-| **Phase 8** | Expo Mobile Companion & Isolated Cloud Run Deploy (`cutbulk-hevy`) | `CB-040`..`CB-041` | **LIVE** | `95%` *(Portal URL paste `CB-042` remaining)* |
+| **Phase 8** | Expo Mobile Companion (`SDK 58`, `API 36`) & Isolated Cloud Run Deploy | `CB-040`..`CB-041` | **LIVE** | `95%` *(Portal URL paste `CB-042` remaining)* |
+| **Phase 9** | Focused 1-CUJ Time-Bound Goal Journey, Energy Ledger & Minimal UX | `CB-043`, `CB-049` | **DONE** | `100%` |
 
 ---
 
-## 2. Package & App Health Matrix (`44/44` Vitest Tests Passing · `9/9` Typechecks Passing)
+## 2. Package & App Health Matrix (`56/56` Vitest Tests Passing · `9/9` Typechecks Passing)
 
 | Workspace Project | Typecheck | Unit / E2E Tests | Build / Bundle | Isolation / Sanitization |
 |---|---|---|---|---|
@@ -24,11 +25,11 @@
 | `@cutbulk/nutrition-engine` | **PASS** | **PASS** (`4` tests) | Workspace TS | **PASS** (`42` USDA foods) |
 | `@cutbulk/habit-engine` | **PASS** | **PASS** (`1` test) | Workspace TS | **PASS** |
 | `@cutbulk/storage` | **PASS** | **PASS** (`2` tests) | Workspace TS | **PASS** (`cutbulk_hevy_*`) |
-| `@cutbulk/phase-engine` | **PASS** | **PASS** (`13` tests) | Workspace TS | **PASS** |
+| `@cutbulk/phase-engine` | **PASS** | **PASS** (`25` tests) | Workspace TS | **PASS** |
 | `@cutbulk/hevy-client` | **PASS** | **PASS** (`12` tests) | Workspace TS | **PASS** (`76` Hevy templates) |
 | `@cutbulk/ai-vision` | **PASS** | **PASS** (`3` tests) | Workspace TS | **PASS** |
 | `@cutbulk/web` (`apps/web` PWA) | **PASS** | **PASS** (`3` unit + live HTTPS E2E) | **PASS** (`21/21` Next.js 15 routes) | **PASS** |
-| `@cutbulk/mobile` (`apps/mobile` Expo) | **PASS** | `18/18` Expo Doctor + `emulator-5554` E2E | **PASS** (EAS `.aab` `55a4bcfb-0fa1-4008-822d-ffc50ce83617` `FINISHED`) | **PASS** |
+| `@cutbulk/mobile` (`apps/mobile` Expo) | **PASS** | `20/20` Expo Doctor + `emulator-5554` E2E | **PASS** (`SDK 58.1.5`, `targetSdkVersion 36`, `versionCode 5`) | **PASS** |
 
 ---
 
@@ -63,7 +64,12 @@
 ### `2026-12-23` — Session 5: Clean MacroFactor/Hevy Utility Palette, Global/Mediterranean Cuisines, Muscle-Loss Swaps, Full CRUD & Google Play Store Package
 - Redesigned UI to a clean paper-and-graphite athletic utility palette (zero teal/neon glows), replaced all Indian examples with American, Mediterranean/Israeli, and global plant-based dishes, added full Add/Edit/Delete CRUD + workout energy analysis + next-session muscle-loss exercise swaps, prepared the Google Play Store listing bundle (`apps/mobile/store-listing/google-play/`), and verified live dish-upload CUJs on Cloud Run.
 
-### `2026-12-25` — Session 6: Minimal 2-Purpose Lyfta-Inspired UX, Zero Fake Data & Android Edge-to-Edge Safe-Area Fix
+### `2026-12-25` — Session 6: Minimal 2-Purpose Original Editorial UX, Zero Fake Data & Android Edge-to-Edge Safe-Area Fix
 - Removed 100% of preloaded sample/fake athlete datasets from both `apps/web` and `apps/mobile` and deferred secondary panels (`CB-044`..`CB-048`) to `TODO.md`.
-- Streamlined UI to 2 core icon-driven tabs (`Routines` with anatomical SVG muscle-group avatars, compact filter pills, and 1-tap `Save to Hevy`, plus `Today` calorie ring, dish photo/USDA food log, and weight sparkline) + compact `Settings` sheet.
-- Fixed Android 15/16 Edge-to-Edge status-bar header padding (`react-native-safe-area-context`) and persistent on-device SQLite KV storage (`expo-sqlite/kv-store`) in `apps/mobile` (`versionCode: 3`, `20/20` Expo Doctor checks).
+- Replaced anatomical icons with original monochrome geometric equipment/activity line glyphs (`CutBulkIcons.tsx`) on a warm-stone (`#F6F5F2`) and charcoal (`#18181B`) editorial palette.
+- Upgraded `apps/mobile` to Expo SDK `58.1.5` (`targetSdkVersion: 36`) with `react-native-safe-area-context` and `expo-sqlite/kv-store` (`20/20` Expo Doctor checks).
+
+### `2026-12-25` — Session 7: Unified 1-CUJ Time-Bound Goal Journey Engine & Minimal `Today` / `Routine` UX (`CB-049`)
+- Removed main-shell `Cut | Maintain | Bulk` switcher and standalone `Weight` tab across `apps/web` and `apps/mobile` (`versionCode: 5`); bodyweight is captured once in first-run **Goal Onboarding** and synced automatically from Hevy `GET /v1/body_measurements`.
+- Implemented `packages/phase-engine/src/journeyCoach.ts` + `journeyCoach.test.ts` (`12` new scenario tests; `56/56` monorepo tests passing): Katch-McArdle / Mifflin-St Jeor BMR + scale-calibrated NEAT, non-double-counted Hevy lift burn + Compendium net-MET / Margaria running extra activity burn, Shoutout & Motivation rule engine, and 48-hour muscle-freshness + calorie-adapted daily/weekly routine recommendations.
+- Added calibrated **Kitchen Bowl (`ml` / fill fraction)** & **Custom Food** onboarding/logging plus `+ Log` Extra Activity (`Run`, `Walk`, `Cycle`, `Swim`, `HIIT`, `Sports`) across Web PWA and Native Mobile.

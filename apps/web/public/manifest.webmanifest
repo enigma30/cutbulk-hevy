@@ -1,13 +1,13 @@
 {
   "name": "CutBulk",
   "short_name": "CutBulk",
-  "description": "Cut & Bulk routines and macro tracking for Hevy.",
+  "description": "Goal-calibrated routines, meal & burn tracking for Hevy.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#F5F6F8",
-  "theme_color": "#1D6FE8",
+  "background_color": "#F6F5F2",
+  "theme_color": "#18181B",
   "categories": ["fitness", "health"],
   "icons": [
     {
@@ -31,12 +31,12 @@
   ],
   "shortcuts": [
     {
-      "name": "Routines",
-      "url": "/?tab=routines"
+      "name": "Today",
+      "url": "/?tab=today"
     },
     {
-      "name": "Today Macros",
-      "url": "/?tab=today"
+      "name": "Routine",
+      "url": "/?tab=routine"
     }
   ]
 }

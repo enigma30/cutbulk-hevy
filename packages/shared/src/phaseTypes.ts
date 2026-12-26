@@ -22,12 +22,22 @@ export type PhaseType = z.infer<typeof PhaseTypeSchema>;
 export const BiologicalSexSchema = z.enum(["female", "male", "unspecified"]);
 export type BiologicalSex = z.infer<typeof BiologicalSexSchema>;
 
+export const DailyActivityLevelSchema = z.enum([
+  "sedentary",
+  "lightly_active",
+  "moderately_active",
+  "very_active",
+]);
+export type DailyActivityLevel = z.infer<typeof DailyActivityLevelSchema>;
+
 export const LifterProfileSchema = z.object({
   userId: z.string(),
   kitchenId: z.string(),
   displayName: z.string().default("Athlete"),
   ageYears: z.number().int().min(18).max(100).default(29),
   heightCm: z.number().min(120).max(230).default(176),
+  baselineWeightKg: z.number().min(30).max(260).optional(),
+  dailyActivityLevel: DailyActivityLevelSchema.optional(),
   sex: BiologicalSexSchema.default("unspecified"),
   weightUnit: WeightUnitSchema.default("kg"),
   isHevyPro: z.boolean().default(false),
@@ -39,17 +49,51 @@ export type LifterProfile = z.infer<typeof LifterProfileSchema>;
 
 export const PhaseConfigSchema = z.object({
   phaseType: PhaseTypeSchema.default("cut"),
+  /** Whether the user has completed the initial goal journey onboarding */
+  onboardingCompleted: z.boolean().optional(),
+  /** Starting bodyweight when the goal journey began */
+  startWeightKg: z.number().positive().optional(),
+  /** Target bodyweight at the end of the journey (e.g. startWeightKg - 10 for "lose 10kg") */
+  goalWeightKg: z.number().positive().optional(),
+  /** Planned journey horizon in weeks (e.g. 26 weeks = ~6 months) */
+  targetDurationWeeks: z.number().int().min(2).max(104).optional(),
   /** Target weekly bodyweight change as % of current bodyweight (e.g. -0.60 for Cut, +0.25 for Lean Bulk) */
-  targetWeeklyRatePctBW: z.number().min(-1.25).max(0.75).default(-0.6),
+  targetWeeklyRatePctBW: z.number().min(-1.25).max(0.75).default(-0.5),
   plannedLiftDaysPerWeek: z.number().int().min(2).max(6).default(4),
   sessionCapMinutes: z.number().int().min(30).max(120).default(60),
   priorityMuscles: z.array(HevyMuscleGroupSchema).max(2).default(["chest", "upper_back"]),
-  goalWeightKg: z.number().positive().optional(),
   startedAtDateKey: z.string(),
   /** Strictly opt-in (`false` by default) to avoid unexpected Hevy feed image posts */
   optInWorkoutShareCard: z.boolean().default(false),
 });
 export type PhaseConfig = z.infer<typeof PhaseConfigSchema>;
+
+export const ExtraActivityTypeSchema = z.enum([
+  "run",
+  "walk",
+  "cycle",
+  "swim",
+  "hiit",
+  "sports",
+  "other",
+]);
+export type ExtraActivityType = z.infer<typeof ExtraActivityTypeSchema>;
+
+export const ActivityIntensitySchema = z.enum(["easy", "moderate", "vigorous"]);
+export type ActivityIntensity = z.infer<typeof ActivityIntensitySchema>;
+
+export const ExtraActivityLogSchema = z.object({
+  id: z.string(),
+  dateKey: z.string(),
+  loggedAt: z.string(),
+  activityType: ExtraActivityTypeSchema,
+  title: z.string(),
+  durationMinutes: z.number().positive(),
+  intensity: ActivityIntensitySchema.default("moderate"),
+  distanceKm: z.number().positive().optional(),
+  caloriesBurned: z.number().nonnegative(),
+});
+export type ExtraActivityLog = z.infer<typeof ExtraActivityLogSchema>;
 
 export const ScaleEntrySchema = z.object({
   dateKey: z.string(),
@@ -241,6 +285,7 @@ export const CutBulkAppStateSchema = z.object({
   recipes: z.array(HouseholdRecipeSchema).default([]),
   brands: z.array(HouseholdBrandSchema).default([]),
   mealLogs: z.array(MealLogSchema).default([]),
+  extraActivities: z.array(ExtraActivityLogSchema).optional(),
   habits: z.array(UserDishHabitSchema).default([]),
   hevyWorkouts: z.array(HevyWorkoutSchema).default([]),
   hevyRoutines: z.array(HevyRoutineSchema).default([]),

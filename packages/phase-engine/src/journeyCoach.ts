@@ -1,0 +1,1434 @@
+import {
+  DEFAULT_LIFTER_TARGETS,
+  daysBetweenDateKeys,
+  round1,
+  round2,
+  type ActivityIntensity,
+  type CompoundLiftDiagnostic,
+  type CutBulkAppState,
+  type DailyActivityLevel,
+  type ExtraActivityLog,
+  type ExtraActivityType,
+  type HevyExerciseHistoryEntry,
+  type HevyExerciseTemplate,
+  type HevyMuscleGroup,
+  type HevyRoutine,
+  type LifterProfile,
+  type NutrientProfile,
+  type PhaseConfig,
+  type ScaleEntry,
+} from "@cutbulk/shared";
+import { computeAdaptiveTdee, resolveEffectiveLeanMassKg } from "./adaptiveTdee";
+import {
+  addDaysToDateKey,
+  computeEwmaWeightSeries,
+  computeWeeklyWeightVelocity,
+} from "./ewmaWeight";
+import { analyzeHevyWorkoutEnergy, inferExercisePrimaryMuscle } from "./fuelAllocator";
+import { isCompoundMovement } from "./routineTransformer";
+import { analyzeCompoundExerciseHistory } from "./strengthDiagnostics";
+
+export interface DailyEnergyLedger {
+  dateKey: string;
+  currentWeightKg: number;
+  weightSource: "hevy" | "local" | "onboarding";
+  bmrKcal: number;
+  baseNeatKcal: number;
+  restingDailyBurnKcal: number;
+  hevyLiftBurnKcal: number;
+  extraActivityBurnKcal: number;
+  totalBurnedTodayKcal: number;
+  goalDailyDeltaKcal: number;
+  recommendedIntakeKcal: number;
+  consumedKcal: number;
+  remainingIntakeKcal: number;
+  netBalanceVsBurnKcal: number;
+  macroTargets: NutrientProfile;
+}
+
+export interface JourneyCoachInsight {
+  tone: "shoutout" | "motivate" | "neutral";
+  badge: string;
+  headline: string;
+  detail: string;
+  progressPct: number;
+  weeksElapsed: number;
+  totalWeeks: number;
+  projectedWeeklyDeltaKg: number;
+  requiredWeeklyDeltaKg: number;
+}
+
+export interface SuggestedRoutineExerciseItem {
+  templateId: string;
+  title: string;
+  sets: number;
+  repStart: number;
+  repEnd: number;
+  restSeconds: number;
+  note?: string;
+}
+
+export interface JourneyRoutineRecommendation {
+  sessionTitle: string;
+  adaptationTag: string;
+  estimatedMinutes: number;
+  totalWorkingSets: number;
+  sourceHevyRoutineId?: string;
+  exercises: SuggestedRoutineExerciseItem[];
+}
+
+const KCAL_PER_KG_TISSUE = 7700;
+const DEFAULT_WEIGHT_KG = 78;
+const MAX_HEADLINE_CHARS = 72;
+const MAX_DETAIL_CHARS = 115;
+
+/**
+ * Compendium of Physical Activities net METs (gross MET minus 1.0 resting MET)
+ * so basal metabolic rate is never double-counted against daily resting expenditure.
+ */
+const NET_METS_BY_ACTIVITY: Record<
+  ExtraActivityType,
+  Record<ActivityIntensity, number>
+> = {
+  run: { easy: 6.2, moderate: 8.3, vigorous: 10.5 },
+  walk: { easy: 2.2, moderate: 3.0, vigorous: 4.2 },
+  cycle: { easy: 4.0, moderate: 6.0, vigorous: 8.5 },
+  swim: { easy: 4.8, moderate: 6.8, vigorous: 8.8 },
+  hiit: { easy: 5.5, moderate: 7.4, vigorous: 9.2 },
+  sports: { easy: 4.5, moderate: 6.0, vigorous: 7.8 },
+  other: { easy: 3.2, moderate: 4.6, vigorous: 6.0 },
+};
+
+const BASE_NEAT_MULTIPLIER: Record<DailyActivityLevel, number> = {
+  sedentary: 0.2,
+  lightly_active: 0.3,
+  moderately_active: 0.42,
+  very_active: 0.55,
+};
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function normalizeZero(value: number): number {
+  return Object.is(value, -0) || value === 0 ? 0 : value;
+}
+
+function capCopy(text: string, maxChars: number): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  return `${trimmed.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+function formatSignedKg(kg: number): string {
+  const clean = normalizeZero(round2(kg));
+  return `${clean >= 0 ? "+" : ""}${clean.toFixed(2)} kg`;
+}
+
+function extractWorkoutDateKey(startTime: string): string {
+  return startTime.slice(0, 10);
+}
+
+/**
+ * Estimates net exercise energy expenditure above resting metabolism (never double-counting BMR).
+ */
+export function estimateExtraActivityBurn(params: {
+  activityType: ExtraActivityType;
+  durationMinutes: number;
+  weightKg: number;
+  intensity?: ActivityIntensity;
+  distanceKm?: number;
+}): number {
+  if (!(params.durationMinutes > 0)) {
+    return 0;
+  }
+
+  const mins = clamp(params.durationMinutes, 1, 600);
+  const hours = mins / 60;
+  const weightKg = clamp(params.weightKg || DEFAULT_WEIGHT_KG, 35, 250);
+  const intensity: ActivityIntensity = params.intensity ?? "moderate";
+
+  if (
+    params.activityType === "run" &&
+    typeof params.distanceKm === "number" &&
+    params.distanceKm > 0
+  ) {
+    const speedKmh = params.distanceKm / hours;
+    // Margaria net running transport cost (~0.98 kcal/kg/km across standard running speeds),
+    // tapering smoothly toward brisk walk-jog economy below 7 km/h and slight drag above 16 km/h.
+    let netKcalPerKgKm = 0.98;
+    if (speedKmh < 7) {
+      netKcalPerKgKm = clamp(0.62 + ((speedKmh - 4) / 3) * 0.36, 0.55, 0.98);
+    } else if (speedKmh > 16) {
+      netKcalPerKgKm = clamp(0.98 + (speedKmh - 16) * 0.015, 0.98, 1.08);
+    }
+
+    const rawNetBurn = netKcalPerKgKm * weightKg * params.distanceKm;
+    const minReasonableBurn = 2.5 * weightKg * hours;
+    const maxReasonableBurn = 16.5 * weightKg * hours;
+    return Math.max(1, Math.round(clamp(rawNetBurn, minReasonableBurn, maxReasonableBurn)));
+  }
+
+  const netMet = NET_METS_BY_ACTIVITY[params.activityType][intensity];
+  return Math.max(1, Math.round(netMet * weightKg * hours));
+}
+
+/**
+ * Derives phase classification and muscle-preserving weekly/daily rate targets from a weight timeline.
+ */
+export function computeGoalRateFromTimeline(params: {
+  startWeightKg: number;
+  goalWeightKg: number;
+  targetDurationWeeks: number;
+}): {
+  phaseType: PhaseConfig["phaseType"];
+  weeklyDeltaKg: number;
+  targetWeeklyRatePctBW: number;
+  dailyDeltaKcal: number;
+} {
+  const startWeightKg = Math.max(35, params.startWeightKg || DEFAULT_WEIGHT_KG);
+  const goalWeightKg = Math.max(35, params.goalWeightKg || startWeightKg);
+  const weeks = Math.max(2, params.targetDurationWeeks || 26);
+
+  const diffKg = goalWeightKg - startWeightKg;
+  const phaseType: PhaseConfig["phaseType"] =
+    diffKg < -0.75 ? "cut" : diffKg > 0.75 ? "lean_bulk" : "recomp";
+
+  const rawWeeklyKg = diffKg / weeks;
+  const rawPctBW = (rawWeeklyKg / startWeightKg) * 100;
+  // Muscle-preserving physiological rate bounds: -1.00% BW/wk max cut, +0.55% BW/wk max lean bulk
+  const clampedRawPctBW = clamp(rawPctBW, -1.0, 0.55);
+
+  const effectiveWeeklyKg = (clampedRawPctBW / 100) * startWeightKg;
+  const dailyDeltaKcal = normalizeZero(
+    Math.round((effectiveWeeklyKg * KCAL_PER_KG_TISSUE) / 7)
+  );
+
+  return {
+    phaseType,
+    weeklyDeltaKg: normalizeZero(round2(effectiveWeeklyKg)),
+    targetWeeklyRatePctBW: normalizeZero(round2(clampedRawPctBW)),
+    dailyDeltaKcal,
+  };
+}
+
+function resolveRelevantScaleEntries(
+  scaleEntries: ScaleEntry[],
+  dateKey: string
+): ScaleEntry[] {
+  const valid = scaleEntries.filter((e) => Boolean(e.dateKey) && e.weightKg > 0);
+  if (valid.length === 0) return [];
+  const upToDate = valid.filter((e) => e.dateKey <= dateKey);
+  return upToDate.length > 0 ? upToDate : valid;
+}
+
+function resolveLatestCompositionEntry(
+  relevantEntries: ScaleEntry[],
+  currentWeightKg: number
+): ScaleEntry | undefined {
+  if (relevantEntries.length === 0) return undefined;
+  const sorted = [...relevantEntries].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+  for (let i = sorted.length - 1; i >= 0; i -= 1) {
+    if (sorted[i].leanMassKg !== undefined || sorted[i].fatPercent !== undefined) {
+      return {
+        ...sorted[i],
+        weightKg: currentWeightKg > 0 ? currentWeightKg : sorted[i].weightKg,
+      };
+    }
+  }
+  return undefined;
+}
+
+function computeRestingBmrKcal(
+  profile: LifterProfile,
+  currentWeightKg: number,
+  compositionEntry: ScaleEntry | undefined
+): number {
+  const lbmKg = resolveEffectiveLeanMassKg(compositionEntry);
+  if (lbmKg !== undefined && lbmKg > 0) {
+    return Math.max(900, Math.round(370 + 21.6 * lbmKg));
+  }
+  const sexOffset =
+    profile.sex === "male" ? 5 : profile.sex === "female" ? -161 : -78;
+  const rawMifflin =
+    10 * currentWeightKg +
+    6.25 * profile.heightCm -
+    5 * profile.ageYears +
+    sexOffset;
+  return Math.max(900, Math.round(rawMifflin));
+}
+
+/**
+ * Computes the complete daily metabolic energy ledger:
+ * resting BMR + base NEAT (gently credibility-blended with observed non-exercise expenditure)
+ * + net Hevy resistance burn + net extra cardio/sports burn -> goal-calibrated daily intake & macros.
+ */
+export function computeDailyEnergyLedger(params: {
+  state: CutBulkAppState;
+  dateKey: string;
+  templatesById: Record<string, HevyExerciseTemplate>;
+}): DailyEnergyLedger {
+  const { state, dateKey } = params;
+  const templatesById = params.templatesById ?? {};
+
+  // 1. Resolve smoothed currentWeightKg & weightSource
+  const relevantScale = resolveRelevantScaleEntries(state.scaleEntries, dateKey);
+  let currentWeightKg: number;
+  let weightSource: DailyEnergyLedger["weightSource"];
+
+  if (relevantScale.length > 0) {
+    const ewma = computeEwmaWeightSeries(relevantScale);
+    currentWeightKg =
+      ewma.length > 0
+        ? round2(ewma[ewma.length - 1].trendWeightKg)
+        : round2(relevantScale[relevantScale.length - 1].weightKg);
+    weightSource = state.scaleEntries.some((e) => e.source === "hevy")
+      ? "hevy"
+      : "local";
+  } else {
+    const onboardingWeight =
+      state.profile.baselineWeightKg ??
+      state.phaseConfig.startWeightKg ??
+      DEFAULT_WEIGHT_KG;
+    currentWeightKg = round2(onboardingWeight > 0 ? onboardingWeight : DEFAULT_WEIGHT_KG);
+    weightSource = "onboarding";
+  }
+
+  // 2. Compute BMR (Katch-McArdle when LBM/fat% exists in scaleEntries, else Mifflin-St Jeor)
+  const compositionEntry = resolveLatestCompositionEntry(relevantScale, currentWeightKg);
+  const bmrKcal = computeRestingBmrKcal(state.profile, currentWeightKg, compositionEntry);
+
+  // 3. Base non-exercise NEAT + gentle adaptive TDEE non-exercise blending when credibility > 0.25
+  const activityLevel: DailyActivityLevel =
+    state.profile.dailyActivityLevel ?? "lightly_active";
+  const neatMultiplier = BASE_NEAT_MULTIPLIER[activityLevel] ?? 0.3;
+  const priorBaseNeatKcal = Math.round(bmrKcal * neatMultiplier);
+  const priorRestingBurnKcal = bmrKcal + priorBaseNeatKcal;
+
+  let restingDailyBurnKcal = priorRestingBurnKcal;
+
+  if (relevantScale.length >= 2 && state.mealLogs.length >= 6) {
+    const adaptive = computeAdaptiveTdee({
+      profile: state.profile,
+      phaseConfig: state.phaseConfig,
+      scaleEntries: state.scaleEntries,
+      mealLogs: state.mealLogs,
+      confirmedLowCalorieDateKeys: state.confirmedLowCalorieDateKeys,
+      referenceDateKey: dateKey,
+    });
+
+    if (adaptive.credibilityWeight > 0.25 && adaptive.observedTdeeKcal !== null) {
+      const windowStartKey = addDaysToDateKey(dateKey, -13);
+      let exerciseBurn14Kcal = 0;
+
+      for (const workout of state.hevyWorkouts) {
+        const wkDate = extractWorkoutDateKey(workout.start_time);
+        if (wkDate >= windowStartKey && wkDate <= dateKey) {
+          exerciseBurn14Kcal += analyzeHevyWorkoutEnergy({
+            workout,
+            bodyWeightKg: currentWeightKg,
+            templatesById,
+          }).estimatedNetLiftBurnKcal;
+        }
+      }
+
+      for (const act of state.extraActivities ?? []) {
+        if (act.dateKey >= windowStartKey && act.dateKey <= dateKey) {
+          exerciseBurn14Kcal += Math.max(0, act.caloriesBurned);
+        }
+      }
+
+      const meanDailyExercise14 = exerciseBurn14Kcal / 14;
+      const observedNonExerciseKcal = clamp(
+        adaptive.observedTdeeKcal - meanDailyExercise14,
+        Math.round(bmrKcal * 1.08),
+        Math.round(bmrKcal * 1.85)
+      );
+
+      const blendWeight = clamp((adaptive.credibilityWeight - 0.25) * 0.6, 0, 0.45);
+      const blendedResting =
+        (1 - blendWeight) * priorRestingBurnKcal +
+        blendWeight * observedNonExerciseKcal;
+
+      restingDailyBurnKcal = Math.max(
+        Math.round(bmrKcal * 1.08),
+        Math.round(
+          clamp(blendedResting, priorRestingBurnKcal - 220, priorRestingBurnKcal + 220)
+        )
+      );
+    }
+  }
+
+  const baseNeatKcal = Math.max(0, restingDailyBurnKcal - bmrKcal);
+
+  // 4. Today's net Hevy resistance training burn + net extra activity burn
+  const todayHevyWorkouts = state.hevyWorkouts.filter(
+    (w) => extractWorkoutDateKey(w.start_time) === dateKey
+  );
+  const hevyLiftBurnKcal = Math.round(
+    todayHevyWorkouts.reduce(
+      (sum, workout) =>
+        sum +
+        analyzeHevyWorkoutEnergy({
+          workout,
+          bodyWeightKg: currentWeightKg,
+          templatesById,
+        }).estimatedNetLiftBurnKcal,
+      0
+    )
+  );
+
+  const extraActivityBurnKcal = Math.round(
+    (state.extraActivities ?? [])
+      .filter((a) => a.dateKey === dateKey)
+      .reduce((sum, a) => sum + Math.max(0, a.caloriesBurned), 0)
+  );
+
+  const totalBurnedTodayKcal =
+    restingDailyBurnKcal + hevyLiftBurnKcal + extraActivityBurnKcal;
+
+  // 5. Goal daily calorie delta from timeline weights (when present) or targetWeeklyRatePctBW
+  const timelineStartKg =
+    state.phaseConfig.startWeightKg ??
+    (state.phaseConfig.targetDurationWeeks !== undefined
+      ? state.profile.baselineWeightKg
+      : undefined);
+  const timelineGoalKg = state.phaseConfig.goalWeightKg;
+
+  let goalDailyDeltaKcal: number;
+  let effectivePhaseType: PhaseConfig["phaseType"] = state.phaseConfig.phaseType;
+
+  if (
+    typeof timelineStartKg === "number" &&
+    timelineStartKg > 0 &&
+    typeof timelineGoalKg === "number" &&
+    timelineGoalKg > 0
+  ) {
+    const timeline = computeGoalRateFromTimeline({
+      startWeightKg: timelineStartKg,
+      goalWeightKg: timelineGoalKg,
+      targetDurationWeeks: state.phaseConfig.targetDurationWeeks ?? 26,
+    });
+    goalDailyDeltaKcal = timeline.dailyDeltaKcal;
+    effectivePhaseType = timeline.phaseType;
+  } else {
+    const clampedPct = clamp(state.phaseConfig.targetWeeklyRatePctBW, -1.0, 0.55);
+    const weeklyDeltaKg = (clampedPct / 100) * currentWeightKg;
+    goalDailyDeltaKcal = normalizeZero(
+      Math.round((weeklyDeltaKg * KCAL_PER_KG_TISSUE) / 7)
+    );
+  }
+
+  // 6. Muscle-sparing intake floor & daily intake accounting
+  const muscleSparingFloorKcal = Math.max(1200, Math.round(bmrKcal * 0.85));
+  const recommendedIntakeKcal = Math.max(
+    muscleSparingFloorKcal,
+    Math.round(totalBurnedTodayKcal + goalDailyDeltaKcal)
+  );
+
+  const todayMeals = state.mealLogs.filter((m) => m.dateKey === dateKey);
+  const consumedKcal = Math.round(
+    todayMeals.reduce((sum, m) => sum + Math.max(0, m.totalNutrients.calories), 0)
+  );
+  const remainingIntakeKcal = normalizeZero(
+    Math.round(recommendedIntakeKcal - consumedKcal)
+  );
+  const netBalanceVsBurnKcal = normalizeZero(
+    Math.round(consumedKcal - totalBurnedTodayKcal)
+  );
+
+  // 7. Muscle-preserving daily macro & micronutrient targets
+  const isCut = effectivePhaseType === "cut" || goalDailyDeltaKcal <= -150;
+  const proteinPerKg = isCut ? 2.1 : 1.85;
+  const proteinG = clamp(
+    Math.round(proteinPerKg * currentWeightKg),
+    Math.round(1.5 * currentWeightKg),
+    260
+  );
+  const fatG = Math.max(40, Math.round(0.8 * currentWeightKg));
+  const carbsG = Math.max(
+    45,
+    Math.round((recommendedIntakeKcal - 4 * proteinG - 9 * fatG) / 4)
+  );
+  const fiberG = clamp(Math.round((recommendedIntakeKcal / 1000) * 14), 22, 48);
+
+  const microScale = clamp(
+    recommendedIntakeKcal / DEFAULT_LIFTER_TARGETS.calories,
+    0.85,
+    1.35
+  );
+  const activeSessionToday = hevyLiftBurnKcal + extraActivityBurnKcal >= 200;
+  const electrolyteBoost = activeSessionToday ? 1.1 : 1.0;
+
+  const macroTargets: NutrientProfile = {
+    calories: recommendedIntakeKcal,
+    proteinG,
+    carbsG,
+    fatG,
+    fiberG,
+    ironMg: state.profile.sex === "male" ? 11 : round1(DEFAULT_LIFTER_TARGETS.ironMg),
+    calciumMg: Math.round(
+      DEFAULT_LIFTER_TARGETS.calciumMg * clamp(microScale, 1.0, 1.2)
+    ),
+    vitaminB12Mcg: round1(DEFAULT_LIFTER_TARGETS.vitaminB12Mcg),
+    vitaminCMg: Math.round(DEFAULT_LIFTER_TARGETS.vitaminCMg * microScale),
+    sodiumMg: Math.round(DEFAULT_LIFTER_TARGETS.sodiumMg * electrolyteBoost),
+    potassiumMg: Math.round(DEFAULT_LIFTER_TARGETS.potassiumMg * electrolyteBoost),
+    saturatedFatG: Math.max(14, Math.round(fatG * 0.28)),
+    sugarG: Math.max(24, Math.round(DEFAULT_LIFTER_TARGETS.sugarG * microScale)),
+  };
+
+  return {
+    dateKey,
+    currentWeightKg,
+    weightSource,
+    bmrKcal,
+    baseNeatKcal,
+    restingDailyBurnKcal,
+    hevyLiftBurnKcal,
+    extraActivityBurnKcal,
+    totalBurnedTodayKcal,
+    goalDailyDeltaKcal,
+    recommendedIntakeKcal,
+    consumedKcal,
+    remainingIntakeKcal,
+    netBalanceVsBurnKcal,
+    macroTargets,
+  };
+}
+
+function collectCompoundDiagnostics(
+  exerciseHistoryById: Record<string, HevyExerciseHistoryEntry[]> | undefined,
+  templatesById: Record<string, HevyExerciseTemplate>
+): CompoundLiftDiagnostic[] {
+  if (!exerciseHistoryById) return [];
+  const diagnostics: CompoundLiftDiagnostic[] = [];
+  for (const [templateId, entries] of Object.entries(exerciseHistoryById)) {
+    if (!entries || entries.length === 0) continue;
+    const template = templatesById[templateId];
+    const title = template?.title ?? entries[0]?.workout_title ?? templateId;
+    const primary = inferExercisePrimaryMuscle(templateId, title, templatesById);
+    if (!isCompoundMovement(primary, title, template)) continue;
+    diagnostics.push(
+      analyzeCompoundExerciseHistory({
+        exerciseTemplateId: templateId,
+        exerciseTitle: title,
+        entries,
+      })
+    );
+  }
+  return diagnostics;
+}
+
+/**
+ * Evaluates journey pace, daily calories/protein, workouts, and compound lift retention
+ * to emit a concise, jargon-free shoutout, constructive motivation, or neutral prompt.
+ */
+export function evaluateJourneyCoachInsight(params: {
+  state: CutBulkAppState;
+  ledger: DailyEnergyLedger;
+  dateKey: string;
+  exerciseHistoryById?: Record<string, HevyExerciseHistoryEntry[]>;
+  templatesById: Record<string, HevyExerciseTemplate>;
+}): JourneyCoachInsight {
+  const { state, ledger, dateKey } = params;
+  const templatesById = params.templatesById ?? {};
+
+  const totalWeeks = Math.max(2, state.phaseConfig.targetDurationWeeks ?? 26);
+  const startDateKey = state.phaseConfig.startedAtDateKey || dateKey;
+  const elapsedDays = Math.max(0, daysBetweenDateKeys(startDateKey, dateKey));
+  const weeksElapsed = normalizeZero(round1(elapsedDays / 7));
+
+  const relevantScale = resolveRelevantScaleEntries(state.scaleEntries, dateKey);
+  const ewmaSeries = computeEwmaWeightSeries(relevantScale);
+  const earliestScaleKg = ewmaSeries[0]?.rawWeightKg;
+
+  const startWeightKg =
+    state.phaseConfig.startWeightKg ??
+    state.profile.baselineWeightKg ??
+    earliestScaleKg ??
+    ledger.currentWeightKg;
+
+  const goalWeightKg =
+    state.phaseConfig.goalWeightKg ??
+    (state.phaseConfig.phaseType === "cut"
+      ? round2(startWeightKg * 0.92)
+      : state.phaseConfig.phaseType === "lean_bulk"
+        ? round2(startWeightKg * 1.05)
+        : startWeightKg);
+
+  const totalGoalDeltaKg = goalWeightKg - startWeightKg;
+  let progressPct = 0;
+  if (Math.abs(totalGoalDeltaKg) >= 0.5) {
+    const achievedDeltaKg = ledger.currentWeightKg - startWeightKg;
+    progressPct = clamp(
+      Math.round((achievedDeltaKg / totalGoalDeltaKg) * 100),
+      0,
+      100
+    );
+  } else {
+    progressPct = clamp(Math.round((weeksElapsed / totalWeeks) * 100), 0, 100);
+  }
+
+  // Required weekly delta toward goal weight across remaining timeline
+  let requiredWeeklyDeltaKg: number;
+  if (state.phaseConfig.goalWeightKg !== undefined && Math.abs(totalGoalDeltaKg) >= 0.5) {
+    const remainingWeeks = Math.max(1, totalWeeks - weeksElapsed);
+    const remainingDeltaKg =
+      weeksElapsed === 0
+        ? totalGoalDeltaKg
+        : goalWeightKg - ledger.currentWeightKg;
+    const rawRequired =
+      weeksElapsed === 0
+        ? totalGoalDeltaKg / totalWeeks
+        : remainingDeltaKg / remainingWeeks;
+    requiredWeeklyDeltaKg = normalizeZero(
+      round2(
+        clamp(
+          rawRequired,
+          -0.01 * ledger.currentWeightKg,
+          0.0055 * ledger.currentWeightKg
+        )
+      )
+    );
+  } else {
+    requiredWeeklyDeltaKg = normalizeZero(
+      round2((ledger.goalDailyDeltaKcal * 7) / KCAL_PER_KG_TISSUE)
+    );
+  }
+
+  const plannedWeeklyKg = normalizeZero(
+    round2((ledger.goalDailyDeltaKcal * 7) / KCAL_PER_KG_TISSUE)
+  );
+
+  // Today & trailing 7-day nutrition + workout facts
+  const todayMeals = state.mealLogs.filter((m) => m.dateKey === dateKey);
+  const consumedProteinG = round1(
+    todayMeals.reduce((sum, m) => sum + Math.max(0, m.totalNutrients.proteinG), 0)
+  );
+  const targetProteinG = Math.max(1, ledger.macroTargets.proteinG);
+  const proteinRatio = consumedProteinG / targetProteinG;
+
+  const todayWorkouts = state.hevyWorkouts.filter(
+    (w) => extractWorkoutDateKey(w.start_time) === dateKey
+  );
+  const todayExtras = (state.extraActivities ?? []).filter(
+    (a) => a.dateKey === dateKey
+  );
+  const didTrainToday = todayWorkouts.length > 0 || todayExtras.length > 0;
+
+  // Trailing 7-day logged intake average (for completed prior days + today if complete)
+  const kcalByDay7 = new Map<string, number>();
+  for (let i = 0; i < 7; i += 1) {
+    const dk = addDaysToDateKey(dateKey, -i);
+    const daySum = state.mealLogs
+      .filter((m) => m.dateKey === dk)
+      .reduce((s, m) => s + Math.max(0, m.totalNutrients.calories), 0);
+    if (daySum >= 0.45 * ledger.recommendedIntakeKcal) {
+      kcalByDay7.set(dk, daySum);
+    }
+  }
+  const trailing7AvgKcal =
+    kcalByDay7.size > 0
+      ? Array.from(kcalByDay7.values()).reduce((a, b) => a + b, 0) / kcalByDay7.size
+      : null;
+
+  // Projected weekly delta from multi-day EWMA velocity when available, else trailing energy balance
+  const ewmaSpanDays =
+    ewmaSeries.length >= 2
+      ? daysBetweenDateKeys(
+          ewmaSeries[0].dateKey,
+          ewmaSeries[ewmaSeries.length - 1].dateKey
+        )
+      : 0;
+  const velocity = computeWeeklyWeightVelocity(ewmaSeries);
+
+  let projectedWeeklyDeltaKg = 0;
+  if (ewmaSeries.length >= 2 && ewmaSpanDays >= 4) {
+    projectedWeeklyDeltaKg = normalizeZero(velocity.weeklyChangeKg);
+  } else if (trailing7AvgKcal !== null) {
+    const estDailyDelta = trailing7AvgKcal - ledger.totalBurnedTodayKcal;
+    projectedWeeklyDeltaKg = normalizeZero(
+      round2((estDailyDelta * 7) / KCAL_PER_KG_TISSUE)
+    );
+  }
+
+  const effectivePhase: PhaseConfig["phaseType"] =
+    ledger.goalDailyDeltaKcal <= -150
+      ? "cut"
+      : ledger.goalDailyDeltaKcal >= 150
+        ? "lean_bulk"
+        : state.phaseConfig.phaseType;
+
+  const intakeDiffKcal = ledger.consumedKcal - ledger.recommendedIntakeKcal;
+  const intakePctDiff =
+    Math.abs(intakeDiffKcal) / Math.max(1, ledger.recommendedIntakeKcal);
+
+  // Strength diagnostics check
+  const compoundDiagnostics = collectCompoundDiagnostics(
+    params.exerciseHistoryById,
+    templatesById
+  );
+  const dippingCompounds = compoundDiagnostics.filter(
+    (d) =>
+      d.status === "dipping" ||
+      (d.exposuresAnalyzed >= 2 &&
+        d.e1rmDeltaPct <= -2.0 &&
+        d.latestFatigueDropOffRatio >= 0.3)
+  );
+
+  // Multi-week weight trend check (within +-20% of planned weekly pace)
+  const referencePaceKg =
+    Math.abs(plannedWeeklyKg) >= 0.1 ? plannedWeeklyKg : requiredWeeklyDeltaKg;
+  const hasMultiWeekTrendOnPace =
+    ewmaSeries.length >= 3 &&
+    ewmaSpanDays >= 10 &&
+    Math.abs(referencePaceKg) >= 0.1 &&
+    Math.sign(velocity.weeklyChangeKg) === Math.sign(referencePaceKg) &&
+    Math.abs(velocity.weeklyChangeKg - referencePaceKg) <=
+      Math.abs(referencePaceKg) * 0.2 + 0.02;
+
+  const makeResult = (
+    tone: JourneyCoachInsight["tone"],
+    badge: string,
+    headline: string,
+    detail: string
+  ): JourneyCoachInsight => ({
+    tone,
+    badge,
+    headline: capCopy(headline, MAX_HEADLINE_CHARS),
+    detail: capCopy(detail, MAX_DETAIL_CHARS),
+    progressPct,
+    weeksElapsed,
+    totalWeeks,
+    projectedWeeklyDeltaKg,
+    requiredWeeklyDeltaKg,
+  });
+
+  // ---------------------------------------------------------------------------
+  // 1. Constructive Motivations (course-correction triggers)
+  // ---------------------------------------------------------------------------
+  if (effectivePhase === "cut" && intakeDiffKcal > 200) {
+    const overKcal = Math.round(intakeDiffKcal);
+    const walkKcalPerMin = Math.max(3.2, (3.0 * ledger.currentWeightKg) / 60);
+    const walkMins = clamp(Math.round(overKcal / walkKcalPerMin), 15, 60);
+    return makeResult(
+      "motivate",
+      "Pace check",
+      `${overKcal} kcal above target — a ${walkMins}-min walk keeps your pace.`,
+      `Or go lighter at your next meal to stay right on your ${goalWeightKg} kg cut timeline.`
+    );
+  }
+
+  if (effectivePhase === "cut" && dippingCompounds.length > 0) {
+    const primaryDip = dippingCompounds[0].exerciseTitle.replace(/\s*\(.*\)/, "");
+    return makeResult(
+      "motivate",
+      "Muscle shield",
+      "Strength dipped on recent lifts — trimmed fatigue sets to protect muscle.",
+      `Keep top weight on ${primaryDip}, drop 1 late set, and hit ${targetProteinG}g protein today.`
+    );
+  }
+
+  if (
+    todayMeals.length > 0 &&
+    ledger.consumedKcal > 0.65 * ledger.recommendedIntakeKcal &&
+    proteinRatio < 0.65
+  ) {
+    const neededProteinG = Math.max(15, Math.round(targetProteinG - consumedProteinG));
+    return makeResult(
+      "motivate",
+      "Protein focus",
+      "Protein is running low — add lean protein next meal to protect muscle.",
+      `${Math.round(consumedProteinG)}g of ${targetProteinG}g logged so far — add ~${neededProteinG}g lean protein today.`
+    );
+  }
+
+  if (
+    effectivePhase === "lean_bulk" &&
+    ((todayMeals.length > 0 &&
+      ledger.consumedKcal < 0.7 * ledger.recommendedIntakeKcal) ||
+      (kcalByDay7.size >= 3 &&
+        trailing7AvgKcal !== null &&
+        trailing7AvgKcal < 0.8 * ledger.recommendedIntakeKcal &&
+        ledger.consumedKcal < 0.85 * ledger.recommendedIntakeKcal))
+  ) {
+    const gapKcal = Math.max(
+      200,
+      Math.round(
+        todayMeals.length > 0
+          ? ledger.recommendedIntakeKcal - ledger.consumedKcal
+          : ledger.recommendedIntakeKcal - (trailing7AvgKcal ?? 0)
+      )
+    );
+    return makeResult(
+      "motivate",
+      "Fuel growth",
+      `${gapKcal} kcal short of bulk target — add carbs and protein today.`,
+      `Consistent daily fuel powers new reps toward your ${goalWeightKg} kg lean bulk goal.`
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2. Earned Shoutouts (wins & consistency)
+  // ---------------------------------------------------------------------------
+  if (
+    didTrainToday &&
+    todayMeals.length > 0 &&
+    intakePctDiff <= 0.12 &&
+    proteinRatio >= 0.75
+  ) {
+    const activeBurn = ledger.hevyLiftBurnKcal + ledger.extraActivityBurnKcal;
+    return makeResult(
+      "shoutout",
+      "Locked in",
+      "Strong work — workout logged and daily fuel right on target.",
+      `${activeBurn} kcal active burn covered with ${Math.round(consumedProteinG)}g protein for recovery.`
+    );
+  }
+
+  if (todayMeals.length > 0 && intakePctDiff <= 0.12 && proteinRatio >= 0.85) {
+    return makeResult(
+      "shoutout",
+      "On pace",
+      "Right on pace — calories and muscle-protecting protein locked in.",
+      `${ledger.consumedKcal} of ${ledger.recommendedIntakeKcal} kcal and ${Math.round(consumedProteinG)}g protein logged today.`
+    );
+  }
+
+  if (hasMultiWeekTrendOnPace) {
+    const wkLabel = Math.max(1, Math.round(weeksElapsed));
+    return makeResult(
+      "shoutout",
+      `Week ${wkLabel} · On pace`,
+      "Weight trend is tracking right on pace with your goal timeline.",
+      `Averaging ${formatSignedKg(velocity.weeklyChangeKg)}/wk vs ${formatSignedKg(referencePaceKg)}/wk target (${progressPct}% to ${goalWeightKg} kg).`
+    );
+  }
+
+  if (
+    didTrainToday &&
+    ledger.consumedKcal <= 1.12 * ledger.recommendedIntakeKcal
+  ) {
+    const activeBurn = ledger.hevyLiftBurnKcal + ledger.extraActivityBurnKcal;
+    return makeResult(
+      "shoutout",
+      "Session done",
+      `Strong work — +${activeBurn} kcal active burn added to today's budget.`,
+      `${Math.max(0, ledger.remainingIntakeKcal)} kcal and ${Math.max(0, Math.round(targetProteinG - consumedProteinG))}g protein left to fuel recovery.`
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. Neutral (fresh day before meals/workouts, or mid-day progress)
+  // ---------------------------------------------------------------------------
+  if (todayMeals.length === 0 && !didTrainToday) {
+    const dayBadge =
+      weeksElapsed >= 1
+        ? `Week ${Math.max(1, Math.ceil(weeksElapsed))}`
+        : `Day ${Math.max(1, elapsedDays + 1)}`;
+    return makeResult(
+      "neutral",
+      dayBadge,
+      `Today's target: ${ledger.recommendedIntakeKcal} kcal and ${targetProteinG}g protein.`,
+      `Calibrated to ${ledger.totalBurnedTodayKcal} kcal daily burn toward ${goalWeightKg} kg.`
+    );
+  }
+
+  if (intakePctDiff <= 0.12 && proteinRatio < 0.85) {
+    const remProt = Math.max(10, Math.round(targetProteinG - consumedProteinG));
+    return makeResult(
+      "motivate",
+      "Close to target",
+      `Calories on pace — add ${remProt}g lean protein to hit your muscle goal.`,
+      `${ledger.consumedKcal} kcal and ${Math.round(consumedProteinG)}g of ${targetProteinG}g protein logged today.`
+    );
+  }
+
+  if (intakeDiffKcal > 200) {
+    const overKcal = Math.round(intakeDiffKcal);
+    return makeResult(
+      "motivate",
+      "Pace check",
+      `${overKcal} kcal above today's target — ease up slightly next meal.`,
+      `${ledger.consumedKcal} kcal logged against ${ledger.recommendedIntakeKcal} kcal target today.`
+    );
+  }
+
+  const remKcal = Math.max(0, ledger.remainingIntakeKcal);
+  const remProtein = Math.max(0, Math.round(targetProteinG - consumedProteinG));
+  return makeResult(
+    "neutral",
+    "In progress",
+    `${remKcal} kcal left today — ${remProtein}g protein remaining.`,
+    `${ledger.consumedKcal} of ${ledger.recommendedIntakeKcal} kcal logged against ${ledger.totalBurnedTodayKcal} kcal burned.`
+  );
+}
+
+interface CatalogSplitSlot {
+  preferredIds: string[];
+  muscles: HevyMuscleGroup[];
+  preferCompound: boolean;
+}
+
+interface CatalogSplitBlueprint {
+  sessionTitle: string;
+  primaryFocus: "upper" | "lower";
+  slots: CatalogSplitSlot[];
+}
+
+const FOUR_DAY_CATALOG_SPLITS: readonly CatalogSplitBlueprint[] = [
+  {
+    sessionTitle: "Upper Push & Pull",
+    primaryFocus: "upper",
+    slots: [
+      {
+        preferredIds: ["79D0BB3A", "50DFDFAB", "B201F4D8", "A4B1C201"],
+        muscles: ["chest"],
+        preferCompound: true,
+      },
+      {
+        preferredIds: ["039A3B12", "55E6546F", "8F4C2D19", "4E7A1B33"],
+        muscles: ["upper_back", "lats"],
+        preferCompound: true,
+      },
+      {
+        preferredIds: ["6A6C31A5", "1B2B1E7C", "D14A9F03", "878CD1D0"],
+        muscles: ["lats", "shoulders"],
+        preferCompound: true,
+      },
+      {
+        preferredIds: ["422B08F1", "BE289E45", "E5988A0A"],
+        muscles: ["shoulders"],
+        preferCompound: false,
+      },
+      {
+        preferredIds: ["93A552C6", "A5AC6449", "81229927", "B5EFBF9C"],
+        muscles: ["triceps", "biceps"],
+        preferCompound: false,
+      },
+    ],
+  },
+  {
+    sessionTitle: "Lower Strength & Glutes",
+    primaryFocus: "lower",
+    slots: [
+      {
+        preferredIds: ["D04AC939", "AC5A4C58", "C7973E0E", "5046D0A9"],
+        muscles: ["quadriceps"],
+        preferCompound: true,
+      },
+      {
+        preferredIds: ["D57C2EC7", "2B4B7310", "72CFFAD5"],
+        muscles: ["glutes", "hamstrings"],
+        preferCompound: true,
+      },
+      {
+        preferredIds: ["B5D3A742", "C7973E0E", "5E1A7777", "3D0C7C75"],
+        muscles: ["quadriceps", "glutes"],
+        preferCompound: true,
+      },
+      {
+        preferredIds: ["11A123F3", "B8127AD1", "75A4F6C4"],
+        muscles: ["hamstrings", "quadriceps"],
+        preferCompound: false,
+      },
+      {
+        preferredIds: ["06745E58", "062AB91A", "F4B4C6EE"],
+        muscles: ["calves", "abductors"],
+        preferCompound: false,
+      },
+    ],
+  },
+  {
+    sessionTitle: "Upper Hypertrophy",
+    primaryFocus: "upper",
+    slots: [
+      {
+        preferredIds: ["50DFDFAB", "878CD1D0", "7B8D84E8", "3A9B1F04"],
+        muscles: ["chest", "shoulders"],
+        preferCompound: true,
+      },
+      {
+        preferredIds: ["1B2B1E7C", "6A6C31A5", "29083183", "D9E7A204"],
+        muscles: ["lats", "upper_back"],
+        preferCompound: true,
+      },
+      {
+        preferredIds: ["A4B1C201", "7EB204C1", "91C3E4A2", "B201F4D8"],
+        muscles: ["chest"],
+        preferCompound: false,
+      },
+      {
+        preferredIds: ["8F4C2D19", "039A3B12", "BE640BA0", "E5988A0A"],
+        muscles: ["upper_back", "shoulders"],
+        preferCompound: false,
+      },
+      {
+        preferredIds: ["81229927", "7E3BC8B6", "B5EFBF9C", "ADA8623C"],
+        muscles: ["biceps", "triceps"],
+        preferCompound: false,
+      },
+    ],
+  },
+  {
+    sessionTitle: "Lower Posterior & Core",
+    primaryFocus: "lower",
+    slots: [
+      {
+        preferredIds: ["2B4B7310", "C6272009", "72CFFAD5"],
+        muscles: ["hamstrings", "lower_back"],
+        preferCompound: true,
+      },
+      {
+        preferredIds: ["C7973E0E", "AC5A4C58", "B5D3A742", "5046D0A9"],
+        muscles: ["quadriceps"],
+        preferCompound: true,
+      },
+      {
+        preferredIds: ["B8127AD1", "D57C2EC7", "98F0B412", "11A123F3"],
+        muscles: ["hamstrings", "glutes"],
+        preferCompound: false,
+      },
+      {
+        preferredIds: ["75A4F6C4", "062AB91A", "06745E58"],
+        muscles: ["quadriceps", "calves"],
+        preferCompound: false,
+      },
+      {
+        preferredIds: ["23A48484", "F8356514", "99D5F10E", "C6C9B8A0"],
+        muscles: ["abdominals"],
+        preferCompound: false,
+      },
+    ],
+  },
+];
+
+function computeRecent48hMuscleFatigue(
+  state: CutBulkAppState,
+  dateKey: string,
+  templatesById: Record<string, HevyExerciseTemplate>
+): {
+  fatigueByMuscle: Map<HevyMuscleGroup, number>;
+  mostRecentRoutineId?: string;
+} {
+  const fatigueByMuscle = new Map<HevyMuscleGroup, number>();
+  const sortedWorkouts = [...state.hevyWorkouts].sort((a, b) =>
+    b.start_time.localeCompare(a.start_time)
+  );
+
+  let mostRecentRoutineId: string | undefined;
+
+  for (const wk of sortedWorkouts) {
+    const wkDate = extractWorkoutDateKey(wk.start_time);
+    const diffDays = daysBetweenDateKeys(wkDate, dateKey);
+    if (diffDays < 0 || diffDays > 2) continue;
+
+    if (!mostRecentRoutineId && wk.routine_id) {
+      mostRecentRoutineId = wk.routine_id;
+    }
+
+    // Weight workouts within last 24h highest, tapering at 48h
+    const recencyWeight = diffDays === 0 ? 1.0 : diffDays === 1 ? 0.9 : 0.45;
+
+    for (const ex of wk.exercises) {
+      const muscle = inferExercisePrimaryMuscle(
+        ex.exercise_template_id,
+        ex.title,
+        templatesById
+      );
+      if (muscle === "other" || muscle === "cardio") continue;
+      const workingSets = Math.max(
+        1,
+        ex.sets.filter((s) => s.type !== "warmup").length
+      );
+      fatigueByMuscle.set(
+        muscle,
+        (fatigueByMuscle.get(muscle) ?? 0) + workingSets * recencyWeight
+      );
+    }
+  }
+
+  return { fatigueByMuscle, mostRecentRoutineId };
+}
+
+function scoreMuscleListFatigue(
+  muscles: HevyMuscleGroup[],
+  fatigueByMuscle: Map<HevyMuscleGroup, number>
+): number {
+  if (muscles.length === 0) return 0;
+  let score = 0;
+  for (const m of muscles) {
+    score += fatigueByMuscle.get(m) ?? 0;
+    // Link lats & upper_back recovery overlap
+    if (m === "lats") score += 0.5 * (fatigueByMuscle.get("upper_back") ?? 0);
+    if (m === "upper_back") score += 0.5 * (fatigueByMuscle.get("lats") ?? 0);
+  }
+  return score / muscles.length;
+}
+
+function estimateExercisesMinutes(items: SuggestedRoutineExerciseItem[]): number {
+  let totalSec = 300; // 5-minute general & movement warmup
+  for (const item of items) {
+    totalSec += item.sets * (38 + item.restSeconds);
+  }
+  return Math.max(20, Math.round(totalSec / 60));
+}
+
+function selectCatalogExercisesForSplit(
+  split: CatalogSplitBlueprint,
+  pool: HevyExerciseTemplate[],
+  templatesById: Record<string, HevyExerciseTemplate>,
+  dippingIds: Set<string>,
+  isCutOrLowFuel: boolean
+): HevyExerciseTemplate[] {
+  if (pool.length === 0) return [];
+  const poolById = new Map(pool.map((t) => [t.id, t]));
+  const usedIds = new Set<string>();
+  const picked: HevyExerciseTemplate[] = [];
+
+  // When a barbell axial lift is dipping on a cut, prefer machine/dumbbell stability first
+  const lowFatigueAlternatives: Record<string, string> = {
+    "79D0BB3A": "50DFDFAB",
+    "55E6546F": "039A3B12",
+    D04AC939: "C7973E0E",
+    "2B4B7310": "B8127AD1",
+    "7B8D84E8": "878CD1D0",
+  };
+
+  for (const slot of split.slots) {
+    let chosen: HevyExerciseTemplate | undefined;
+
+    for (const prefId of slot.preferredIds) {
+      const candidateId =
+        isCutOrLowFuel &&
+        dippingIds.has(prefId) &&
+        lowFatigueAlternatives[prefId] &&
+        poolById.has(lowFatigueAlternatives[prefId])
+          ? lowFatigueAlternatives[prefId]
+          : prefId;
+
+      const tpl = poolById.get(candidateId);
+      if (tpl && !usedIds.has(tpl.id)) {
+        chosen = tpl;
+        break;
+      }
+    }
+
+    if (!chosen) {
+      const matching = pool.filter(
+        (t) =>
+          !usedIds.has(t.id) &&
+          slot.muscles.includes(t.primary_muscle_group)
+      );
+      if (matching.length > 0) {
+        matching.sort((a, b) => {
+          const aComp = isCompoundMovement(a.primary_muscle_group, a.title, a) ? 1 : 0;
+          const bComp = isCompoundMovement(b.primary_muscle_group, b.title, b) ? 1 : 0;
+          return slot.preferCompound ? bComp - aComp : aComp - bComp;
+        });
+        chosen = matching[0];
+      }
+    }
+
+    if (chosen) {
+      usedIds.add(chosen.id);
+      picked.push(chosen);
+    }
+  }
+
+  // Fallback fill if custom/small catalog didn't cover every slot
+  if (picked.length < Math.min(4, pool.length)) {
+    for (const tpl of pool) {
+      if (picked.length >= 5) break;
+      if (usedIds.has(tpl.id)) continue;
+      if (tpl.primary_muscle_group === "cardio" && pool.length > 4) continue;
+      usedIds.add(tpl.id);
+      picked.push(tpl);
+    }
+  }
+
+  // Ensure templatesById title enrichment if needed
+  return picked.map((t) => templatesById[t.id] ?? t);
+}
+
+/**
+ * Recommends the next session routine adapted to:
+ * 1) Recent 48h Hevy workout muscle-group freshness (rotating to fresh muscle groups on `dayOffset = 0`),
+ * 2) User's synced Hevy routines (`sourceHevyRoutineId`) or verified catalog 4-day split,
+ * 3) Current metabolic phase, daily calorie fuel availability, and compound lift strength retention.
+ */
+export function recommendJourneyRoutine(params: {
+  state: CutBulkAppState;
+  ledger: DailyEnergyLedger;
+  dateKey: string;
+  catalog: HevyExerciseTemplate[];
+  templatesById: Record<string, HevyExerciseTemplate>;
+  exerciseHistoryById?: Record<string, HevyExerciseHistoryEntry[]>;
+  dayOffset?: number;
+}): JourneyRoutineRecommendation {
+  const { state, ledger, dateKey } = params;
+  const templatesById = params.templatesById ?? {};
+  const pool =
+    params.catalog.length > 0 ? params.catalog : Object.values(templatesById);
+
+  // 1. Evaluate compound lift strength retention & daily fuel status
+  const compoundDiagnostics = collectCompoundDiagnostics(
+    params.exerciseHistoryById,
+    templatesById
+  );
+  const dippingIds = new Set(
+    compoundDiagnostics
+      .filter(
+        (d) =>
+          d.status === "dipping" ||
+          (d.exposuresAnalyzed >= 2 &&
+            d.e1rmDeltaPct <= -2.0 &&
+            d.latestFatigueDropOffRatio >= 0.3)
+      )
+      .map((d) => d.exerciseTemplateId)
+  );
+  const hasStrengthDip = dippingIds.size > 0;
+
+  const todayMeals = state.mealLogs.filter((m) => m.dateKey === dateKey);
+  const yesterdayKey = addDaysToDateKey(dateKey, -1);
+  const yesterdayKcal = state.mealLogs
+    .filter((m) => m.dateKey === yesterdayKey)
+    .reduce((s, m) => s + Math.max(0, m.totalNutrients.calories), 0);
+
+  const isLowFuelDay =
+    (state.confirmedLowCalorieDateKeys ?? []).includes(dateKey) ||
+    (todayMeals.length >= 2 &&
+      ledger.consumedKcal > 0 &&
+      ledger.consumedKcal < 0.72 * ledger.recommendedIntakeKcal &&
+      ledger.netBalanceVsBurnKcal <= -550) ||
+    (yesterdayKcal > 0 && yesterdayKcal < 0.75 * ledger.restingDailyBurnKcal);
+
+  const isCutMode =
+    ledger.goalDailyDeltaKcal <= -250 || isLowFuelDay || hasStrengthDip;
+  const isBulkMode = !isCutMode && ledger.goalDailyDeltaKcal >= 150;
+
+  const adaptationTag = isCutMode
+    ? hasStrengthDip
+      ? "Cut · Trimmed sets for strength retention"
+      : isLowFuelDay && ledger.goalDailyDeltaKcal > -250
+        ? "Low fuel · High tension, low fatigue"
+        : "Cut · High tension, low fatigue"
+    : isBulkMode
+      ? "Bulk · Progressive volume"
+      : "Balanced maintenance volume";
+
+  // 2. Analyze last 48h muscle fatigue from Hevy workouts to pick the freshest next split
+  const { fatigueByMuscle, mostRecentRoutineId } = computeRecent48hMuscleFatigue(
+    state,
+    dateKey,
+    templatesById
+  );
+
+  const rawOffset = Math.round(params.dayOffset ?? 0);
+  const sessionCapMinutes = clamp(
+    state.phaseConfig.sessionCapMinutes || 60,
+    30,
+    120
+  );
+  const prioritySet = new Set<HevyMuscleGroup>(state.phaseConfig.priorityMuscles);
+
+  const buildExercisePrescription = (
+    templateId: string,
+    title: string,
+    primaryMuscle: HevyMuscleGroup,
+    exerciseIndex: number,
+    template?: HevyExerciseTemplate
+  ): SuggestedRoutineExerciseItem => {
+    const compound = isCompoundMovement(primaryMuscle, title, template);
+    const isDipping = dippingIds.has(templateId);
+    const isPriority =
+      prioritySet.has(primaryMuscle) ||
+      ((primaryMuscle === "lats" || primaryMuscle === "upper_back") &&
+        (prioritySet.has("lats") || prioritySet.has("upper_back")));
+
+    if (isCutMode) {
+      const sets = isDipping ? 2 : compound && exerciseIndex < 2 ? 3 : 2;
+      const repStart = compound ? 6 : 8;
+      const repEnd = compound ? 8 : 10;
+      const restSeconds = compound ? 150 : 90;
+      const note = isDipping
+        ? "Trimmed to 2 heavy sets — keep bar weight high and stop 1-2 reps shy of failure."
+        : compound
+          ? "Heavy mechanical tension at 1-2 RIR to protect lean muscle."
+          : "Controlled 2-set stimulus without excess recovery drain.";
+      return {
+        templateId,
+        title,
+        sets,
+        repStart,
+        repEnd,
+        restSeconds,
+        note,
+      };
+    }
+
+    if (isBulkMode) {
+      const sets = compound && (exerciseIndex < 2 || isPriority) ? 4 : 3;
+      const repStart = compound ? 8 : 10;
+      const repEnd = compound ? 10 : 12;
+      const restSeconds = compound ? 150 : 90;
+      const note = compound
+        ? "Surplus fuel active — add 1 rep or +2.5 kg once top reps feel crisp."
+        : "Controlled 10-12 rep hypertrophy sets near 1 RIR.";
+      return {
+        templateId,
+        title,
+        sets,
+        repStart,
+        repEnd,
+        restSeconds,
+        note,
+      };
+    }
+
+    // Balanced maintenance / recomp
+    return {
+      templateId,
+      title,
+      sets: 3,
+      repStart: 8,
+      repEnd: 10,
+      restSeconds: compound ? 120 : 90,
+      note: compound
+        ? "Steady progressive tension at 1-2 RIR."
+        : "Clean full-range reps with controlled tempo.",
+    };
+  };
+
+  let sessionTitle: string;
+  let sourceHevyRoutineId: string | undefined;
+  let exercises: SuggestedRoutineExerciseItem[];
+
+  // 3A. Synced Hevy routines path: rotate to freshest routine and adapt sets/reps
+  if (state.hevyRoutines.length > 0) {
+    const routines = state.hevyRoutines;
+    const count = routines.length;
+    const lastIdx = mostRecentRoutineId
+      ? routines.findIndex((r) => r.id === mostRecentRoutineId)
+      : -1;
+
+    let bestStartIdx = 0;
+    let lowestFatigue = Infinity;
+
+    for (let step = 0; step < count; step += 1) {
+      const candidateIdx = lastIdx >= 0 ? (lastIdx + 1 + step) % count : step;
+      const routine: HevyRoutine = routines[candidateIdx];
+      const routineMuscles = routine.exercises
+        .map((ex) =>
+          inferExercisePrimaryMuscle(
+            ex.exercise_template_id,
+            ex.title,
+            templatesById
+          )
+        )
+        .filter((m) => m !== "other" && m !== "cardio");
+      const fatigueScore = scoreMuscleListFatigue(routineMuscles, fatigueByMuscle);
+      if (fatigueScore + 0.05 < lowestFatigue) {
+        lowestFatigue = fatigueScore;
+        bestStartIdx = candidateIdx;
+      }
+    }
+
+    const chosenIdx = (((bestStartIdx + rawOffset) % count) + count) % count;
+    const chosenRoutine = routines[chosenIdx];
+    sourceHevyRoutineId = chosenRoutine.id;
+    sessionTitle = chosenRoutine.title.replace(/\s*\[(Cut|Lean Bulk|Recomp)\]$/i, "").trim();
+
+    exercises = chosenRoutine.exercises.map((ex, idx) => {
+      const tpl = templatesById[ex.exercise_template_id];
+      const title = ex.title ?? tpl?.title ?? ex.exercise_template_id;
+      const primary = inferExercisePrimaryMuscle(
+        ex.exercise_template_id,
+        title,
+        templatesById
+      );
+      return buildExercisePrescription(
+        ex.exercise_template_id,
+        title,
+        primary,
+        idx,
+        tpl
+      );
+    });
+  } else {
+    // 3B. Catalog 4-day balanced split rotation anchored on freshest muscle groups
+    const splitCount = FOUR_DAY_CATALOG_SPLITS.length;
+    let bestSplitIdx = 0;
+    let lowestSplitFatigue = Infinity;
+
+    for (let i = 0; i < splitCount; i += 1) {
+      const split = FOUR_DAY_CATALOG_SPLITS[i];
+      const splitMuscles = split.slots.flatMap((s) => s.muscles);
+      const fatigueScore = scoreMuscleListFatigue(splitMuscles, fatigueByMuscle);
+      if (fatigueScore + 0.05 < lowestSplitFatigue) {
+        lowestSplitFatigue = fatigueScore;
+        bestSplitIdx = i;
+      }
+    }
+
+    const chosenSplitIdx =
+      (((bestSplitIdx + rawOffset) % splitCount) + splitCount) % splitCount;
+    const chosenSplit = FOUR_DAY_CATALOG_SPLITS[chosenSplitIdx];
+    sessionTitle = chosenSplit.sessionTitle;
+
+    const selectedTemplates = selectCatalogExercisesForSplit(
+      chosenSplit,
+      pool,
+      templatesById,
+      dippingIds,
+      isCutMode
+    );
+
+    exercises = selectedTemplates.map((tpl, idx) =>
+      buildExercisePrescription(
+        tpl.id,
+        tpl.title,
+        tpl.primary_muscle_group,
+        idx,
+        tpl
+      )
+    );
+  }
+
+  // 4. Respect sessionCapMinutes gracefully without dropping below 3 core movements
+  while (
+    exercises.length > 3 &&
+    estimateExercisesMinutes(exercises) > sessionCapMinutes + 5
+  ) {
+    // First try trimming 1 set from trailing accessories (>2 sets) before dropping an accessory
+    let trimmedSet = false;
+    for (let i = exercises.length - 1; i >= 2; i -= 1) {
+      if (exercises[i].sets > 2) {
+        exercises[i] = { ...exercises[i], sets: exercises[i].sets - 1 };
+        trimmedSet = true;
+        break;
+      }
+    }
+    if (!trimmedSet) {
+      exercises = exercises.slice(0, -1);
+    }
+  }
+
+  const totalWorkingSets = exercises.reduce((sum, ex) => sum + ex.sets, 0);
+  const estimatedMinutes = Math.min(
+    sessionCapMinutes,
+    estimateExercisesMinutes(exercises)
+  );
+
+  return {
+    sessionTitle,
+    adaptationTag,
+    estimatedMinutes,
+    totalWorkingSets,
+    ...(sourceHevyRoutineId ? { sourceHevyRoutineId } : {}),
+    exercises,
+  };
+}
+
+export type { ExtraActivityLog, LifterProfile };

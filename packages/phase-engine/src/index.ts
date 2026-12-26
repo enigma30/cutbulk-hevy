@@ -7,3 +7,4 @@ export * from "./strengthDiagnostics";
 export * from "./routineTransformer";
 export * from "./noteDiagnostics";
 export * from "./sampleDemoDataset";
+export * from "./journeyCoach";

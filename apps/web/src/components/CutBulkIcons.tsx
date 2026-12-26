@@ -1,5 +1,5 @@
 import React from "react";
-import type { HevyMuscleGroup } from "@cutbulk/shared";
+import type { ExtraActivityType, HevyMuscleGroup } from "@cutbulk/shared";
 
 export type EquipmentKind = "barbell" | "dumbbell" | "cable" | "machine" | "bodyweight";
 
@@ -28,18 +28,31 @@ export function detectEquipmentFromTitle(title: string): EquipmentKind {
   const raw = title.toLowerCase();
   if (raw.includes("dumbbell") || raw.includes("db ")) return "dumbbell";
   if (raw.includes("cable") || raw.includes("pulldown") || raw.includes("rope")) return "cable";
-  if (raw.includes("machine") || raw.includes("press (leg") || raw.includes("leg press") || raw.includes("curl (lying") || raw.includes("pec")) {
+  if (
+    raw.includes("machine") ||
+    raw.includes("press (leg") ||
+    raw.includes("leg press") ||
+    raw.includes("curl (lying") ||
+    raw.includes("pec")
+  ) {
     return "machine";
   }
-  if (raw.includes("pull up") || raw.includes("chin up") || raw.includes("dip") || raw.includes("plank") || raw.includes("hanging") || raw.includes("bodyweight")) {
+  if (
+    raw.includes("pull up") ||
+    raw.includes("chin up") ||
+    raw.includes("dip") ||
+    raw.includes("plank") ||
+    raw.includes("hanging") ||
+    raw.includes("bodyweight")
+  ) {
     return "bodyweight";
   }
   return "barbell";
 }
 
 /**
- * Original monochrome geometric equipment glyph (Barbell, Dumbbell, Cable Pulley,
- * Selectorized Machine Stack, Bodyweight Rings/Bar).
+ * Monochrome geometric equipment glyph (Barbell, Dumbbell, Cable Pulley,
+ * Selectorized Machine Stack, Bodyweight Rings/Bar) — zero human silhouettes.
  */
 export function EquipmentGlyph({
   kind,
@@ -82,10 +95,85 @@ export function EquipmentGlyph({
       </svg>
     );
   }
-  // barbell
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M2 12h20M5 6v12M8 8v8M16 8v8M19 6v12" />
+    </svg>
+  );
+}
+
+/**
+ * Monochrome geometric cardio / activity glyph — zero human silhouettes.
+ */
+export function ActivityGlyph({
+  type,
+  size = 15,
+}: {
+  type: ExtraActivityType;
+  size?: number;
+}) {
+  if (type === "run") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3" y="7" width="18" height="10" rx="5" />
+        <path d="m11 10 3 2-3 2" />
+      </svg>
+    );
+  }
+  if (type === "walk") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="6" cy="18" r="2" />
+        <circle cx="18" cy="6" r="2" />
+        <path d="M8 18h4a3 3 0 0 0 0-6h-1a3 3 0 0 1 0-6h5" />
+      </svg>
+    );
+  }
+  if (type === "cycle") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="6" cy="16" r="3.5" />
+        <circle cx="18" cy="16" r="3.5" />
+        <path d="M6 16 11 9h5l2 7M11 9 9 6h3" />
+      </svg>
+    );
+  }
+  if (type === "swim") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M3 9c2.5-1.8 4.5-1.8 7 0s4.5 1.8 7 0 2.5-1.2 4 0" />
+        <path d="M3 15c2.5-1.8 4.5-1.8 7 0s4.5 1.8 7 0 2.5-1.2 4 0" />
+      </svg>
+    );
+  }
+  if (type === "hiit") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M13 3 5 14h6l-1 7 9-11h-6l0-7Z" />
+      </svg>
+    );
+  }
+  if (type === "sports") {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="8" />
+        <path d="M6.5 6.5c3 2.5 3 8.5 0 11M17.5 6.5c-3 2.5-3 8.5 0 11" />
+      </svg>
+    );
+  }
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 12h4l3-6 4 12 3-6h4" />
+    </svg>
+  );
+}
+
+export function IconToday({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="4" y="4" width="16" height="16" rx="3.5" />
+      <path d="M8 10h8M8 14h5" />
+      <circle cx="16" cy="14" r="1" fill="currentColor" />
     </svg>
   );
 }
@@ -103,6 +191,39 @@ export function IconNutrition({ size = 19 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M4 13h16a7 7 0 0 1-14 0h-2ZM7 9c0-2 1.5-3 3-3M12 9c0-2 1.5-3 3-3" />
+    </svg>
+  );
+}
+
+export function IconBowl({ size = 15 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 11h18a8 8 0 0 1-8 8h-2a8 8 0 0 1-8-8Z" />
+      <path d="M8 19h8" />
+    </svg>
+  );
+}
+
+export function IconFlame({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3c2.5 3.5 5.5 6 5.5 10a5.5 5.5 0 0 1-11 0c0-2.6 1.5-4.7 3-6.5 0 2 1.5 3 2.5 2.5 0-2.2 0-4.2 0-6Z" />
+    </svg>
+  );
+}
+
+export function IconCheck({ size = 15 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m5 12.5 4.5 4.5L19 7.5" />
+    </svg>
+  );
+}
+
+export function IconBolt({ size = 15 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M13 3 5 14h6l-1 7 9-11h-6V3Z" />
     </svg>
   );
 }

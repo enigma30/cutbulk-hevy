@@ -83,8 +83,9 @@
 
 ---
 
-## Phase 9: Minimal 2-Purpose UX (Active) & Future Iterations Backlog (Deferred)
-- [x] `CB-043` Strip all preloaded sample/fake datasets from `apps/web` and `apps/mobile`, fix Android Edge-to-Edge status-bar safe-area insets, and streamline UI to 2 core icon-driven tabs (`Routines` with visual muscle-group icons + Hevy sync, and `Today` macros/food/weight log) + compact `Settings` drawer.
+## Phase 9: Focused 1-CUJ Goal Journey UX (Active) & Future Iterations Backlog (Deferred)
+- [x] `CB-043` Strip all preloaded sample/fake datasets from `apps/web` and `apps/mobile`, fix Android Edge-to-Edge status-bar safe-area insets, and streamline UI to minimal original geometric line glyphs (`CutBulkIcons.tsx`) + compact `Settings` drawer.
+- [x] `CB-049` Unify `CutBulk AI` around a single time-bound Goal Journey CUJ (`packages/phase-engine/src/journeyCoach.ts` + `apps/web` + `apps/mobile` `versionCode: 5`): remove main-shell `Cut | Maintain | Bulk` switcher and standalone weight-logging tab (weight syncs automatically from Hevy `body_measurements` + Goal Onboarding baseline), add time-bound Goal Onboarding (*Cut / Lean Bulk / Maintain* over weeks/months), Daily Energy Ledger (`Base BMR + NEAT + Hevy Lift Burn + Extra Activity Burn`), Extra Cardio/Activity logger (`Run`, `Walk`, `Cycle`, `Swim`, `HIIT`, `Sports`), calibrated Kitchen Bowl & Custom Food estimators, earned Shoutout / constructive Motivation insights, and 48h muscle-freshness + calorie-adapted `Routine` recommendations (`56/56` tests passing).
 - [ ] `CB-044` *(Future Iteration)* Re-introduce 36-hour workout note-to-nutrition electrolyte/sodium insight chips once 14+ days of real user logs exist.
 - [ ] `CB-045` *(Future Iteration)* Re-introduce opt-in `800x800` post-workout summary graphic upload (`POST /v1/workouts/{id}/images`) inside a post-sync share sheet.
 - [ ] `CB-046` *(Future Iteration)* Add dedicated barcode scanner & nutrition label OCR camera sheet into quick food search.

@@ -1,20 +1,24 @@
 # HANDOVER.md — Live Context Packet for AI Agents & Engineers
 
-> **Last Updated:** `2026-12-25` (Minimal 2-Purpose Lyfta-Inspired UX, Zero Fake Data, Safe-Area Mobile & Cloud Run Live!)
+> **Last Updated:** `2026-12-25` (Focused 1-CUJ Time-Bound Goal Journey, BMR + Hevy + Activity Energy Ledger, Kitchen Bowl & Custom Food Estimator, `Today` | `Routine` Minimal Shell)
 > **Active Branch:** `main` · **Remote:** `https://github.com/enigma30/cutbulk-hevy` (Public)
 > **Live Cloud Run URL:** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app`
-> **Expo / EAS Project:** `@another-engineer/cutbulk-hevy` (`28fc295c-f32a-43a7-b5bc-63371c450682`, `com.cutbulkai.hevy`, `versionCode: 3`, `API 36`)
+> **Expo / EAS Project:** `@another-engineer/cutbulk-hevy` (`28fc295c-f32a-43a7-b5bc-63371c450682`, `com.cutbulkai.hevy`, Expo SDK `58.1.5`, `versionCode: 5`, `targetSdkVersion: 36`)
 > **Workspace Path:** `/Users/Javeshg/Documents/Antigravity/HevyFuel`
 
 ---
 
 ## 1. Current State Snapshot
 
-- **All Engineering Phases (`CB-001` → `CB-041`) Complete & Live:**
-  - **7 Core TypeScript Packages (`packages/*`):** `@cutbulk/shared`, `@cutbulk/nutrition-engine` (42 USDA American, Mediterranean/Israeli & Plant-Based items, 3 Cuisine Packs, `"Close My Macros"` solver), `@cutbulk/habit-engine`, `@cutbulk/storage` (`cutbulk_hevy_*`), `@cutbulk/phase-engine` (7d EWMA weight, Expenditure-V3 TDEE + Partial-Log Guard, zero-sum Lift-Day Carb Shift, Workout Energy/Calorie Burn Analyzer, Multi-Session Muscle-Loss Drop Forecast & Next-Session Exercise Swap Engine, Hevy Routine Converter, 36h Note-to-Nutrition analyzer, 30-day Sample Athlete Demo dataset), `@cutbulk/hevy-client` (OAuth 2.0 + 5m proactive token refresh, HMAC-SHA256 `Hevy-Signature` verification, non-destructive 16-field `upsertBodyWeightSafe`, raw binary `800x800` image upload, 76 verified Hevy ExerciseTemplates), and `@cutbulk/ai-vision` (Dish Photo Vision, Label OCR, OpenFoodFacts Barcode, BYOK, `$0` Offline Smart parser, Catalog-Grounded Routine Split Architect).
-  - **Installable PWA (`apps/web`):** Next.js 15 App Router standalone (`21/21` routes), `192x192` + `512x512` PNG icons, `apple-touch-icon.png`, manifest shortcuts, Service Worker `v2`, native `beforeinstallprompt`, 4-tab Athletic Telemetry Dark/Light UI, 4-button 10-second Sample Athlete Demo Bar (`0` Firestore ops), 5-Layer Viral Reddit Billing Shield (`5` AI calls/user/day auth-gated, `60` cloud writes/user/day photo-stripped, `--max-instances=2 --cpu-throttling`), `/privacy`, `/terms`, zero-Chromium `800x800` PNG card generator, and 7/7 live browser CUJs verified with 0 hydration or console errors.
-  - **Native Mobile Companion (`apps/mobile`):** Expo SDK 52 React Native (`Android` + `iOS`) sharing `@cutbulk/*` workspace packages (`1.88 MB` Android Hermes bundle verified).
-  - **Cloud Run Service (`cutbulk-hevy`):** Live at `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app` (`hevyOAuthConfigured: true`, `namespacePrefix: "cb"`).
+- **Single Focused 1-CUJ Architecture (`CB-001` → `CB-043`, `CB-049`) Complete & Live:**
+  - **1 High-Level Journey CUJ:** Users pick a time-bound body-composition goal during first-run **Goal Onboarding** (e.g., *Cut: Lose 10 kg in 6 months while protecting muscle*, *Lean Bulk*, or *Maintain*), then operate from a clean 2-tab shell (`Today` | `Routine`) with a single `⚙️` **Settings** icon (`Goal`, `Kitchen` Bowls & Custom Foods, `Hevy` sync). Ongoing bodyweight is fetched automatically from Hevy (`GET /v1/body_measurements`), keeping the main UI free of redundant phase-switcher tabs or duplicate weight-logging tabs.
+  - **Deterministic Journey & Energy Engine (`@cutbulk/phase-engine` — `journeyCoach.ts`):**
+    - `computeGoalRateFromTimeline`: Converts `startWeightKg -> targetWeightKg` over `targetDurationWeeks` into muscle-safe weekly rates (`[-1.0% BW/wk, +0.55% BW/wk]`) and daily calorie deltas (`7700 kcal/kg`).
+    - `computeDailyEnergyLedger`: Computes `bmrKcal` (Katch-McArdle when Hevy `lean_mass_kg`/`fat_percent` exists, else Mifflin-St Jeor) + scale-calibrated `baseNeatKcal` + net Hevy lifting burn (`analyzeHevyWorkoutEnergy`) + net extra cardio/activity burn (`estimateExtraActivityBurn` using Compendium net METs and distance-aware running cost) without double-counting BMR.
+    - `evaluateJourneyCoachInsight`: Emits concise Shoutouts when intake, protein, and Hevy weight trends are on pace, and actionable Motivations when calories overshoot, protein lags, or compound lift e1RM dips during a cut.
+    - `recommendJourneyRoutine`: Rotates daily/weekly Hevy workout suggestions by 48-hour muscle recovery and adapts set/rep volume to current calorie intake and compound strength retention.
+  - **Installable PWA (`apps/web`) & Native Companion (`apps/mobile`):**
+    - Original warm-stone (`#F6F5F2`), white card (`#FFFFFF`), and charcoal (`#18181B`) editorial UI with monochrome geometric line glyphs (`CutBulkIcons.tsx`), calibrated **Kitchen Bowls (`ml`)** + **Custom Foods**, dish photo vision / `$0` offline food parser, and `56/56` passing Vitest tests (`9/9` workspace typechecks, `20/20` Expo Doctor checks).
 
 ---
 
