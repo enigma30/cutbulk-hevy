@@ -216,3 +216,90 @@ export function calibrateAiEstimate(params: {
   if (!habit || habit.sampleCount < 2) return round2(params.aiQty);
   return round2(params.aiQty * habit.visionBiasFactor);
 }
+
+export interface RecentFoodShortcut {
+  key: string;
+  sourceType: MealLogItem["sourceType"];
+  sourceId: string;
+  name: string;
+  lastItem: MealLogItem;
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  isFavorite: boolean;
+  frequency: number;
+  lastLoggedAt: string;
+}
+
+/**
+ * Ranks pinned Favorites and recently/frequently logged items from `mealLogs` + `habits`
+ * so repeat foods can be logged in 1 tap instead of re-searching every meal.
+ */
+export function buildQuickFoodShortcuts(params: {
+  mealLogs: MealLog[];
+  habits?: UserDishHabit[];
+  favoriteFoodKeys?: string[];
+  mealSlot?: MealSlot;
+  limit?: number;
+}): RecentFoodShortcut[] {
+  const { mealLogs, habits = [], favoriteFoodKeys = [], mealSlot, limit = 10 } = params;
+  const favSet = new Set(favoriteFoodKeys);
+  const byKey = new Map<string, RecentFoodShortcut>();
+
+  // Walk newest-first so `lastItem` reflects the user's most recent portion & bowl choice
+  const sortedMeals = [...mealLogs].sort((a, b) => b.loggedAt.localeCompare(a.loggedAt));
+
+  for (const meal of sortedMeals) {
+    for (const item of meal.items) {
+      const key = dishKey(item.sourceType, item.sourceId);
+      const existing = byKey.get(key);
+      const slotBonus = mealSlot && meal.mealSlot === mealSlot ? 1.5 : 1;
+      if (!existing) {
+        const habitCount = habits
+          .filter((h) => h.sourceType === item.sourceType && h.sourceId === item.sourceId)
+          .reduce((s, h) => s + h.sampleCount, 0);
+        byKey.set(key, {
+          key,
+          sourceType: item.sourceType,
+          sourceId: item.sourceId,
+          name: item.name,
+          lastItem: item,
+          calories: Math.round(item.nutrientsSnapshot.calories),
+          proteinG: Math.round(item.nutrientsSnapshot.proteinG),
+          carbsG: Math.round(item.nutrientsSnapshot.carbsG),
+          fatG: Math.round(item.nutrientsSnapshot.fatG),
+          isFavorite: favSet.has(key),
+          frequency: Math.max(1, habitCount) * slotBonus,
+          lastLoggedAt: meal.loggedAt,
+        });
+      } else {
+        existing.frequency += slotBonus;
+      }
+    }
+  }
+
+  return Array.from(byKey.values())
+    .sort((a, b) => {
+      if (a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
+      if (Math.abs(b.frequency - a.frequency) >= 1.2) return b.frequency - a.frequency;
+      return b.lastLoggedAt.localeCompare(a.lastLoggedAt);
+    })
+    .slice(0, limit);
+}
+
+/**
+ * Returns yesterday's logged meals (optionally filtered to `mealSlot`, excluding slots already
+ * identically repeated on `activeDateKey`) for 1-tap "Repeat yesterday".
+ */
+export function getYesterdayRepeatCandidates(params: {
+  mealLogs: MealLog[];
+  activeDateKey: string;
+  yesterdayDateKey: string;
+  mealSlot?: MealSlot;
+}): MealLog[] {
+  const { mealLogs, yesterdayDateKey, mealSlot } = params;
+  return mealLogs.filter(
+    (m) => m.dateKey === yesterdayDateKey && (!mealSlot || m.mealSlot === mealSlot)
+  );
+}

@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { getPantryPackBundle } from "@cutbulk/nutrition-engine";
+import { buildCalibratedRecipe, calculateRecipeServing, getPantryPackBundle } from "@cutbulk/nutrition-engine";
 import type { HevyExerciseTemplate } from "@cutbulk/shared";
 import {
   analyzeMealOfflineSmart,
+  applyFreeFormCorrectionToDraft,
+  calculateGenericInventoryItemServing,
   compileDeterministicSplit,
   generatePhaseRoutineSplit,
+  searchGenericFoodInventory,
 } from "./index";
 
 const TEST_CATALOG: HevyExerciseTemplate[] = [
@@ -105,5 +108,123 @@ describe("@cutbulk/ai-vision", () => {
     );
     expect(fallbackOn429.provider).toBe("deterministic_compiler");
     expect(fallbackOn429.plans).toHaveLength(3);
+  });
+
+  it("merges local USDA staples with USDA FoodData Central and OpenFoodFacts search results", async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("api.nal.usda.gov")) {
+        return new Response(
+          JSON.stringify({
+            foods: [
+              {
+                fdcId: 99101,
+                description: "BISON, GROUND, 90% LEAN, RAW",
+                servingSize: 112,
+                householdServingFullText: "4 ONZ",
+                foodNutrients: [
+                  { nutrientNumber: "208", unitName: "KCAL", value: 176 },
+                  { nutrientNumber: "203", unitName: "G", value: 20.2 },
+                  { nutrientNumber: "204", unitName: "G", value: 10.0 },
+                  { nutrientNumber: "205", unitName: "G", value: 0 },
+                ],
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          products: [
+            {
+              code: "0052000045123",
+              product_name: "High Protein Milk 2%",
+              brands: "Fairlife",
+              serving_size: "240 ml",
+              serving_quantity: 240,
+              nutriments: {
+                "energy-kcal_100g": 50,
+                proteins_100g: 5.4,
+                carbohydrates_100g: 2.5,
+                fat_100g: 1.9,
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    };
+
+    const items = await searchGenericFoodInventory("bison protein", {
+      fetchImpl: mockFetch,
+      usdaApiKey: "TEST_KEY",
+    });
+
+    const bison = items.find((i) => i.id === "fdc:99101");
+    const fairlife = items.find((i) => i.id === "off:0052000045123");
+    expect(bison).toBeDefined();
+    expect(bison?.name).toBe("Bison, Ground, 90% Lean, Raw");
+    expect(bison?.nutrientsPerServing.proteinG).toBeCloseTo(22.62, 1);
+    expect(fairlife).toBeDefined();
+    expect(fairlife?.brandName).toBe("Fairlife");
+
+    const scaledBison = calculateGenericInventoryItemServing(bison!, 200, "g");
+    expect(scaledBison.calories).toBe(352);
+    expect(scaledBison.proteinG).toBeCloseTo(40.4, 1);
+
+    // Build a Prepared Meal directly from Generic Food API ingredient (zero custom utensils)
+    const preparedChili = buildCalibratedRecipe({
+      id: "recipe_bison_chili",
+      householdId: "kitchen_test",
+      name: "Weeknight Bison Chili",
+      category: "stew",
+      cookingMethod: "saute",
+      yieldType: "pieces",
+      yieldAmount: 4,
+      cookedToday: true,
+      ingredients: [
+        {
+          id: "ing_1",
+          name: bison!.name,
+          quantity: 500,
+          unit: "g",
+          grams: 500,
+          nutrientsPer100g: bison!.nutrientsPer100g,
+        },
+      ],
+    });
+    const oneServing = calculateRecipeServing({
+      recipe: preparedChili,
+      quantity: 1,
+      unit: "piece",
+    });
+    expect(oneServing.calories).toBe(220);
+    expect(oneServing.proteinG).toBeCloseTo(25.25, 1);
+  });
+
+  it("applies free-form text corrections to a meal draft deterministically", () => {
+    const pack = getPantryPackBundle("global_lifter");
+    const baseInput = {
+      userId: "athlete_test_01",
+      mealSlot: "lunch" as const,
+      userHint: "150g cooked jasmine rice + 1 banana",
+      utensils: [],
+      recipes: pack.recipes,
+      brands: pack.brands,
+      habits: [],
+    };
+    const initial = analyzeMealOfflineSmart(baseInput);
+    expect(initial.items).toHaveLength(2);
+
+    const corrected = applyFreeFormCorrectionToDraft(
+      initial.items,
+      "250g jasmine rice, remove banana, add 1.5 scoops whey isolate",
+      baseInput
+    );
+    expect(corrected.items).toHaveLength(2);
+    expect(corrected.items.some((i) => i.name.toLowerCase().includes("banana"))).toBe(false);
+    expect(corrected.items.some((i) => i.name.toLowerCase().includes("whey"))).toBe(true);
+    expect(corrected.totalNutrients.proteinG).toBeGreaterThan(40);
   });
 });

@@ -263,6 +263,7 @@ export const RecipeIngredientSchema = z.object({
   quantity: z.number().positive(),
   unit: IngredientUnitSchema,
   grams: z.number().positive(),
+  nutrientsPer100g: NutrientProfileSchema.optional(),
 });
 export type RecipeIngredient = z.infer<typeof RecipeIngredientSchema>;
 

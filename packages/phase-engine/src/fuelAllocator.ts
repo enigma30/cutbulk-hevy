@@ -379,6 +379,8 @@ export interface HevyWorkoutEnergyAnalysis {
   tonnageKg: number;
   demandTier: WorkoutDemandTier;
   primaryMuscles: HevyMuscleGroup[];
+  hasCardioExercises?: boolean;
+  cardioBurnKcal?: number;
   /** Realistic net resistance-training energy expenditure above resting metabolic rate */
   estimatedNetLiftBurnKcal: number;
   /** Recommended peri/post-workout carbohydrate replenishment for glycogen recovery */
@@ -402,14 +404,34 @@ export function analyzeHevyWorkoutEnergy(params: {
   let warmupSets = 0;
   let compoundSets = 0;
   let isolationSets = 0;
+  let hasCardioExercises = false;
+  let cardioDurationSec = 0;
+  let cardioDistanceMeters = 0;
 
   for (const ex of workout.exercises) {
     const title = (ex.title ?? templatesById?.[ex.exercise_template_id]?.title ?? "").toLowerCase();
+    const primaryMuscle = inferExercisePrimaryMuscle(
+      ex.exercise_template_id,
+      ex.title,
+      templatesById
+    );
+    const isCardioEx =
+      primaryMuscle === "cardio" ||
+      /treadmill|run|jog|cycle|bike|elliptical|stair|rowing machine|ergometer|swim/.test(title);
+    if (isCardioEx) {
+      hasCardioExercises = true;
+    }
+
     const isCompound =
       /squat|deadlift|rdl|romanian|bench|press|row|pull-up|pull up|chin-up|chin up|pulldown|dip|lunge|hip thrust/.test(
         title
       );
     for (const s of ex.sets) {
+      if (isCardioEx || (s.distance_meters ?? 0) > 0) {
+        hasCardioExercises = true;
+        cardioDurationSec += Math.max(0, s.duration_seconds ?? 0);
+        cardioDistanceMeters += Math.max(0, s.distance_meters ?? 0);
+      }
       if (s.type === "warmup") {
         warmupSets += 1;
       } else {
@@ -425,19 +447,38 @@ export function analyzeHevyWorkoutEnergy(params: {
   const rawMinutes =
     !Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs > startMs
       ? Math.round((endMs - startMs) / 60_000)
-      : Math.max(25, workingSets * 3);
+      : Math.max(25, workingSets * 3 + Math.round(cardioDurationSec / 60));
   const durationMinutes = clamp(rawMinutes, 15, 150);
+
+  const safeWeightKg = clamp(bodyWeightKg || 78, 42, 160);
+  let cardioBurnKcal = 0;
+  if (hasCardioExercises) {
+    if (cardioDistanceMeters > 0) {
+      cardioBurnKcal = Math.round(0.95 * safeWeightKg * (cardioDistanceMeters / 1000));
+    } else if (cardioDurationSec > 0) {
+      cardioBurnKcal = Math.round(6.2 * safeWeightKg * (cardioDurationSec / 3600));
+    } else if (workingSets <= 2 && demand.tonnageKg === 0) {
+      cardioBurnKcal = Math.round(6.0 * safeWeightKg * (durationMinutes / 60));
+    }
+  }
 
   // Evidence-based resistance training net METs (above 1.0 resting MET):
   // High-glycogen lower/full-body ~ 4.2 net METs; standard compound ~ 3.4 net METs; accessory ~ 2.5 net METs,
   // modulated modestly by work density (tonnage per minute).
+  const cardioMinutes = Math.min(durationMinutes, Math.round(cardioDurationSec / 60));
+  const liftMinutes =
+    demand.tonnageKg > 0 || compoundSets + isolationSets > 0
+      ? Math.max(0, durationMinutes - cardioMinutes)
+      : 0;
   const baseNetMet =
     demand.tier === "high_glycogen" ? 4.2 : demand.tier === "standard_compound" ? 3.4 : 2.5;
-  const densityKgPerMin = demand.tonnageKg / Math.max(20, durationMinutes);
+  const densityKgPerMin = demand.tonnageKg / Math.max(20, liftMinutes || durationMinutes);
   const densityFactor = clamp(0.85 + densityKgPerMin / 900, 0.85, 1.22);
-  const safeWeightKg = clamp(bodyWeightKg || 78, 42, 160);
-  const rawBurn = baseNetMet * densityFactor * safeWeightKg * (durationMinutes / 60);
-  const estimatedNetLiftBurnKcal = Math.round(clamp(rawBurn, 95, 520));
+  const rawLiftBurn =
+    liftMinutes > 0 ? baseNetMet * densityFactor * safeWeightKg * (liftMinutes / 60) : 0;
+  const estimatedNetLiftBurnKcal = Math.round(
+    clamp(rawLiftBurn + cardioBurnKcal, hasCardioExercises && cardioBurnKcal > 0 ? 45 : 95, 780)
+  );
 
   const recommendedRecoveryCarbsG = Math.round(
     clamp(
@@ -459,6 +500,8 @@ export function analyzeHevyWorkoutEnergy(params: {
     tonnageKg: demand.tonnageKg,
     demandTier: demand.tier,
     primaryMuscles: demand.primaryMuscles,
+    hasCardioExercises,
+    cardioBurnKcal,
     estimatedNetLiftBurnKcal,
     recommendedRecoveryCarbsG,
   };

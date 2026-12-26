@@ -51,7 +51,8 @@ export function resolveIngredientGrams(
   quantity: number,
   unit: RecipeIngredient["unit"],
   foodRef?: FoodReferenceItem,
-  brand?: HouseholdBrand
+  brand?: HouseholdBrand,
+  servingGramsOverride?: number
 ): number {
   if (unit === "g") return round2(quantity);
   if (unit === "ml") {
@@ -63,6 +64,9 @@ export function resolveIngredientGrams(
   }
   if (brand && (unit === "piece" || unit === "scoop")) {
     return round2(quantity * brand.servingGrams);
+  }
+  if (servingGramsOverride && servingGramsOverride > 0 && (unit === "piece" || unit === "scoop")) {
+    return round2(quantity * servingGramsOverride);
   }
   const genericWeights: Record<string, number> = {
     scoop: 30,
@@ -122,6 +126,10 @@ export function calculateRecipeNutrition(
         input.extraFoodRefs?.find((f) => f.id === ing.foodRefId) ??
         findFoodReferenceById(ing.foodRefId);
       if (ref) per100g = ref.nutrientsPer100g;
+    }
+
+    if (!per100g && ing.nutrientsPer100g) {
+      per100g = ing.nutrientsPer100g;
     }
 
     if (!per100g) continue;

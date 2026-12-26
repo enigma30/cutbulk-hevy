@@ -11,9 +11,11 @@ import {
 } from "@cutbulk/shared";
 import {
   addDaysToDateKey,
+  buildWeeklyPlanDays,
   cmToFeetInches,
   computeDailyEnergyLedger,
   computeGoalRateFromTimeline,
+  computeJourneyProgressView,
   createSampleDemoState,
   estimateExtraActivityBurn,
   estimateRoutineDurationMinutes,
@@ -1115,6 +1117,119 @@ describe("@cutbulk/phase-engine — Journey Coach & Daily Energy Ledger", () => 
       });
       expect(capRec.exercises).toHaveLength(7);
       expect(estimateRoutineDurationMinutes(capRec.exercises)).toBeGreaterThan(20);
+    });
+
+    it("supports stable plan-based lift pre-credit, burn overrides, cardio double-count flag, 7-day weekday plan, and Progress trend/adjustment summary", () => {
+      // 2026-12-21 is Monday; plannedLiftWeekdays = ["mon", "wed", "fri"]
+      const baseWithSchedule = makeBaseJourneyState({
+        phaseConfig: {
+          ...makeBaseJourneyState().phaseConfig,
+          startedAtDateKey: "2026-11-23",
+          plannedLiftDaysPerWeek: 3,
+          plannedLiftWeekdays: ["mon", "wed", "fri"],
+          sessionCapMinutes: 60,
+        },
+      });
+
+      // Morning on planned Lift Day (Mon Dec 21) pre-credits lift burn; Rest Day (Tue Dec 22) does not
+      const monMorning = computeDailyEnergyLedger({
+        state: baseWithSchedule,
+        dateKey: "2026-12-21",
+        templatesById: TEMPLATES_BY_ID,
+      });
+      const tueRest = computeDailyEnergyLedger({
+        state: baseWithSchedule,
+        dateKey: "2026-12-22",
+        templatesById: TEMPLATES_BY_ID,
+      });
+      expect(monMorning.isPlannedLiftDay).toBe(true);
+      expect(monMorning.plannedLiftPreCreditKcal).toBeGreaterThan(200);
+      expect(tueRest.isPlannedLiftDay).toBe(false);
+      expect(tueRest.plannedLiftPreCreditKcal).toBe(0);
+      expect(monMorning.recommendedIntakeKcal).toBeGreaterThan(tueRest.recommendedIntakeKcal + 200);
+
+      // Once Hevy syncs on Mon Dec 21 (including a treadmill cardio set) + user also logged a separate Run -> pre-credit swaps out, burn override works, and cardioOverlapDetected fires!
+      const syncedCardioLift: HevyWorkout = {
+        id: "wk_mon_cardio_lift",
+        title: "Upper + Treadmill Run",
+        start_time: "2026-12-21T17:00:00.000Z",
+        end_time: "2026-12-21T18:00:00.000Z",
+        media: [],
+        exercises: [
+          {
+            title: "Bench Press (Barbell)",
+            exercise_template_id: "79D0BB3A",
+            sets: [
+              { type: "normal", weight_kg: 90, reps: 8 },
+              { type: "normal", weight_kg: 90, reps: 8 },
+            ],
+          },
+          {
+            title: "Treadmill Run",
+            exercise_template_id: "1B89CA1B",
+            sets: [{ type: "normal", distance_meters: 3000, duration_seconds: 900 }],
+          },
+        ],
+      };
+      const syncedState = {
+        ...baseWithSchedule,
+        hevyWorkouts: [syncedCardioLift],
+        hevyWorkoutBurnOverrides: { wk_mon_cardio_lift: 310 },
+        extraActivities: [
+          {
+            id: "act_dup_run",
+            dateKey: "2026-12-21",
+            loggedAt: "2026-12-21T18:10:00.000Z",
+            activityType: "run" as const,
+            title: "Run",
+            durationMinutes: 15,
+            intensity: "moderate" as const,
+            caloriesBurned: 160,
+          },
+        ],
+      };
+      const monEvening = computeDailyEnergyLedger({
+        state: syncedState,
+        dateKey: "2026-12-21",
+        templatesById: TEMPLATES_BY_ID,
+      });
+      expect(monEvening.plannedLiftPreCreditKcal).toBe(0);
+      expect(monEvening.hevyLiftBurnKcal).toBe(310);
+      expect(monEvening.cardioOverlapDetected).toBe(true);
+
+      // 7-Day Weekday Plan Strip (Mon-Sun)
+      const weekPlan = buildWeeklyPlanDays({
+        state: baseWithSchedule,
+        referenceDateKey: "2026-12-23",
+        catalog: TEST_CATALOG,
+        templatesById: TEMPLATES_BY_ID,
+      });
+      expect(weekPlan).toHaveLength(7);
+      expect(weekPlan.filter((d) => d.isLiftDay)).toHaveLength(3);
+      expect(weekPlan.find((d) => d.weekdayKey === "wed")?.isToday).toBe(true);
+      expect(weekPlan.find((d) => d.weekdayKey === "tue")?.routine).toBeNull();
+
+      // Progress View: behind-pace weigh-ins show Trend vs Plan chart + explicit Plan Adjustment explanation
+      const behindProgressState: CutBulkAppState = {
+        ...baseWithSchedule,
+        scaleEntries: [
+          { dateKey: "2026-11-23", weightKg: 80.0, source: "hevy", syncedToHevy: true },
+          { dateKey: "2026-12-14", weightKg: 79.8, source: "hevy", syncedToHevy: true },
+          { dateKey: "2026-12-21", weightKg: 79.7, source: "hevy", syncedToHevy: true },
+        ],
+        mealLogs: [makeMeal("2026-12-20", 1900, 165), makeMeal("2026-12-21", 2100, 160)],
+      };
+      const progressView = computeJourneyProgressView({
+        state: behindProgressState,
+        referenceDateKey: "2026-12-21",
+        templatesById: TEMPLATES_BY_ID,
+      });
+      expect(progressView.chartPoints.length).toBeGreaterThanOrEqual(3);
+      expect(progressView.weekStrip).toHaveLength(7);
+      expect(progressView.loggedDays7).toBe(2);
+      expect(progressView.planAdjustment.visible).toBe(true);
+      expect(progressView.planAdjustment.summary).toContain("Target adjusted");
+      expect(progressView.planAdjustment.suggestedExtendWeeks).toBeGreaterThanOrEqual(2);
     });
   });
 });

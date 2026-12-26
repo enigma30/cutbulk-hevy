@@ -336,6 +336,12 @@ body {
   color: var(--phase-cut);
 }
 
+.cb-badge-rect[data-ok="true"] {
+  border-color: var(--ok-green);
+  background: var(--ok-green-bg);
+  color: var(--ok-green);
+}
+
 /* 1-Line Burn Breakdown Strip */
 .cb-burn-strip {
   display: flex;
@@ -349,6 +355,83 @@ body {
   background: var(--bg-subtle);
   border: 1px solid var(--border-line);
   font-size: 0.76rem;
+}
+
+/* 7-Day Plan & Progress Strip (Mon .. Sun) */
+.cb-week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.cb-week-cell {
+  border: 1px solid var(--border-line);
+  border-radius: 8px;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  padding: 6px 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.cb-week-cell:hover {
+  border-color: var(--border-bright);
+}
+
+.cb-week-cell[data-today="true"] {
+  border-color: var(--border-bright);
+  background: var(--bg-subtle);
+}
+
+.cb-week-cell[data-active="true"] {
+  border-color: var(--cta-ink);
+  background: var(--cta-ink);
+  color: var(--cta-ink-text);
+}
+
+.cb-weekday-pills {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.cb-weekday-pill {
+  height: 31px;
+  border-radius: 6px;
+  border: 1px solid var(--border-line);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.cb-weekday-pill[data-active="true"] {
+  border-color: var(--cta-ink);
+  background: var(--cta-ink);
+  color: var(--cta-ink-text);
+}
+
+/* Meal Slot Subgroup Header */
+.cb-slot-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 0 3px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-line);
 }
 
 /* Rectangular Tag Chips */
@@ -367,7 +450,7 @@ body {
 .cb-tag {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   padding: 6px 10px;
   border-radius: 7px;
   border: 1px solid var(--border-line);
@@ -605,12 +688,17 @@ body {
   border-color: var(--border-bright);
 }
 
+.cb-action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .cb-action-btn[data-hevy="true"] {
   border-color: var(--hevy-link);
   color: var(--hevy-link);
 }
 
-/* Editorial 3-Tile Macro Grid */
+/* Editorial 3-Tile Macro / Stat Grid */
 .cb-macro-tiles {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -666,19 +754,20 @@ body {
   gap: 8px;
 }
 
-/* Floating 2-Tab Bottom Dock (Today | Routine) */
+/* Floating 3-Tab Bottom Dock (Today | Plan | Progress) */
 .cb-bottom-dock {
   position: fixed;
   bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 45;
+  width: min(332px, calc(100vw - 20px));
   background: var(--bg-card);
   border: 1px solid var(--border-bright);
   border-radius: 11px;
   padding: 4px;
-  display: inline-grid;
-  grid-template-columns: repeat(2, 116px);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
 }
@@ -687,14 +776,14 @@ body {
   border: none;
   background: transparent;
   color: var(--text-muted);
-  padding: 7px 12px;
+  padding: 7px 6px;
   border-radius: 8px;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   cursor: pointer;
 }
 

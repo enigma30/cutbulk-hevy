@@ -372,6 +372,143 @@ export function analyzeMealOfflineSmart(input: MealAnalysisInput): MealAnalysisR
 }
 
 /**
+ * Deterministically applies a free-form user correction string to an existing meal draft
+ * (e.g. "1.5 servings turkey chili", "250g jasmine rice", "add 1 banana", "no rice")
+ * on-device with zero API calls and zero custom utensil requirements.
+ */
+export function applyFreeFormCorrectionToDraft(
+  currentItems: MealLogItem[],
+  correctionText: string,
+  input: MealAnalysisInput
+): {
+  items: MealLogItem[];
+  totalNutrients: ReturnType<typeof aggregateMealNutrients>;
+  summary: string;
+} {
+  const text = correctionText.trim();
+  if (!text) {
+    return {
+      items: currentItems,
+      totalNutrients: aggregateMealNutrients(currentItems),
+      summary: "",
+    };
+  }
+
+  const segments = text
+    .split(/[,+&;\n]+|\band\b/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  let updated = currentItems.map((i) => ({ ...i }));
+  const notes: string[] = [];
+
+  for (const seg of segments) {
+    const isRemoval = /^\s*(?:no|remove|delete|drop|without)\b/i.test(seg);
+    const cleanedSeg = seg.replace(/^\s*(?:no|remove|delete|drop|without|add|plus)\b\s*/i, "").trim();
+    const { qty, unit } = parseSegmentQtyAndUnit(cleanedSeg);
+
+    let matchedDraftIdx = -1;
+    let bestDraftScore = 0;
+    updated.forEach((it, idx) => {
+      const s = scoreNameMatch(cleanedSeg, it.name);
+      if (s > bestDraftScore) {
+        bestDraftScore = s;
+        matchedDraftIdx = idx;
+      }
+    });
+
+    if (isRemoval) {
+      if (matchedDraftIdx >= 0) {
+        const removed = updated[matchedDraftIdx];
+        updated = updated.filter((_, idx) => idx !== matchedDraftIdx);
+        notes.push(`Removed ${removed.name}`);
+      }
+      continue;
+    }
+
+    const isExplicitAdd = /^\s*(?:add|plus)\b/i.test(seg);
+    if (!isExplicitAdd && (matchedDraftIdx >= 0 || (updated.length === 1 && qty !== undefined))) {
+      const targetIdx = matchedDraftIdx >= 0 ? matchedDraftIdx : 0;
+      const item = { ...updated[targetIdx] };
+      const prevQty = Math.max(0.01, item.confirmedQty);
+      const nextUnit = unit ?? item.unit;
+      const nextQty = round2(qty ?? item.confirmedQty);
+
+      item.unit = nextUnit;
+      item.confirmedQty = nextQty;
+      item.userEdited = true;
+
+      if (item.sourceType === "recipe") {
+        const recipe = input.recipes.find((r) => r.id === item.sourceId);
+        if (recipe) {
+          item.nutrientsSnapshot = calculateRecipeServing({
+            recipe,
+            quantity: nextQty,
+            unit: nextUnit,
+            applyModifier: item.modifierApplied,
+          });
+        }
+      } else if (item.sourceType === "brand") {
+        const brand = input.brands.find((b) => b.id === item.sourceId);
+        if (brand) {
+          item.nutrientsSnapshot = calculateBrandServing({
+            brand,
+            quantity: nextQty,
+            unit: nextUnit,
+          });
+        }
+      } else {
+        const ref = FOOD_REFERENCE_DB.find((f) => f.id === item.sourceId);
+        if (ref) {
+          item.nutrientsSnapshot = calculateReferenceServing({
+            foodRef: ref,
+            quantity: nextQty,
+            unit: nextUnit,
+          });
+        } else if (nextUnit === item.unit) {
+          const factor = nextQty / prevQty;
+          item.nutrientsSnapshot = {
+            ...item.nutrientsSnapshot,
+            calories: round2(item.nutrientsSnapshot.calories * factor),
+            proteinG: round2(item.nutrientsSnapshot.proteinG * factor),
+            carbsG: round2(item.nutrientsSnapshot.carbsG * factor),
+            fatG: round2(item.nutrientsSnapshot.fatG * factor),
+            fiberG: round2(item.nutrientsSnapshot.fiberG * factor),
+          };
+        }
+      }
+
+      updated[targetIdx] = item;
+      notes.push(`Updated ${item.name} (${nextQty} ${nextUnit})`);
+      continue;
+    }
+
+    const parsedNew = analyzeMealOfflineSmart({ ...input, userHint: cleanedSeg });
+    for (const newItem of parsedNew.items) {
+      const existingIdx = updated.findIndex(
+        (it) => it.sourceType === newItem.sourceType && it.sourceId === newItem.sourceId
+      );
+      if (existingIdx >= 0) {
+        updated[existingIdx] = { ...newItem, id: updated[existingIdx].id, userEdited: true };
+        notes.push(`Updated ${newItem.name}`);
+      } else {
+        updated.push({ ...newItem, userEdited: true });
+        notes.push(`Added ${newItem.name}`);
+      }
+    }
+  }
+
+  return {
+    items: updated,
+    totalNutrients: aggregateMealNutrients(updated),
+    summary:
+      notes.length > 0
+        ? `Applied: ${notes.join(" · ")}`
+        : "No matching item or portion found in text.",
+  };
+}
+
+/**
  * Direct browser-to-OpenAI BYOK analyzer (private key stays in browser localStorage).
  */
 export async function analyzeMealWithOpenAI(

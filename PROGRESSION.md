@@ -13,23 +13,23 @@
 | **Phase 6** | 4-Tab Athletic Telemetry PWA & 30-Day Interactive Sample Athlete Demo | `CB-032`..`CB-036` | **DONE** | `100%` |
 | **Phase 7** | Opt-In `800x800` Workout Card, Responsive QA & Production Build | `CB-037`..`CB-039` | **DONE** | `100%` |
 | **Phase 8** | Expo Mobile Companion (`SDK 58`, `API 36`) & Isolated Cloud Run Deploy | `CB-040`..`CB-041` | **LIVE** | `95%` *(Portal URL paste `CB-042` remaining)* |
-| **Phase 9** | Focused 1-CUJ Time-Bound Goal Journey & `P0–P2` Multi-Platform Hardening | `CB-043`, `CB-049`, `CB-050` | **DONE** | `100%` |
+| **Phase 9** | Focused 1-CUJ 3-Tab Minimal UX (`Today` \| `Plan` \| `Progress`), Generic Food API & Prepared Meals | `CB-043`, `CB-049`..`CB-051` | **DONE** | `100%` |
 
 ---
 
-## 2. Package & App Health Matrix (`58/58` Vitest Tests Passing · `9/9` Typechecks Passing)
+## 2. Package & App Health Matrix (`62/62` Vitest Tests Passing · `9/9` Typechecks Passing)
 
 | Workspace Project | Typecheck | Unit / E2E Tests | Build / Bundle | Isolation / Sanitization |
 |---|---|---|---|---|
 | `@cutbulk/shared` | **PASS** | **PASS** (`6` tests) | Workspace TS | **PASS** (`cb_*`) |
 | `@cutbulk/nutrition-engine` | **PASS** | **PASS** (`5` tests) | Workspace TS | **PASS** (`42` USDA foods) |
-| `@cutbulk/habit-engine` | **PASS** | **PASS** (`1` test) | Workspace TS | **PASS** |
+| `@cutbulk/habit-engine` | **PASS** | **PASS** (`2` tests) | Workspace TS | **PASS** |
 | `@cutbulk/storage` | **PASS** | **PASS** (`2` tests) | Workspace TS | **PASS** (`cutbulk_hevy_*`) |
-| `@cutbulk/phase-engine` | **PASS** | **PASS** (`26` tests) | Workspace TS | **PASS** |
+| `@cutbulk/phase-engine` | **PASS** | **PASS** (`27` tests) | Workspace TS | **PASS** |
 | `@cutbulk/hevy-client` | **PASS** | **PASS** (`12` tests) | Workspace TS | **PASS** (`76` Hevy templates) |
-| `@cutbulk/ai-vision` | **PASS** | **PASS** (`3` tests) | Workspace TS | **PASS** |
-| `@cutbulk/web` (`apps/web` PWA) | **PASS** | **PASS** (`3` unit + live HTTPS E2E) | **PASS** (`21/21` Next.js 15 routes) | **PASS** |
-| `@cutbulk/mobile` (`apps/mobile` Expo) | **PASS** | `20/20` Expo Doctor + iOS & Android Simulators E2E | **PASS** (`SDK 58.1.5`, `targetSdkVersion 36`, `versionCode 6`) | **PASS** |
+| `@cutbulk/ai-vision` | **PASS** | **PASS** (`5` tests) | Workspace TS | **PASS** (`USDA FDC + OpenFoodFacts`) |
+| `@cutbulk/web` (`apps/web` PWA) | **PASS** | **PASS** (`3` unit + live HTTPS E2E) | **PASS** (`22/22` Next.js 15 routes) | **PASS** |
+| `@cutbulk/mobile` (`apps/mobile` Expo) | **PASS** | `20/20` Expo Doctor + iOS & Android Simulators E2E | **PASS** (`SDK 58.1.5`, `targetSdkVersion 36`, `versionCode 7`) | **PASS** |
 
 ---
 
@@ -77,3 +77,7 @@
 ### `2026-12-25` — Session 8: Deep Multi-Platform Stress Testing (PWA, iOS Simulator, Android Emulator) & Full `P0–P2` Hardening (`CB-050`)
 - Stress-tested live builds across iOS Simulator (`iPhone`, SDK `58.1.5`), Android Emulator (`emulator-5554`), live Cloud Run PWA (`412×892` & `320×568`), and 6 physiological boundary probes, then resolved all `P0–P2` corners (`58/58` tests passing).
 - Hardened Kitchen Bowl multipliers (`unit: "utensil"`), Shaker dry-scoop mass scaling, Atwater `4/4/9` macro validation, imperial `LBS` `Ft`/`In` height & unit-localized Coach copy, non-Hevy `"Current Weight"` check-in (with `upsertBodyWeightSafe` sync & preserved `startWeightKg`), Goal-Reached maintenance landing, 2-week plateau detection, crash-deficit guards, `‹ Today ›` date stepping, non-destructive Hevy `PUT` merges + folder reuse + Free-tier `replaceRoutineId` picker, Native Mobile `cutbulk://auth` Hevy OAuth deep-link + `KeyboardAvoidingView`, and `320px` responsive wrapping + `34×34` touch targets (`versionCode: 6`).
+
+### `2026-12-26` — Session 9: 3-Tab Minimal Shell (`Today` | `Plan` | `Progress`), Generic Food Inventory API, Prepared Meals & Utensil-Free v1 (`CB-051`)
+- Shipped the minimal 3-tab shell (`Today` | `Plan` | `Progress` + top-right `⚙️` Settings) across Web PWA (`apps/web`) and Native Mobile (`apps/mobile`, `versionCode: 7`): stable morning lift-day pre-credit targets, 7-day `Mon..Sun` weekday `Plan` strip with user Hevy routines first + `+ New` manual routine builder, read-only `Trend vs. Plan` SVG weight chart + 7-day compliance strip + explicit target adjustment cards, auto-focus Hevy sync, editable session kcal overrides, cardio-overlap notice, and end-of-day `"Logged everything?"` partial-day TDEE protection (`incompleteLogDateKeys`).
+- Added live **Generic Food Inventory Search** (`GET /api/food-search` + `packages/ai-vision/src/foodInventoryApi.ts` merging USDA FoodData Central, OpenFoodFacts, and 42 local USDA staples + `POST /api/lookup-barcode`), **Prepared Meal Builder** (*"Meals We Prepare"* via `buildCalibratedRecipe` with ingredient `nutrientsPer100g` snapshots, per-serving macro preview, and 1-tap `"Prepared Today"` pins), free-form meal draft edits (`applyFreeFormCorrectionToDraft`), companion suggestions, and starter pantry onboarding while removing all v1 custom utensil/bowl UI (`62/62` tests passing).

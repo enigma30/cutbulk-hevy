@@ -100,6 +100,7 @@ export function evaluateTrailing14DayIntake(params: {
   anchorTdeeKcal: number;
   targetDailyDeltaKcal: number;
   confirmedLowCalorieDateKeys?: string[];
+  incompleteLogDateKeys?: string[];
 }): {
   days: DailyIntakeWindowAudit[];
   validLoggedDays14: number;
@@ -107,6 +108,7 @@ export function evaluateTrailing14DayIntake(params: {
   meanEffectiveIntake14: number;
 } {
   const confirmedSet = new Set(params.confirmedLowCalorieDateKeys ?? []);
+  const incompleteSet = new Set(params.incompleteLogDateKeys ?? []);
   const partialCutoffKcal = Math.max(1000, 0.52 * params.anchorTdeeKcal);
   const neutralImputedKcal = Math.max(
     MIN_TDEE_FLOOR_KCAL,
@@ -134,6 +136,10 @@ export function evaluateTrailing14DayIntake(params: {
 
     if (loggedKcal <= 0) {
       status = "unlogged";
+      effectiveKcal = neutralImputedKcal;
+    } else if (incompleteSet.has(dateKey)) {
+      status = "partial_suspected";
+      suspectedPartialDateKeys.push(dateKey);
       effectiveKcal = neutralImputedKcal;
     } else if (loggedKcal < partialCutoffKcal) {
       if (confirmedSet.has(dateKey)) {
@@ -177,6 +183,7 @@ export function computeAdaptiveTdee(params: {
   scaleEntries: ScaleEntry[];
   mealLogs: MealLog[];
   confirmedLowCalorieDateKeys?: string[];
+  incompleteLogDateKeys?: string[];
   referenceDateKey: string;
   previousTdeeKcal?: number;
   e1rmDeltaPctAvg?: number;
@@ -187,6 +194,7 @@ export function computeAdaptiveTdee(params: {
     scaleEntries,
     mealLogs,
     confirmedLowCalorieDateKeys,
+    incompleteLogDateKeys,
     referenceDateKey,
     previousTdeeKcal,
     e1rmDeltaPctAvg = 0,
@@ -236,6 +244,7 @@ export function computeAdaptiveTdee(params: {
     anchorTdeeKcal,
     targetDailyDeltaKcal,
     confirmedLowCalorieDateKeys,
+    incompleteLogDateKeys,
   });
 
   // Compute observed 14-day TDEE when at least 2 smoothed weigh-ins and >=1 valid logged day exist

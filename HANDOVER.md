@@ -1,24 +1,22 @@
 # HANDOVER.md — Live Context Packet for AI Agents & Engineers
 
-> **Last Updated:** `2026-12-25` (Focused 1-CUJ Time-Bound Goal Journey, BMR + Hevy + Activity Energy Ledger, Kitchen Bowl & Custom Food Estimator, `Today` | `Routine` Minimal Shell)
+> **Last Updated:** `2026-12-26` (3-Tab Minimal Shell `Today | Plan | Progress` + `⚙️` Settings, Generic Food Inventory API `/api/food-search`, Prepared Meals Builder & `"Prepared Today"` Pins, Utensil-Free v1)
 > **Active Branch:** `main` · **Remote:** `https://github.com/enigma30/cutbulk-hevy` (Public)
 > **Live Cloud Run URL:** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app`
-> **Expo / EAS Project:** `@another-engineer/cutbulk-hevy` (`28fc295c-f32a-43a7-b5bc-63371c450682`, `com.cutbulkai.hevy`, Expo SDK `58.1.5`, `versionCode: 6`, `targetSdkVersion: 36`)
+> **Expo / EAS Project:** `@another-engineer/cutbulk-hevy` (`28fc295c-f32a-43a7-b5bc-63371c450682`, `com.cutbulkai.hevy`, Expo SDK `58.1.5`, `versionCode: 7`, `buildNumber: "7"`, `targetSdkVersion: 36`)
 > **Workspace Path:** `/Users/Javeshg/Documents/Antigravity/HevyFuel`
 
 ---
 
 ## 1. Current State Snapshot
 
-- **Single Focused 1-CUJ Architecture (`CB-001` → `CB-043`, `CB-049`) Complete & Live:**
-  - **1 High-Level Journey CUJ:** Users pick a time-bound body-composition goal during first-run **Goal Onboarding** (e.g., *Cut: Lose 10 kg in 6 months while protecting muscle*, *Lean Bulk*, or *Maintain*), then operate from a clean 2-tab shell (`Today` | `Routine`) with a single `⚙️` **Settings** icon (`Goal`, `Kitchen` Bowls & Custom Foods, `Hevy` sync). Ongoing bodyweight is fetched automatically from Hevy (`GET /v1/body_measurements`), keeping the main UI free of redundant phase-switcher tabs or duplicate weight-logging tabs.
-  - **Deterministic Journey & Energy Engine (`@cutbulk/phase-engine` — `journeyCoach.ts`):**
-    - `computeGoalRateFromTimeline`: Converts `startWeightKg -> targetWeightKg` over `targetDurationWeeks` into muscle-safe weekly rates (`[-1.0% BW/wk, +0.55% BW/wk]`) and daily calorie deltas (`7700 kcal/kg`).
-    - `computeDailyEnergyLedger`: Computes `bmrKcal` (Katch-McArdle when Hevy `lean_mass_kg`/`fat_percent` exists, else Mifflin-St Jeor) + scale-calibrated `baseNeatKcal` + net Hevy lifting burn (`analyzeHevyWorkoutEnergy`) + net extra cardio/activity burn (`estimateExtraActivityBurn` using Compendium net METs and distance-aware running cost) without double-counting BMR.
-    - `evaluateJourneyCoachInsight`: Emits concise Shoutouts when intake, protein, and Hevy weight trends are on pace, and actionable Motivations when calories overshoot, protein lags, or compound lift e1RM dips during a cut.
-    - `recommendJourneyRoutine`: Rotates daily/weekly Hevy workout suggestions by 48-hour muscle recovery and adapts set/rep volume to current calorie intake and compound strength retention.
-  - **Installable PWA (`apps/web`) & Native Companion (`apps/mobile`):**
-    - Original warm-stone (`#F6F5F2`), white card (`#FFFFFF`), and charcoal (`#18181B`) editorial UI with monochrome geometric line glyphs (`CutBulkIcons.tsx`), calibrated **Kitchen Bowls (`ml`)** + **Custom Foods** (Atwater-validated), non-Hevy **Current Weight Check-In** fallback (`upsertBodyWeightSafe`), `‹ Today ›` date stepper, imperial `Ft`/`In` height, Mobile `cutbulk://auth` Hevy deep-link sync + `KeyboardAvoidingView`, and `58/58` passing Vitest tests (`9/9` workspace typechecks, `20/20` Expo Doctor checks).
+- **Minimal 3-Tab Shell + `⚙️` Settings (`CB-001` → `CB-051`) Complete & Live:**
+  - **`Today` | `Plan` | `Progress` + Top-Right `⚙️` (`Goal` | `Foods` | `Hevy`):**
+    - **`Today`:** Stable plan-based daily calorie target (`Planned Lift +X kcal` pre-credited on scheduled lift mornings before Hevy syncs), 1-tap **`Prepared Today`** pins + **`★ Favorites & Recents`** + **`↻ Repeat Yesterday`**, live **Generic Food Inventory Search** (`GET /api/food-search` merging USDA FoodData Central, OpenFoodFacts, and 42 local USDA staples) + zero-dead-end `Quick Add`, Prepared Meal builder (`+ Prepared Meal`), Plate Photo + free-form draft text edits (`applyFreeFormCorrectionToDraft`) + companion suggestions (`getCompanionSuggestions`), slot-grouped meals with inline edit, `"Logged everything?"` partial-log TDEE shield (`incompleteLogDateKeys`), editable Hevy & cardio kcal overrides, and cardio overlap detection. Zero custom utensil/bowl prompts in v1 (`utensils: []`, standard units `servings`, `piece`, `g`, `scoop`, `cup`).
+    - **`Plan`:** 7-day `Mon..Sun` weekday strip (`buildWeeklyPlanDays`) with lift/rest/completed (`✓`) markers and per-day calorie targets, inline weekday (`M..S`) & session-cap (`45m`/`60m`/`75m`) schedule editor, user's synced Hevy routines first + `+ New` manual routine builder, and honest connected vs. disconnected CTAs (`Sync Routine to Hevy` vs. `Connect Hevy to Send Routine` + `Save Local Draft` + `Log Burn`).
+    - **`Progress`:** Read-only `Weight Trend vs. Plan` SVG chart (`computeJourneyProgressView` plotting dashed planned trajectory vs. solid EWMA smoothed trend + raw Hevy weigh-ins), explicit `Target adjusted X → Y kcal` banner (`Extend +N wks` | `Keep Date`), and tappable 7-day compliance strip (`7d Avg` + training dots).
+    - **`⚙️ Settings` & Goal Onboarding:** Live calculated `Est. BMR · Lift Day · Rest Day · Target Protein` preview, optional Starter Pantry (`Empty` | `Global Staples` | `Mediterranean` | `Plant-Based`), `Training Week (M..S)` + `Connect Hevy`, `Foods` (`Prepared Meals` CRUD + `Pantry Foods` CRUD with `POST /api/lookup-barcode` UPC/EAN lookup), and non-Hevy `Current Weight Check-In`.
+  - **Verification Health:** `62/62` Vitest tests passing across 10 test suites, `9/9` workspace TypeScript typechecks passing, `22/22` Next.js 15 routes building cleanly, `20/20` Expo Doctor checks passing, and `pnpm lint:sanitize` passing with zero touch to personal `CalorieTracker`.
 
 ---
 

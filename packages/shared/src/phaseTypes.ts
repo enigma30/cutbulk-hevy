@@ -19,6 +19,17 @@ import {
 export const PhaseTypeSchema = z.enum(["cut", "lean_bulk", "recomp"]);
 export type PhaseType = z.infer<typeof PhaseTypeSchema>;
 
+export const WeekdayKeySchema = z.enum([
+  "mon",
+  "tue",
+  "wed",
+  "thu",
+  "fri",
+  "sat",
+  "sun",
+]);
+export type WeekdayKey = z.infer<typeof WeekdayKeySchema>;
+
 export const BiologicalSexSchema = z.enum(["female", "male", "unspecified"]);
 export type BiologicalSex = z.infer<typeof BiologicalSexSchema>;
 
@@ -60,9 +71,13 @@ export const PhaseConfigSchema = z.object({
   /** Target weekly bodyweight change as % of current bodyweight (e.g. -0.60 for Cut, +0.25 for Lean Bulk) */
   targetWeeklyRatePctBW: z.number().min(-1.25).max(0.75).default(-0.5),
   plannedLiftDaysPerWeek: z.number().int().min(2).max(6).default(4),
+  /** Explicit lift weekdays selected by the user (e.g. ["mon","wed","fri","sat"]); enables stable morning lift-day calorie pre-credit */
+  plannedLiftWeekdays: z.array(WeekdayKeySchema).max(7).optional(),
   sessionCapMinutes: z.number().int().min(30).max(120).default(60),
   priorityMuscles: z.array(HevyMuscleGroupSchema).max(2).default(["chest", "upper_back"]),
   startedAtDateKey: z.string(),
+  /** DateKey when user acknowledged "Keep the date" on a dynamic calorie target adjustment */
+  dismissedPlanAdjustmentDateKey: z.string().optional(),
   /** Strictly opt-in (`false` by default) to avoid unexpected Hevy feed image posts */
   optInWorkoutShareCard: z.boolean().default(false),
 });
@@ -281,6 +296,9 @@ export const CutBulkAppStateSchema = z.object({
   phaseConfig: PhaseConfigSchema,
   scaleEntries: z.array(ScaleEntrySchema).default([]),
   confirmedLowCalorieDateKeys: z.array(z.string()).default([]),
+  incompleteLogDateKeys: z.array(z.string()).optional(),
+  favoriteFoodKeys: z.array(z.string()).optional(),
+  hevyWorkoutBurnOverrides: z.record(z.string(), z.number().nonnegative()).optional(),
   utensils: z.array(HouseholdUtensilSchema).default([]),
   recipes: z.array(HouseholdRecipeSchema).default([]),
   brands: z.array(HouseholdBrandSchema).default([]),

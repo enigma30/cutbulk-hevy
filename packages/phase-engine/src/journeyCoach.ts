@@ -18,6 +18,7 @@ import {
   type NutrientProfile,
   type PhaseConfig,
   type ScaleEntry,
+  type WeekdayKey,
   type WeightUnit,
 } from "@cutbulk/shared";
 import { computeAdaptiveTdee, resolveEffectiveLeanMassKg } from "./adaptiveTdee";
@@ -46,6 +47,14 @@ export interface DailyEnergyLedger {
   remainingIntakeKcal: number;
   netBalanceVsBurnKcal: number;
   goalReached?: boolean;
+  weekdayKey?: WeekdayKey;
+  isPlannedLiftDay?: boolean;
+  /** Expected lift burn pre-credited on planned lift mornings before Hevy syncs so target stays stable all day */
+  plannedLiftPreCreditKcal?: number;
+  /** True when both a Hevy cardio workout and a separate CutBulk cardio activity exist on the same date */
+  cardioOverlapDetected?: boolean;
+  /** Day-1 baseline goal delta kcal before mid-journey pace adaptation */
+  baselineGoalDailyDeltaKcal?: number;
   macroTargets: NutrientProfile;
 }
 
@@ -158,6 +167,70 @@ export function feetInchesToCm(feet: number, inches: number): number {
   const ins = Number.isFinite(inches) ? inches : 9;
   const totalInches = Math.max(47, Math.min(90, f * 12 + ins));
   return clamp(Math.round(totalInches * 2.54), 120, 230);
+}
+
+export const WEEKDAY_KEYS: readonly WeekdayKey[] = [
+  "mon",
+  "tue",
+  "wed",
+  "thu",
+  "fri",
+  "sat",
+  "sun",
+];
+
+export const WEEKDAY_SHORT_LABELS: Record<WeekdayKey, string> = {
+  mon: "Mon",
+  tue: "Tue",
+  wed: "Wed",
+  thu: "Thu",
+  fri: "Fri",
+  sat: "Sat",
+  sun: "Sun",
+};
+
+const DEFAULT_WEEKDAYS_BY_COUNT: Record<number, WeekdayKey[]> = {
+  1: ["wed"],
+  2: ["tue", "fri"],
+  3: ["mon", "wed", "fri"],
+  4: ["mon", "tue", "thu", "fri"],
+  5: ["mon", "tue", "wed", "fri", "sat"],
+  6: ["mon", "tue", "wed", "thu", "fri", "sat"],
+  7: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+};
+
+/**
+ * Returns deterministic `"mon" .. "sun"` weekday key for a `YYYY-MM-DD` dateKey.
+ */
+export function getWeekdayKeyFromDateKey(dateKey: string): WeekdayKey {
+  const [yStr, mStr, dStr] = dateKey.split("-");
+  const y = Number.parseInt(yStr ?? "2026", 10);
+  const m = Number.parseInt(mStr ?? "1", 10);
+  const d = Number.parseInt(dStr ?? "1", 10);
+  const utcDay = new Date(Date.UTC(y, Math.max(0, m - 1), d)).getUTCDay(); // 0=Sun..6=Sat
+  return utcDay === 0 ? "sun" : WEEKDAY_KEYS[utcDay - 1];
+}
+
+/**
+ * Resolves the user's planned lifting weekdays (explicit `plannedLiftWeekdays` when chosen,
+ * else balanced weekday defaults from `plannedLiftDaysPerWeek`).
+ */
+export function resolvePlannedLiftWeekdays(phaseConfig: PhaseConfig): WeekdayKey[] {
+  if (
+    Array.isArray(phaseConfig.plannedLiftWeekdays) &&
+    phaseConfig.plannedLiftWeekdays.length > 0
+  ) {
+    const set = new Set<WeekdayKey>(phaseConfig.plannedLiftWeekdays);
+    return WEEKDAY_KEYS.filter((k) => set.has(k));
+  }
+  const count = clamp(Math.round(phaseConfig.plannedLiftDaysPerWeek || 4), 1, 7);
+  return DEFAULT_WEEKDAYS_BY_COUNT[count] ?? DEFAULT_WEEKDAYS_BY_COUNT[4];
+}
+
+function estimatePlannedLiftBurnKcal(sessionCapMinutes: number, weightKg: number): number {
+  const mins = clamp(sessionCapMinutes || 60, 30, 120);
+  const w = clamp(weightKg || DEFAULT_WEIGHT_KG, 42, 160);
+  return Math.round(clamp((mins / 60) * 3.4 * w, 140, 360));
 }
 
 function extractWorkoutDateKey(startTime: string): string {
@@ -372,21 +445,27 @@ export function computeDailyEnergyLedger(params: {
       scaleEntries: state.scaleEntries,
       mealLogs: state.mealLogs,
       confirmedLowCalorieDateKeys: state.confirmedLowCalorieDateKeys,
+      incompleteLogDateKeys: state.incompleteLogDateKeys,
       referenceDateKey: dateKey,
     });
 
     if (adaptive.credibilityWeight > 0.25 && adaptive.observedTdeeKcal !== null) {
       const windowStartKey = addDaysToDateKey(dateKey, -13);
       let exerciseBurn14Kcal = 0;
+      const overrides14 = state.hevyWorkoutBurnOverrides ?? {};
 
       for (const workout of state.hevyWorkouts) {
         const wkDate = extractWorkoutDateKey(workout.start_time);
         if (wkDate >= windowStartKey && wkDate <= dateKey) {
-          exerciseBurn14Kcal += analyzeHevyWorkoutEnergy({
-            workout,
-            bodyWeightKg: currentWeightKg,
-            templatesById,
-          }).estimatedNetLiftBurnKcal;
+          const overrideKcal = overrides14[workout.id];
+          exerciseBurn14Kcal +=
+            typeof overrideKcal === "number" && overrideKcal >= 0
+              ? overrideKcal
+              : analyzeHevyWorkoutEnergy({
+                  workout,
+                  bodyWeightKg: currentWeightKg,
+                  templatesById,
+                }).estimatedNetLiftBurnKcal;
         }
       }
 
@@ -419,28 +498,65 @@ export function computeDailyEnergyLedger(params: {
 
   const baseNeatKcal = Math.max(0, restingDailyBurnKcal - bmrKcal);
 
-  // 4. Today's net Hevy resistance training burn + net extra activity burn
+  // 4. Today's net Hevy resistance training burn (with optional user override) + net extra activity burn
   const todayHevyWorkouts = state.hevyWorkouts.filter(
     (w) => extractWorkoutDateKey(w.start_time) === dateKey
   );
+  const burnOverrides = state.hevyWorkoutBurnOverrides ?? {};
+  let hevyHasCardioToday = false;
+
   const hevyLiftBurnKcal = Math.round(
-    todayHevyWorkouts.reduce(
-      (sum, workout) =>
-        sum +
-        analyzeHevyWorkoutEnergy({
-          workout,
-          bodyWeightKg: currentWeightKg,
-          templatesById,
-        }).estimatedNetLiftBurnKcal,
-      0
-    )
+    todayHevyWorkouts.reduce((sum, workout) => {
+      const analysis = analyzeHevyWorkoutEnergy({
+        workout,
+        bodyWeightKg: currentWeightKg,
+        templatesById,
+      });
+      if (
+        analysis.hasCardioExercises ||
+        /run|jog|cardio|cycle|bike|swim|hiit|walk|treadmill/i.test(workout.title)
+      ) {
+        hevyHasCardioToday = true;
+      }
+      const overrideVal = burnOverrides[workout.id];
+      const kcal =
+        typeof overrideVal === "number" && Number.isFinite(overrideVal) && overrideVal >= 0
+          ? overrideVal
+          : analysis.estimatedNetLiftBurnKcal;
+      return sum + kcal;
+    }, 0)
   );
 
+  const todayExtras = (state.extraActivities ?? []).filter((a) => a.dateKey === dateKey);
   const extraActivityBurnKcal = Math.round(
-    (state.extraActivities ?? [])
-      .filter((a) => a.dateKey === dateKey)
-      .reduce((sum, a) => sum + Math.max(0, a.caloriesBurned), 0)
+    todayExtras.reduce((sum, a) => sum + Math.max(0, a.caloriesBurned), 0)
   );
+
+  const hasSeparateCardioExtra = todayExtras.some(
+    (a) =>
+      !a.id.startsWith("lift_session_") &&
+      !/session burn|lift/i.test(a.title) &&
+      ["run", "walk", "cycle", "swim", "hiit", "sports"].includes(a.activityType)
+  );
+  const cardioOverlapDetected = hevyHasCardioToday && hasSeparateCardioExtra;
+
+  const weekdayKey = getWeekdayKeyFromDateKey(dateKey);
+  const plannedWeekdays = resolvePlannedLiftWeekdays(state.phaseConfig);
+  const isPlannedLiftDay = plannedWeekdays.includes(weekdayKey);
+  const hasExplicitLiftSchedule =
+    Array.isArray(state.phaseConfig.plannedLiftWeekdays) &&
+    state.phaseConfig.plannedLiftWeekdays.length > 0;
+  const hasLoggedLiftSessionToday =
+    todayHevyWorkouts.length > 0 ||
+    todayExtras.some(
+      (a) => a.id.startsWith("lift_session_") || /session burn/i.test(a.title)
+    );
+
+  // Pre-credit expected lift burn on scheduled lift mornings before Hevy syncs so target never jumps mid-day
+  const plannedLiftPreCreditKcal =
+    hasExplicitLiftSchedule && isPlannedLiftDay && !hasLoggedLiftSessionToday
+      ? estimatePlannedLiftBurnKcal(state.phaseConfig.sessionCapMinutes || 60, currentWeightKg)
+      : 0;
 
   const totalBurnedTodayKcal =
     restingDailyBurnKcal + hevyLiftBurnKcal + extraActivityBurnKcal;
@@ -454,6 +570,7 @@ export function computeDailyEnergyLedger(params: {
   const timelineGoalKg = state.phaseConfig.goalWeightKg;
 
   let goalDailyDeltaKcal: number;
+  let baselineGoalDailyDeltaKcal: number;
   let effectivePhaseType: PhaseConfig["phaseType"] = state.phaseConfig.phaseType;
   let goalReached = false;
 
@@ -468,6 +585,7 @@ export function computeDailyEnergyLedger(params: {
       goalWeightKg: timelineGoalKg,
       targetDurationWeeks: state.phaseConfig.targetDurationWeeks ?? 26,
     });
+    baselineGoalDailyDeltaKcal = initialPlan.dailyDeltaKcal;
 
     const isCutGoal = timelineGoalKg < timelineStartKg - 0.75;
     const isBulkGoal = timelineGoalKg > timelineStartKg + 0.75;
@@ -510,13 +628,15 @@ export function computeDailyEnergyLedger(params: {
     goalDailyDeltaKcal = normalizeZero(
       Math.round((weeklyDeltaKg * KCAL_PER_KG_TISSUE) / 7)
     );
+    baselineGoalDailyDeltaKcal = goalDailyDeltaKcal;
   }
 
-  // 6. Muscle-sparing intake floor & daily intake accounting
+  // 6. Muscle-sparing intake floor & stable plan-based daily intake target
   const muscleSparingFloorKcal = Math.max(1200, Math.round(bmrKcal * 0.85));
+  const effectiveBurnForTarget = totalBurnedTodayKcal + plannedLiftPreCreditKcal;
   const recommendedIntakeKcal = Math.max(
     muscleSparingFloorKcal,
-    Math.round(totalBurnedTodayKcal + goalDailyDeltaKcal)
+    Math.round(effectiveBurnForTarget + goalDailyDeltaKcal)
   );
 
   const todayMeals = state.mealLogs.filter((m) => m.dateKey === dateKey);
@@ -603,6 +723,11 @@ export function computeDailyEnergyLedger(params: {
     remainingIntakeKcal,
     netBalanceVsBurnKcal,
     goalReached,
+    weekdayKey,
+    isPlannedLiftDay,
+    plannedLiftPreCreditKcal,
+    cardioOverlapDetected,
+    baselineGoalDailyDeltaKcal,
     macroTargets,
   };
 }
@@ -1611,4 +1736,402 @@ export function recommendJourneyRoutine(params: {
   };
 }
 
-export type { ExtraActivityLog, LifterProfile };
+export interface WeeklyPlanDayItem {
+  dateKey: string;
+  weekdayKey: WeekdayKey;
+  shortLabel: string;
+  dayOfMonth: number;
+  isToday: boolean;
+  isLiftDay: boolean;
+  liftSlotIndex: number | null;
+  targetKcal: number;
+  plannedOrActualLiftBurnKcal: number;
+  completedWorkoutTitle?: string;
+  routine: JourneyRoutineRecommendation | null;
+}
+
+/**
+ * Builds the 7-day Monday-Sunday training & calorie plan strip containing `referenceDateKey`.
+ * Each lift day maps to the user's own Hevy routines (when synced) or balanced catalog splits,
+ * and shows that day's planned lift-day vs. rest-day calorie target.
+ */
+export function buildWeeklyPlanDays(params: {
+  state: CutBulkAppState;
+  referenceDateKey: string;
+  catalog: HevyExerciseTemplate[];
+  templatesById: Record<string, HevyExerciseTemplate>;
+  exerciseHistoryById?: Record<string, HevyExerciseHistoryEntry[]>;
+}): WeeklyPlanDayItem[] {
+  const { state, referenceDateKey, catalog, templatesById, exerciseHistoryById } = params;
+  const refWeekday = getWeekdayKeyFromDateKey(referenceDateKey);
+  const refIdx = WEEKDAY_KEYS.indexOf(refWeekday);
+  const mondayDateKey = addDaysToDateKey(referenceDateKey, -Math.max(0, refIdx));
+
+  const liftWeekdays = resolvePlannedLiftWeekdays(state.phaseConfig);
+  const liftSet = new Set<WeekdayKey>(liftWeekdays);
+
+  // Ensure explicit weekday schedule is active when computing each day's target
+  const stateWithWeekdays: CutBulkAppState = {
+    ...state,
+    phaseConfig: {
+      ...state.phaseConfig,
+      plannedLiftWeekdays: liftWeekdays,
+      plannedLiftDaysPerWeek: Math.min(6, Math.max(2, liftWeekdays.length)),
+    },
+  };
+
+  let liftCounter = 0;
+  const out: WeeklyPlanDayItem[] = [];
+
+  for (let i = 0; i < 7; i += 1) {
+    const dk = addDaysToDateKey(mondayDateKey, i);
+    const wkKey = WEEKDAY_KEYS[i];
+    const isLiftDay = liftSet.has(wkKey);
+    const dayLedger = computeDailyEnergyLedger({
+      state: stateWithWeekdays,
+      dateKey: dk,
+      templatesById,
+    });
+    const completedWk = state.hevyWorkouts.find(
+      (w) => extractWorkoutDateKey(w.start_time) === dk
+    );
+    const dayOfMonth = Number.parseInt(dk.slice(8, 10), 10) || i + 1;
+
+    let routine: JourneyRoutineRecommendation | null = null;
+    let liftSlotIndex: number | null = null;
+    if (isLiftDay) {
+      liftSlotIndex = liftCounter;
+      routine = recommendJourneyRoutine({
+        state: stateWithWeekdays,
+        ledger: dayLedger,
+        dateKey: dk,
+        catalog,
+        templatesById,
+        exerciseHistoryById,
+        dayOffset: liftCounter,
+      });
+      liftCounter += 1;
+    }
+
+    out.push({
+      dateKey: dk,
+      weekdayKey: wkKey,
+      shortLabel: WEEKDAY_SHORT_LABELS[wkKey],
+      dayOfMonth,
+      isToday: dk === referenceDateKey,
+      isLiftDay,
+      liftSlotIndex,
+      targetKcal: Math.round(dayLedger.recommendedIntakeKcal),
+      plannedOrActualLiftBurnKcal: Math.round(
+        dayLedger.hevyLiftBurnKcal > 0
+          ? dayLedger.hevyLiftBurnKcal
+          : (dayLedger.plannedLiftPreCreditKcal ?? 0)
+      ),
+      completedWorkoutTitle: completedWk?.title,
+      routine,
+    });
+  }
+
+  return out;
+}
+
+export interface ProgressChartPoint {
+  dateKey: string;
+  label: string;
+  rawWeightKg?: number;
+  trendWeightKg?: number;
+  plannedWeightKg: number;
+}
+
+export interface ProgressWeekDayStatus {
+  dateKey: string;
+  shortLabel: string;
+  status: "on_target" | "over" | "partial" | "unlogged";
+  consumedKcal: number;
+  targetKcal: number;
+  didTrain: boolean;
+  isConfirmedComplete: boolean;
+  isMarkedIncomplete: boolean;
+}
+
+export interface PlanAdjustmentExplanation {
+  visible: boolean;
+  baselineTargetKcal: number;
+  currentTargetKcal: number;
+  deltaKcal: number;
+  paceDeltaKg: number;
+  summary: string;
+  suggestedExtendWeeks: number;
+}
+
+export interface JourneyProgressView {
+  startWeightKg: number;
+  currentTrendWeightKg: number;
+  goalWeightKg: number;
+  plannedWeightTodayKg: number;
+  paceDeltaKg: number;
+  progressPct: number;
+  weeksElapsed: number;
+  totalWeeks: number;
+  chartPoints: ProgressChartPoint[];
+  weekStrip: ProgressWeekDayStatus[];
+  avgConsumed7Kcal: number;
+  avgTarget7Kcal: number;
+  loggedDays7: number;
+  planAdjustment: PlanAdjustmentExplanation;
+}
+
+function formatShortMonthDay(dateKey: string): string {
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const m = Number.parseInt(dateKey.slice(5, 7), 10);
+  const d = Number.parseInt(dateKey.slice(8, 10), 10);
+  return `${months[clamp((m || 1) - 1, 0, 11)]} ${d || 1}`;
+}
+
+/**
+ * Computes the read-only Progress tab summary:
+ * 1) Smoothed Hevy/check-in EWMA weight trend line vs. straight start->goal plan trajectory,
+ * 2) 7-day compliance strip (on_target / over / partial / unlogged + weekly averages),
+ * 3) Explicit "Target changed X -> Y because..." explanation with 1-tap Extend Timeline vs Keep Date.
+ */
+export function computeJourneyProgressView(params: {
+  state: CutBulkAppState;
+  referenceDateKey: string;
+  templatesById: Record<string, HevyExerciseTemplate>;
+}): JourneyProgressView {
+  const { state, referenceDateKey, templatesById } = params;
+  const unit: WeightUnit = state.profile.weightUnit ?? "kg";
+  const todayLedger = computeDailyEnergyLedger({
+    state,
+    dateKey: referenceDateKey,
+    templatesById,
+  });
+
+  const totalWeeks = Math.max(2, state.phaseConfig.targetDurationWeeks ?? 26);
+  const totalDays = totalWeeks * 7;
+  const startDateKey = state.phaseConfig.startedAtDateKey || referenceDateKey;
+  const endDateKey = addDaysToDateKey(startDateKey, totalDays);
+  const elapsedDays = Math.max(0, daysBetweenDateKeys(startDateKey, referenceDateKey));
+  const weeksElapsed = normalizeZero(round1(elapsedDays / 7));
+
+  const relevantScale = resolveRelevantScaleEntries(state.scaleEntries, referenceDateKey);
+  const ewmaSeries = computeEwmaWeightSeries(relevantScale);
+
+  const startWeightKg =
+    state.phaseConfig.startWeightKg ??
+    state.profile.baselineWeightKg ??
+    ewmaSeries[0]?.rawWeightKg ??
+    todayLedger.currentWeightKg;
+
+  const goalWeightKg =
+    state.phaseConfig.goalWeightKg ??
+    (state.phaseConfig.phaseType === "cut"
+      ? round2(startWeightKg * 0.92)
+      : state.phaseConfig.phaseType === "lean_bulk"
+        ? round2(startWeightKg * 1.05)
+        : startWeightKg);
+
+  const totalGoalDeltaKg = goalWeightKg - startWeightKg;
+  const planFractionToday = clamp(elapsedDays / Math.max(1, totalDays), 0, 1);
+  const plannedWeightTodayKg = round2(startWeightKg + totalGoalDeltaKg * planFractionToday);
+
+  // Positive paceDeltaKg = ahead of goal; Negative = behind goal
+  const paceDeltaKg =
+    totalGoalDeltaKg < -0.25
+      ? round2(plannedWeightTodayKg - todayLedger.currentWeightKg)
+      : totalGoalDeltaKg > 0.25
+        ? round2(todayLedger.currentWeightKg - plannedWeightTodayKg)
+        : round2(-Math.abs(todayLedger.currentWeightKg - goalWeightKg));
+
+  const progressPct =
+    Math.abs(totalGoalDeltaKg) >= 0.5
+      ? clamp(
+          Math.round(((todayLedger.currentWeightKg - startWeightKg) / totalGoalDeltaKg) * 100),
+          0,
+          100
+        )
+      : clamp(Math.round((weeksElapsed / totalWeeks) * 100), 0, 100);
+
+  // 1. Build Trend vs Plan chart points (start, sampled weigh-ins, today, and goal horizon)
+  const ewmaByDate = new Map(ewmaSeries.map((p) => [p.dateKey, p]));
+  const candidateDates = new Set<string>([startDateKey, referenceDateKey]);
+  for (const pt of ewmaSeries) {
+    if (pt.dateKey >= startDateKey && pt.dateKey <= endDateKey) {
+      candidateDates.add(pt.dateKey);
+    }
+  }
+  // Project 4 weeks ahead (up to endDateKey) so the plan trajectory line ahead of today is visible
+  const horizonPreviewKey =
+    endDateKey > referenceDateKey
+      ? addDaysToDateKey(
+          referenceDateKey,
+          Math.min(28, daysBetweenDateKeys(referenceDateKey, endDateKey))
+        )
+      : endDateKey;
+  candidateDates.add(horizonPreviewKey);
+
+  const sortedDates = Array.from(candidateDates).sort((a, b) => a.localeCompare(b));
+  // Downsample intermediate points to <= 18 for crisp minimal SVG rendering
+  const keptDates: string[] = [];
+  const step = Math.max(1, Math.ceil(sortedDates.length / 16));
+  for (let i = 0; i < sortedDates.length; i += 1) {
+    const dk = sortedDates[i];
+    if (
+      i === 0 ||
+      i === sortedDates.length - 1 ||
+      dk === referenceDateKey ||
+      dk === startDateKey ||
+      i % step === 0
+    ) {
+      keptDates.push(dk);
+    }
+  }
+
+  const chartPoints: ProgressChartPoint[] = keptDates.map((dk) => {
+    const dFromStart = clamp(daysBetweenDateKeys(startDateKey, dk), 0, totalDays);
+    const frac = dFromStart / Math.max(1, totalDays);
+    const plannedKg = round2(startWeightKg + totalGoalDeltaKg * frac);
+    const ew = ewmaByDate.get(dk);
+    const isStartWithoutEntry = dk === startDateKey && !ew;
+    const isTodayWithScale = dk === referenceDateKey && ewmaSeries.length > 0 && !ew;
+
+    return {
+      dateKey: dk,
+      label: dk === referenceDateKey ? "Today" : formatShortMonthDay(dk),
+      rawWeightKg: ew?.rawWeightKg ?? (isStartWithoutEntry ? startWeightKg : undefined),
+      trendWeightKg:
+        ew?.trendWeightKg ??
+        (isTodayWithScale
+          ? todayLedger.currentWeightKg
+          : isStartWithoutEntry
+            ? startWeightKg
+            : undefined),
+      plannedWeightKg: plannedKg,
+    };
+  });
+
+  // 2. Trailing 7-day compliance strip
+  const confirmedSet = new Set(state.confirmedLowCalorieDateKeys ?? []);
+  const incompleteSet = new Set(state.incompleteLogDateKeys ?? []);
+  const weekStrip: ProgressWeekDayStatus[] = [];
+  let sumConsumed = 0;
+  let sumTarget = 0;
+  let loggedDays7 = 0;
+
+  for (let offset = 6; offset >= 0; offset -= 1) {
+    const dk = addDaysToDateKey(referenceDateKey, -offset);
+    const wkKey = getWeekdayKeyFromDateKey(dk);
+    const dLedger = computeDailyEnergyLedger({
+      state,
+      dateKey: dk,
+      templatesById,
+    });
+    const consumed = Math.round(dLedger.consumedKcal);
+    const target = Math.round(dLedger.recommendedIntakeKcal);
+    const isConfirmed = confirmedSet.has(dk);
+    const isIncomplete = incompleteSet.has(dk);
+    const didTrain =
+      state.hevyWorkouts.some((w) => extractWorkoutDateKey(w.start_time) === dk) ||
+      (state.extraActivities ?? []).some((a) => a.dateKey === dk);
+
+    let status: ProgressWeekDayStatus["status"];
+    if (consumed <= 0) {
+      status = "unlogged";
+    } else if (isIncomplete || (!isConfirmed && consumed < 0.52 * target)) {
+      status = "partial";
+    } else if (
+      (state.phaseConfig.phaseType === "cut" && consumed > target + 180) ||
+      (state.phaseConfig.phaseType !== "cut" && Math.abs(consumed - target) > 260)
+    ) {
+      status = "over";
+      loggedDays7 += 1;
+      sumConsumed += consumed;
+      sumTarget += target;
+    } else {
+      status = "on_target";
+      loggedDays7 += 1;
+      sumConsumed += consumed;
+      sumTarget += target;
+    }
+
+    weekStrip.push({
+      dateKey: dk,
+      shortLabel: WEEKDAY_SHORT_LABELS[wkKey],
+      status,
+      consumedKcal: consumed,
+      targetKcal: target,
+      didTrain,
+      isConfirmedComplete: isConfirmed,
+      isMarkedIncomplete: isIncomplete,
+    });
+  }
+
+  const avgConsumed7Kcal =
+    loggedDays7 > 0 ? Math.round(sumConsumed / loggedDays7) : 0;
+  const avgTarget7Kcal =
+    loggedDays7 > 0
+      ? Math.round(sumTarget / loggedDays7)
+      : Math.round(todayLedger.recommendedIntakeKcal);
+
+  // 3. Explicit Plan Adjustment Explanation ("Target changed X -> Y because...")
+  const baseDelta = todayLedger.baselineGoalDailyDeltaKcal ?? todayLedger.goalDailyDeltaKcal;
+  const curDelta = todayLedger.goalDailyDeltaKcal;
+  const currentTargetKcal = Math.round(todayLedger.recommendedIntakeKcal);
+  const baselineTargetKcal = Math.max(
+    Math.max(1200, Math.round(todayLedger.bmrKcal * 0.85)),
+    Math.round(currentTargetKcal - curDelta + baseDelta)
+  );
+  const deltaKcal = currentTargetKcal - baselineTargetKcal;
+  const isDismissedToday =
+    state.phaseConfig.dismissedPlanAdjustmentDateKey === referenceDateKey;
+
+  const plannedWeeklyAbs = Math.max(
+    0.2,
+    Math.abs(totalGoalDeltaKg) / Math.max(1, totalWeeks)
+  );
+  const suggestedExtendWeeks =
+    paceDeltaKg < -0.3
+      ? clamp(Math.ceil(Math.abs(paceDeltaKg) / plannedWeeklyAbs), 2, 12)
+      : 2;
+
+  const absPaceDisp =
+    unit === "lbs" ? round1(Math.abs(kgToLbs(paceDeltaKg))) : round1(Math.abs(paceDeltaKg));
+  const visible =
+    !todayLedger.goalReached &&
+    !isDismissedToday &&
+    ewmaSeries.length >= 2 &&
+    weeksElapsed >= 1 &&
+    Math.abs(deltaKcal) >= 55;
+
+  const summary =
+    paceDeltaKg < -0.2
+      ? `Target adjusted ${baselineTargetKcal} → ${currentTargetKcal} kcal because trend is ${absPaceDisp} ${unit} behind plan.`
+      : `Target adjusted ${baselineTargetKcal} → ${currentTargetKcal} kcal because trend is ${absPaceDisp} ${unit} ahead of plan.`;
+
+  return {
+    startWeightKg,
+    currentTrendWeightKg: todayLedger.currentWeightKg,
+    goalWeightKg,
+    plannedWeightTodayKg,
+    paceDeltaKg,
+    progressPct,
+    weeksElapsed,
+    totalWeeks,
+    chartPoints,
+    weekStrip,
+    avgConsumed7Kcal,
+    avgTarget7Kcal,
+    loggedDays7,
+    planAdjustment: {
+      visible,
+      baselineTargetKcal,
+      currentTargetKcal,
+      deltaKcal,
+      paceDeltaKg,
+      summary,
+      suggestedExtendWeeks,
+    },
+  };
+}
+
+export type { ExtraActivityLog, LifterProfile, WeekdayKey };
