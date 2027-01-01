@@ -1884,6 +1884,37 @@ export interface PlanAdjustmentExplanation {
   suggestedExtendWeeks: number;
 }
 
+export interface DailyCalorieBalancePoint {
+  dateKey: string;
+  shortLabel: string;
+  dateLabel: string;
+  intakeKcal: number;
+  restingBurnKcal: number;
+  hevyBurnKcal: number;
+  extraCardioBurnKcal: number;
+  totalBurnedKcal: number;
+  plannedDeltaKcal: number;
+  hasFoodLogged: boolean;
+  isPartial: boolean;
+  /** Daily calorie excess (> 0) or deficit (< 0) = intakeKcal - totalBurnedKcal; null when unlogged */
+  netDeltaKcal: number | null;
+  workoutTitle?: string;
+}
+
+export interface DailyCalorieBalanceSummary {
+  days: number;
+  loggedDays: number;
+  avgIntakeKcal: number;
+  avgBurnedKcal: number;
+  totalHevyBurnKcal: number;
+  /** Mean daily calorie excess (> 0) or deficit (< 0) across logged days */
+  avgNetDeltaKcal: number;
+  /** Sum of daily calorie excess (> 0) or deficit (< 0) across logged days */
+  cumulativeNetDeltaKcal: number;
+  plannedDailyDeltaKcal: number;
+  points: DailyCalorieBalancePoint[];
+}
+
 export interface JourneyProgressView {
   startWeightKg: number;
   currentTrendWeightKg: number;
@@ -1903,6 +1934,8 @@ export interface JourneyProgressView {
   avgConsumed7Kcal: number;
   avgTarget7Kcal: number;
   loggedDays7: number;
+  calorieBalance7d: DailyCalorieBalanceSummary;
+  calorieBalance14d: DailyCalorieBalanceSummary;
   planAdjustment: PlanAdjustmentExplanation;
 }
 
@@ -1911,6 +1944,108 @@ function formatShortMonthDay(dateKey: string): string {
   const m = Number.parseInt(dateKey.slice(5, 7), 10);
   const d = Number.parseInt(dateKey.slice(8, 10), 10);
   return `${months[clamp((m || 1) - 1, 0, 11)]} ${d || 1}`;
+}
+
+/**
+ * Computes the trailing N-day (e.g. 7d or 14d) daily calorie intake vs. expenditure
+ * (Base BMR/NEAT + Hevy workouts + Extra cardio) and net daily excess (+) or deficit (-).
+ * Unlogged days keep `netDeltaKcal: null` so missing food logs never fabricate -2,300 kcal deficits.
+ */
+export function computeDailyCalorieBalanceSeries(params: {
+  state: CutBulkAppState;
+  referenceDateKey: string;
+  days?: number;
+  templatesById: Record<string, HevyExerciseTemplate>;
+}): DailyCalorieBalanceSummary {
+  const { state, referenceDateKey, templatesById } = params;
+  const windowDays = clamp(Math.round(params.days ?? 7), 3, 30);
+  const confirmedSet = new Set(state.confirmedLowCalorieDateKeys ?? []);
+  const incompleteSet = new Set(state.incompleteLogDateKeys ?? []);
+
+  const points: DailyCalorieBalancePoint[] = [];
+  let loggedDays = 0;
+  let sumIntake = 0;
+  let sumBurnedLogged = 0;
+  let sumNetDelta = 0;
+  let totalHevyBurnKcal = 0;
+  let latestPlannedDelta = 0;
+
+  for (let offset = windowDays - 1; offset >= 0; offset -= 1) {
+    const dk = addDaysToDateKey(referenceDateKey, -offset);
+    const wkKey = getWeekdayKeyFromDateKey(dk);
+    const dLedger = computeDailyEnergyLedger({
+      state,
+      dateKey: dk,
+      templatesById,
+    });
+
+    const intakeKcal = Math.round(dLedger.consumedKcal);
+    const restingBurnKcal = Math.round(dLedger.restingDailyBurnKcal);
+    const hevyBurnKcal = Math.round(dLedger.hevyLiftBurnKcal);
+    const extraCardioBurnKcal = Math.round(dLedger.extraActivityBurnKcal);
+    const totalBurnedKcal = restingBurnKcal + hevyBurnKcal + extraCardioBurnKcal;
+    const plannedDeltaKcal = Math.round(dLedger.goalDailyDeltaKcal);
+    latestPlannedDelta = plannedDeltaKcal;
+    totalHevyBurnKcal += hevyBurnKcal;
+
+    const isConfirmed = confirmedSet.has(dk);
+    const isIncomplete = incompleteSet.has(dk);
+    const hasFoodLogged = intakeKcal > 0 || isConfirmed;
+    const isPartial =
+      hasFoodLogged &&
+      (isIncomplete || (!isConfirmed && intakeKcal < 0.52 * dLedger.recommendedIntakeKcal));
+
+    const dayWorkouts = state.hevyWorkouts.filter(
+      (w) => extractWorkoutDateKey(w.start_time) === dk
+    );
+    const workoutTitle =
+      dayWorkouts.length > 0
+        ? dayWorkouts.map((w) => w.title).join(" + ")
+        : undefined;
+
+    let netDeltaKcal: number | null = null;
+    if (hasFoodLogged) {
+      netDeltaKcal = normalizeZero(intakeKcal - totalBurnedKcal);
+      loggedDays += 1;
+      sumIntake += intakeKcal;
+      sumBurnedLogged += totalBurnedKcal;
+      sumNetDelta += netDeltaKcal;
+    }
+
+    points.push({
+      dateKey: dk,
+      shortLabel: WEEKDAY_SHORT_LABELS[wkKey],
+      dateLabel: dk === referenceDateKey ? "Today" : formatShortMonthDay(dk),
+      intakeKcal,
+      restingBurnKcal,
+      hevyBurnKcal,
+      extraCardioBurnKcal,
+      totalBurnedKcal,
+      plannedDeltaKcal,
+      hasFoodLogged,
+      isPartial,
+      netDeltaKcal,
+      ...(workoutTitle ? { workoutTitle } : {}),
+    });
+  }
+
+  return {
+    days: windowDays,
+    loggedDays,
+    avgIntakeKcal: loggedDays > 0 ? Math.round(sumIntake / loggedDays) : 0,
+    avgBurnedKcal:
+      loggedDays > 0
+        ? Math.round(sumBurnedLogged / loggedDays)
+        : points.length > 0
+          ? points[points.length - 1].totalBurnedKcal
+          : 0,
+    totalHevyBurnKcal,
+    avgNetDeltaKcal:
+      loggedDays > 0 ? normalizeZero(Math.round(sumNetDelta / loggedDays)) : 0,
+    cumulativeNetDeltaKcal: normalizeZero(sumNetDelta),
+    plannedDailyDeltaKcal: latestPlannedDelta,
+    points,
+  };
 }
 
 /**
@@ -2153,6 +2288,19 @@ export function computeJourneyProgressView(params: {
     round2(totalGoalDeltaKg / Math.max(1, totalWeeks))
   );
 
+  const calorieBalance7d = computeDailyCalorieBalanceSeries({
+    state,
+    referenceDateKey,
+    days: 7,
+    templatesById,
+  });
+  const calorieBalance14d = computeDailyCalorieBalanceSeries({
+    state,
+    referenceDateKey,
+    days: 14,
+    templatesById,
+  });
+
   return {
     startWeightKg,
     currentTrendWeightKg: todayLedger.currentWeightKg,
@@ -2172,6 +2320,8 @@ export function computeJourneyProgressView(params: {
     avgConsumed7Kcal,
     avgTarget7Kcal,
     loggedDays7,
+    calorieBalance7d,
+    calorieBalance14d,
     planAdjustment: {
       visible,
       baselineTargetKcal,

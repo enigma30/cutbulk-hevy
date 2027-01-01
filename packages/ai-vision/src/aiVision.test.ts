@@ -6,7 +6,9 @@ import {
   applyFreeFormCorrectionToDraft,
   calculateGenericInventoryItemServing,
   compileDeterministicSplit,
+  estimateBowlVolumeOfflineFromHint,
   generatePhaseRoutineSplit,
+  parseFoodPrepTextOffline,
   searchGenericFoodInventory,
 } from "./index";
 
@@ -226,5 +228,21 @@ describe("@cutbulk/ai-vision", () => {
     expect(corrected.items.some((i) => i.name.toLowerCase().includes("banana"))).toBe(false);
     expect(corrected.items.some((i) => i.name.toLowerCase().includes("whey"))).toBe(true);
     expect(corrected.totalNutrients.proteinG).toBeGreaterThan(40);
+  });
+
+  it("parses custom food preparation recipe descriptions and custom bowl hints deterministically", () => {
+    const prep = parseFoodPrepTextOffline(
+      "Air-Fried Chicken Rice Prep: 600g chicken breast, 300g cooked jasmine rice, 1 tbsp olive oil, makes 3 bowls"
+    );
+    expect(prep.name).toBe("Air-Fried Chicken Rice Prep");
+    expect(prep.cookingMethod).toBe("air_fry");
+    expect(prep.servings).toBe(3);
+    expect(prep.ingredients.length).toBe(3);
+    expect(prep.ingredients[0].grams).toBe(600);
+
+    const bowlHint = estimateBowlVolumeOfflineFromHint("Deep Ceramic Soup Bowl 520ml");
+    expect(bowlHint.utensilType).toBe("bowl");
+    expect(bowlHint.volumeMl).toBe(520);
+    expect(bowlHint.name).toBe("Deep Ceramic Soup Bowl");
   });
 });

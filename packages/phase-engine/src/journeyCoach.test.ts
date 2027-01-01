@@ -1124,7 +1124,7 @@ describe("@cutbulk/phase-engine — Journey Coach & Daily Energy Ledger", () => 
       const baseWithSchedule = makeBaseJourneyState({
         phaseConfig: {
           ...makeBaseJourneyState().phaseConfig,
-          startedAtDateKey: "2026-11-23",
+          startedAtDateKey: "2026-11-24",
           plannedLiftDaysPerWeek: 3,
           plannedLiftWeekdays: ["mon", "wed", "fri"],
           sessionCapMinutes: 60,
@@ -1227,7 +1227,7 @@ describe("@cutbulk/phase-engine — Journey Coach & Daily Energy Ledger", () => 
       const behindProgressState: CutBulkAppState = {
         ...baseWithSchedule,
         scaleEntries: [
-          { dateKey: "2026-11-23", weightKg: 80.0, source: "hevy", syncedToHevy: true },
+          { dateKey: "2026-11-24", weightKg: 80.0, source: "hevy", syncedToHevy: true },
           { dateKey: "2026-12-14", weightKg: 79.8, source: "hevy", syncedToHevy: true },
           { dateKey: "2026-12-21", weightKg: 79.7, source: "hevy", syncedToHevy: true },
         ],
@@ -1262,6 +1262,46 @@ describe("@cutbulk/phase-engine — Journey Coach & Daily Energy Ledger", () => 
       expect(day1Progress.isCalibrating).toBe(true);
       expect(day1Progress.loggedDays7).toBe(1);
       expect(day1Progress.avgConsumed7Kcal).toBe(204);
+
+      // Daily Calorie Deficit / Excess Series: compares food intake vs (Base BMR/NEAT + Hevy burn + Cardio)
+      const balanceState: CutBulkAppState = {
+        ...baseWithSchedule,
+        hevyWorkouts: [syncedCardioLift],
+        hevyWorkoutBurnOverrides: { wk_mon_cardio_lift: 300 },
+        mealLogs: [
+          makeMeal("2026-12-20", 2900, 175), // Excess day (+surplus over resting burn)
+          makeMeal("2026-12-21", 2050, 170), // Deficit day (intake 2050 vs resting + 300 Hevy lift)
+        ],
+      };
+      const balProgress = computeJourneyProgressView({
+        state: balanceState,
+        referenceDateKey: "2026-12-21",
+        templatesById: TEMPLATES_BY_ID,
+      });
+      const bal7 = balProgress.calorieBalance7d;
+      expect(bal7.points).toHaveLength(7);
+      expect(bal7.loggedDays).toBe(2);
+      expect(bal7.totalHevyBurnKcal).toBe(300);
+
+      // Unlogged days must keep netDeltaKcal === null so they never fabricate -2,300 kcal deficits
+      const unloggedDay = bal7.points.find((p) => p.dateKey === "2026-12-19")!;
+      expect(unloggedDay.hasFoodLogged).toBe(false);
+      expect(unloggedDay.netDeltaKcal).toBeNull();
+
+      // Dec 20 (rest day, 2900 intake) -> calorie excess (> 0)
+      const excessDay = bal7.points.find((p) => p.dateKey === "2026-12-20")!;
+      expect(excessDay.netDeltaKcal).toBe(
+        excessDay.intakeKcal - excessDay.totalBurnedKcal
+      );
+      expect(excessDay.netDeltaKcal!).toBeGreaterThan(200);
+
+      // Dec 21 (Hevy lift 300 kcal + resting burn, 2050 intake) -> calorie deficit (< 0)
+      const deficitDay = bal7.points.find((p) => p.dateKey === "2026-12-21")!;
+      expect(deficitDay.hevyBurnKcal).toBe(300);
+      expect(deficitDay.netDeltaKcal).toBe(
+        2050 - (deficitDay.restingBurnKcal + 300)
+      );
+      expect(deficitDay.netDeltaKcal!).toBeLessThan(-400);
     });
   });
 });

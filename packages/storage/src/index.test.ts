@@ -159,12 +159,61 @@ describe("@cutbulk/storage", () => {
 
     const mobileWithDelete: CutBulkAppState = {
       ...staleMobile,
-      deletedRecordIds: appendDeletedRecordId([], "meal_deleted_on_phone"),
+      utensils: [
+        {
+          id: "ut_user_bowl_450",
+          householdId: "cb_kitchen_default",
+          name: "Medium Ceramic Bowl",
+          utensilType: "bowl",
+          volumeMl: 450,
+          defaultFillPct: 0.85,
+          calibrationMode: "water_measured",
+          visualSummary: "450ml bowl",
+          createdAt: "2027-01-01T08:05:00Z",
+        },
+      ],
+      deletedRecordIds: appendDeletedRecordId(
+        appendDeletedRecordId([], "meal_deleted_on_phone"),
+        "ut_deleted_old"
+      ),
     };
 
-    const res = mergeCutBulkStates(mobileWithDelete, newerWeb);
+    const webWithBowls: CutBulkAppState = {
+      ...newerWeb,
+      utensils: [
+        {
+          id: "ut_web_prep_750",
+          householdId: "cb_kitchen_default",
+          name: "Glass Prep Box",
+          utensilType: "meal_prep_box",
+          volumeMl: 750,
+          defaultFillPct: 0.85,
+          calibrationMode: "water_measured",
+          visualSummary: "750ml prep box",
+          createdAt: "2027-01-01T09:50:00Z",
+        },
+        {
+          id: "ut_deleted_old",
+          householdId: "cb_kitchen_default",
+          name: "Old Mug",
+          utensilType: "cup",
+          volumeMl: 300,
+          defaultFillPct: 0.85,
+          calibrationMode: "water_measured",
+          visualSummary: "300ml mug",
+          createdAt: "2026-12-30T09:00:00Z",
+        },
+      ],
+    };
+
+    const res = mergeCutBulkStates(mobileWithDelete, webWithBowls);
     expect(res.addedFromRemoteMeals).toBe(1);
+    expect(res.addedFromRemoteUtensils).toBe(1);
     expect(res.merged.mealLogs.map((m) => m.id)).toEqual(["meal_web_1"]);
+    expect(res.merged.utensils.map((u) => u.id).sort()).toEqual([
+      "ut_user_bowl_450",
+      "ut_web_prep_750",
+    ]);
     expect(res.merged.phaseConfig.onboardingCompleted).toBe(true);
   });
 });

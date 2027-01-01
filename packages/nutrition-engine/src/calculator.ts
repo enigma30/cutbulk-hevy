@@ -276,13 +276,27 @@ export function calculateReferenceServing(params: {
   foodRef: FoodReferenceItem;
   quantity: number;
   unit: MealLogItem["unit"];
+  utensil?: HouseholdUtensil;
+  fillRatio?: number;
 }): NutrientProfile {
-  const { foodRef, quantity, unit } = params;
+  const { foodRef, quantity, unit, utensil, fillRatio = 1 } = params;
   let grams: number;
   if (unit === "g") {
     grams = quantity;
   } else if (unit === "ml") {
     grams = quantity * (foodRef.densityGPerMl ?? 1.0);
+  } else if (unit === "utensil" && utensil) {
+    const isScoopSupplement =
+      utensil.utensilType === "shaker" ||
+      utensil.utensilType === "scoop" ||
+      (Boolean(foodRef.unitWeightsG.scoop) && foodRef.nutrientsPer100g.calories >= 320);
+    if (isScoopSupplement) {
+      grams = quantity * (foodRef.unitWeightsG.scoop ?? 30);
+    } else {
+      grams = round2(
+        utensil.volumeMl * (foodRef.densityGPerMl ?? 0.85) * quantity * fillRatio
+      );
+    }
   } else if (foodRef.unitWeightsG[unit]) {
     grams = quantity * foodRef.unitWeightsG[unit];
   } else if (unit === "scoop") {
@@ -331,13 +345,17 @@ export function isRecipePreparedOnDate(
 export function hasUserStockedFoodOrMeal(
   recipes: readonly HouseholdRecipe[],
   brands: readonly HouseholdBrand[],
-  activeDateKey: string
+  activeDateKey: string,
+  utensils?: readonly HouseholdUtensil[]
 ): boolean {
   const hasUserRecipe = recipes.some(
-    (r) => !r.id.startsWith("rec_") || isRecipePreparedOnDate(r, activeDateKey)
+    (r) => !r.id.startsWith("rec_") || r.id.startsWith("rec_user_") || isRecipePreparedOnDate(r, activeDateKey)
   );
   const hasUserBrand = brands.some((b) => !b.id.startsWith("br_"));
-  return hasUserRecipe || hasUserBrand;
+  const hasUserUtensil = (utensils ?? []).some(
+    (u) => !u.id.startsWith("ut_") || u.id.startsWith("ut_user_") || u.id.startsWith("ut_custom_")
+  );
+  return hasUserRecipe || hasUserBrand || hasUserUtensil;
 }
 
 export function buildCalibratedRecipe(params: {

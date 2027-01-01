@@ -806,12 +806,13 @@ body {
 /* Editorial 3-Tile Macro / Stat Grid */
 .cb-macro-tiles {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin-top: 10px;
 }
 
 .cb-macro-tile {
+  min-width: 0;
   padding: 8px 10px;
   border-radius: 8px;
   background: var(--bg-tile);

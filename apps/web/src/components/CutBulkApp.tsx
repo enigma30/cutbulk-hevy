@@ -6,9 +6,13 @@ import {
   analyzeMealOfflineSmart,
   applyFreeFormCorrectionToDraft,
   calculateGenericInventoryItemServing,
+  estimateBowlVolumeOfflineFromHint,
   mapFoodRefToInventoryItem,
+  parseFoodPrepTextOffline,
+  type EstimatedBowlDraft,
   type GenericFoodInventoryItem,
   type ParsedBrandDraft,
+  type ParsedFoodPrepDraft,
 } from "@cutbulk/ai-vision";
 import {
   buildQuickFoodShortcuts,
@@ -80,6 +84,7 @@ import {
   type HevyRoutine,
   type HouseholdBrand,
   type HouseholdRecipe,
+  type HouseholdUtensil,
   type IngredientUnit,
   type MealLog,
   type MealLogItem,
@@ -89,6 +94,7 @@ import {
   type RecipeIngredient,
   type RoutineConversionPlan,
   type RoutineSnapshotRecord,
+  type UtensilType,
   type WeekdayKey,
   type WeightUnit,
 } from "@cutbulk/shared";
@@ -104,6 +110,7 @@ import {
   EquipmentGlyph,
   IconBarcode,
   IconBolt,
+  IconBowl,
   IconCamera,
   IconCheck,
   IconChevron,
@@ -139,6 +146,12 @@ interface ToastNotice {
 
 const ONBOARDING_DRAFT_STORAGE_KEY = "cutbulk_hevy_onboarding_draft_v1";
 
+interface OnboardingCustomBowlDraft {
+  id: string;
+  name: string;
+  volumeMl: number;
+}
+
 interface OnboardingDraftSnapshot {
   weightUnit: WeightUnit;
   goalPreset: PhaseType;
@@ -155,7 +168,89 @@ interface OnboardingDraftSnapshot {
   goalSessionCap: 45 | 60 | 75;
   starterPantryChoice: StarterPantryOption;
   onboardingStep: OnboardingStep;
+  onboardingBowlPresetIds?: string[];
+  onboardingCustomBowls?: OnboardingCustomBowlDraft[];
 }
+
+interface BowlPresetOption {
+  id: string;
+  chipLabel: string;
+  settingsChipLabel: string;
+  name: string;
+  utensilType: UtensilType;
+  volumeMl: number;
+}
+
+const ONBOARDING_BOWL_PRESETS: readonly BowlPresetOption[] = [
+  {
+    id: "ut_user_bowl_300",
+    chipLabel: "Small Bowl · 300ml",
+    settingsChipLabel: "+ 300ml Small Bowl",
+    name: "Small Bowl",
+    utensilType: "bowl",
+    volumeMl: 300,
+  },
+  {
+    id: "ut_user_bowl_450",
+    chipLabel: "Medium Bowl · 450ml",
+    settingsChipLabel: "+ 450ml Medium Bowl",
+    name: "Medium Bowl",
+    utensilType: "bowl",
+    volumeMl: 450,
+  },
+  {
+    id: "ut_user_prep_750",
+    chipLabel: "Prep Box · 750ml",
+    settingsChipLabel: "+ 750ml Prep Box",
+    name: "Prep Box",
+    utensilType: "meal_prep_box",
+    volumeMl: 750,
+  },
+  {
+    id: "ut_user_shaker_700",
+    chipLabel: "Shaker · 700ml",
+    settingsChipLabel: "+ 700ml Shaker",
+    name: "Protein Shaker",
+    utensilType: "shaker",
+    volumeMl: 700,
+  },
+];
+
+const SETTINGS_BOWL_PRESETS: readonly BowlPresetOption[] = [
+  ONBOARDING_BOWL_PRESETS[0],
+  ONBOARDING_BOWL_PRESETS[1],
+  {
+    id: "ut_user_bowl_650",
+    chipLabel: "Large Bowl · 650ml",
+    settingsChipLabel: "+ 650ml Large Bowl",
+    name: "Large Bowl",
+    utensilType: "bowl",
+    volumeMl: 650,
+  },
+  ONBOARDING_BOWL_PRESETS[2],
+  ONBOARDING_BOWL_PRESETS[3],
+];
+
+const UTENSIL_TYPE_OPTIONS: ReadonlyArray<{
+  value: "bowl" | "meal_prep_box" | "plate" | "cup" | "shaker";
+  label: string;
+}> = [
+  { value: "bowl", label: "Bowl" },
+  { value: "meal_prep_box", label: "Prep Box" },
+  { value: "plate", label: "Plate" },
+  { value: "cup", label: "Cup / Mug" },
+  { value: "shaker", label: "Shaker" },
+];
+
+const BOWL_FILL_OPTIONS: ReadonlyArray<{
+  ratio: 0.5 | 0.75 | 1 | 1.5;
+  label: string;
+}> = [
+  { ratio: 0.5, label: "½" },
+  { ratio: 0.75, label: "¾" },
+  { ratio: 1, label: "Full" },
+  { ratio: 1.5, label: "1.5×" },
+];
 
 interface EditableExerciseRow {
   templateId: string;
@@ -380,7 +475,9 @@ function decodeBackupOrTransferPayload(raw: string): CutBulkAppState | null {
   }
   return {
     ...(candidate as unknown as CutBulkAppState),
-    utensils: [],
+    utensils: Array.isArray(candidate.utensils)
+      ? (candidate.utensils as HouseholdUtensil[])
+      : [],
   };
 }
 
@@ -464,19 +561,103 @@ async function compressMealImage(file: File, maxDim = 840): Promise<string> {
   return canvas.toDataURL("image/jpeg", 0.76);
 }
 
+function normalizeSelectableBowlType(
+  raw: UtensilType
+): "bowl" | "meal_prep_box" | "plate" | "cup" | "shaker" {
+  if (
+    raw === "bowl" ||
+    raw === "meal_prep_box" ||
+    raw === "plate" ||
+    raw === "cup" ||
+    raw === "shaker"
+  ) {
+    return raw;
+  }
+  if (raw === "glass" || raw === "scoop" || raw === "ladle") return "cup";
+  return "bowl";
+}
+
+function normalizeMealItemUtensil(
+  item: MealLogItem,
+  utensils: readonly HouseholdUtensil[]
+): MealLogItem {
+  if (item.unit === "utensil") {
+    const hasValid = Boolean(
+      item.utensilId && utensils.some((u) => u.id === item.utensilId)
+    );
+    if (hasValid) {
+      return {
+        ...item,
+        unit: "utensil",
+        utensilId: item.utensilId,
+        fillRatio: item.fillRatio ?? 1,
+      };
+    }
+    return {
+      ...item,
+      unit: "serving",
+      utensilId: undefined,
+      fillRatio: undefined,
+    };
+  }
+  return {
+    ...item,
+    utensilId:
+      item.utensilId && utensils.some((u) => u.id === item.utensilId)
+        ? item.utensilId
+        : undefined,
+    fillRatio: undefined,
+  };
+}
+
+function resolveRecipeDefaultUtensil(
+  recipe: HouseholdRecipe,
+  utensils: readonly HouseholdUtensil[]
+): HouseholdUtensil | undefined {
+  if (recipe.defaultUtensilId) {
+    const found = utensils.find((u) => u.id === recipe.defaultUtensilId);
+    if (found) return found;
+  }
+  if (
+    recipe.yieldType === "volume_ml" &&
+    recipe.yieldUtensilCount &&
+    recipe.yieldUtensilCount > 0
+  ) {
+    return {
+      id: recipe.defaultUtensilId ?? "ut_recipe_fallback",
+      householdId: recipe.householdId,
+      name: "Serving Bowl",
+      utensilType: "bowl",
+      volumeMl: round1(recipe.yieldAmount / recipe.yieldUtensilCount),
+      defaultFillPct: 1,
+      calibrationMode: "water_measured",
+      visualSummary: "",
+      createdAt: recipe.updatedAt,
+    };
+  }
+  return undefined;
+}
+
 function getAllowedUnitsForItem(
   item: MealLogItem,
-  recipes: HouseholdRecipe[]
-): Array<{ value: MealLogItem["unit"]; label: string }> {
+  recipes: HouseholdRecipe[],
+  utensils: readonly HouseholdUtensil[] = []
+): Array<{ value: string; label: string }> {
+  const bowlOpts = utensils.map((u) => ({
+    value: `utensil:${u.id}`,
+    label: `${u.name} (${Math.round(u.volumeMl)}ml)`,
+  }));
+
   if (item.sourceType === "recipe") {
     const rec = recipes.find((r) => r.id === item.sourceId);
     if (rec && rec.yieldType === "weight_g") {
       return [
         { value: "serving", label: "servings" },
         { value: "g", label: "g" },
+        ...bowlOpts,
       ];
     }
-    return [{ value: "serving", label: "servings" }];
+    return [{ value: "serving", label: "servings" }, ...bowlOpts];
   }
 
   if (item.sourceType === "brand") {
@@ -485,6 +666,7 @@ function getAllowedUnitsForItem(
       { value: "g", label: "g" },
       { value: "scoop", label: "scoop" },
       { value: "cup", label: "cup" },
+      ...bowlOpts,
     ];
   }
 
@@ -494,7 +676,20 @@ function getAllowedUnitsForItem(
     { value: "g", label: "g" },
     { value: "cup", label: "cup" },
     { value: "scoop", label: "scoop" },
+    ...bowlOpts,
   ];
+}
+
+function getMealItemUnitSelectValue(
+  item: MealLogItem,
+  options: ReadonlyArray<{ value: string; label: string }>
+): string {
+  if (item.unit === "utensil" && item.utensilId) {
+    const encoded = `utensil:${item.utensilId}`;
+    if (options.some((o) => o.value === encoded)) return encoded;
+  }
+  if (options.some((o) => o.value === item.unit)) return item.unit;
+  return options[0]?.value ?? "serving";
 }
 
 function rescaleMealItem(
@@ -502,20 +697,60 @@ function rescaleMealItem(
   nextQty: number,
   brands: HouseholdBrand[],
   recipes: HouseholdRecipe[],
+  utensils: readonly HouseholdUtensil[],
   inventoryCache: Record<string, GenericFoodInventoryItem>,
-  nextUnit?: MealLogItem["unit"]
+  opts?: {
+    nextUnit?: MealLogItem["unit"];
+    nextUtensilId?: string;
+    nextFillRatio?: number;
+  }
 ): MealLogItem {
-  const rawUnit = nextUnit ?? (item.unit === "utensil" ? "serving" : item.unit);
+  const requestedUnit = opts?.nextUnit ?? item.unit;
+  const requestedUtensilId =
+    requestedUnit === "utensil"
+      ? (opts?.nextUtensilId ?? item.utensilId)
+      : undefined;
+  const activeUtensil = requestedUtensilId
+    ? utensils.find((u) => u.id === requestedUtensilId)
+    : undefined;
+  const rawUnit: MealLogItem["unit"] =
+    requestedUnit === "utensil" && !activeUtensil ? "serving" : requestedUnit;
+  const activeFillRatio =
+    rawUnit === "utensil" ? (opts?.nextFillRatio ?? item.fillRatio ?? 1) : undefined;
   const safeQty =
-    rawUnit === "g" ? Math.max(5, Math.round(nextQty)) : Math.max(0.25, round2(nextQty));
+    rawUnit === "g" || rawUnit === "ml"
+      ? Math.max(5, Math.round(nextQty))
+      : Math.max(0.25, round2(nextQty));
 
   if (item.sourceType === "recipe") {
     const recipe = recipes.find((r) => r.id === item.sourceId);
     if (recipe) {
+      if (rawUnit === "utensil" && activeUtensil) {
+        const effFill = activeFillRatio ?? 1;
+        const calcQty =
+          recipe.yieldType === "pieces" ? round2(safeQty * effFill) : safeQty;
+        return {
+          ...item,
+          utensilId: activeUtensil.id,
+          fillRatio: effFill,
+          unit: "utensil",
+          confirmedQty: safeQty,
+          userEdited: true,
+          nutrientsSnapshot: calculateRecipeServing({
+            recipe,
+            quantity: calcQty,
+            unit: "utensil",
+            utensil: activeUtensil,
+            fillRatio: effFill,
+          }),
+        };
+      }
+
       const effectiveUnit =
         recipe.yieldType === "pieces" && rawUnit === "g" ? "serving" : rawUnit;
       const effQty =
         recipe.yieldType === "pieces" && rawUnit === "g" ? 1 : safeQty;
+      const defaultUtensil = resolveRecipeDefaultUtensil(recipe, utensils);
       return {
         ...item,
         utensilId: undefined,
@@ -527,6 +762,8 @@ function rescaleMealItem(
           recipe,
           quantity: effQty,
           unit: effectiveUnit,
+          utensil: defaultUtensil,
+          fillRatio: 1,
         }),
       };
     }
@@ -537,8 +774,8 @@ function rescaleMealItem(
     if (ref) {
       return {
         ...item,
-        utensilId: undefined,
-        fillRatio: undefined,
+        utensilId: activeUtensil?.id,
+        fillRatio: activeFillRatio,
         unit: rawUnit,
         confirmedQty: safeQty,
         userEdited: true,
@@ -546,6 +783,8 @@ function rescaleMealItem(
           foodRef: ref,
           quantity: safeQty,
           unit: rawUnit,
+          utensil: activeUtensil,
+          fillRatio: activeFillRatio ?? 1,
         }),
       };
     }
@@ -553,15 +792,17 @@ function rescaleMealItem(
     if (cachedApi) {
       return {
         ...item,
-        utensilId: undefined,
-        fillRatio: undefined,
+        utensilId: activeUtensil?.id,
+        fillRatio: activeFillRatio,
         unit: rawUnit,
         confirmedQty: safeQty,
         userEdited: true,
         nutrientsSnapshot: calculateGenericInventoryItemServing(
           cachedApi,
           safeQty,
-          rawUnit
+          rawUnit,
+          activeUtensil,
+          activeFillRatio ?? 1
         ),
       };
     }
@@ -572,8 +813,8 @@ function rescaleMealItem(
     if (brand) {
       return {
         ...item,
-        utensilId: undefined,
-        fillRatio: undefined,
+        utensilId: activeUtensil?.id,
+        fillRatio: activeFillRatio,
         unit: rawUnit,
         confirmedQty: safeQty,
         userEdited: true,
@@ -581,22 +822,43 @@ function rescaleMealItem(
           brand,
           quantity: safeQty,
           unit: rawUnit,
+          utensil: activeUtensil,
+          fillRatio: activeFillRatio ?? 1,
         }),
       };
     }
   }
 
+  const prevUtensil = item.utensilId
+    ? utensils.find((u) => u.id === item.utensilId)
+    : undefined;
   const prevGramsEq =
-    item.unit === "g"
+    item.unit === "g" || item.unit === "ml"
       ? Math.max(1, item.confirmedQty)
-      : Math.max(0.25, item.confirmedQty) * 100;
-  const nextGramsEq = rawUnit === "g" ? safeQty : safeQty * 100;
+      : item.unit === "utensil" && prevUtensil
+        ? Math.max(
+            1,
+            prevUtensil.volumeMl *
+              0.85 *
+              Math.max(0.25, item.confirmedQty) *
+              (item.fillRatio ?? 1)
+          )
+        : Math.max(0.25, item.confirmedQty) * 100;
+  const nextGramsEq =
+    rawUnit === "g" || rawUnit === "ml"
+      ? safeQty
+      : rawUnit === "utensil" && activeUtensil
+        ? Math.max(
+            1,
+            activeUtensil.volumeMl * 0.85 * safeQty * (activeFillRatio ?? 1)
+          )
+        : safeQty * 100;
   const factor = prevGramsEq > 0 ? nextGramsEq / prevGramsEq : 1;
 
   return {
     ...item,
-    utensilId: undefined,
-    fillRatio: undefined,
+    utensilId: activeUtensil?.id,
+    fillRatio: activeFillRatio,
     unit: rawUnit,
     confirmedQty: safeQty,
     userEdited: true,
@@ -671,11 +933,17 @@ function hevyRoutineToRows(routine: HevyRoutine): EditableExerciseRow[] {
   });
 }
 
-function recipeServingNutrients(recipe: HouseholdRecipe) {
+function recipeServingNutrients(
+  recipe: HouseholdRecipe,
+  utensils: readonly HouseholdUtensil[] = []
+) {
+  const defaultUtensil = resolveRecipeDefaultUtensil(recipe, utensils);
   return calculateRecipeServing({
     recipe,
     quantity: 1,
     unit: "serving",
+    utensil: defaultUtensil,
+    fillRatio: 1,
   });
 }
 
@@ -687,10 +955,9 @@ export default function CutBulkApp() {
   const [activeTab, setActiveTab] = useState<MainTab>("today");
   const [selectedDateOffset, setSelectedDateOffset] = useState<number>(0);
   const [theme, setTheme] = useState<"light" | "dark">("light");
-  const [appState, setAppState] = useState<CutBulkAppState>(() => ({
-    ...createCleanAppState({ todayDateKey: "2026-12-25" }),
-    utensils: [],
-  }));
+  const [appState, setAppState] = useState<CutBulkAppState>(() =>
+    createCleanAppState({ todayDateKey: "2026-12-25" })
+  );
   const [exerciseCatalog, setExerciseCatalog] = useState<HevyExerciseTemplate[]>(
     CURATED_HEVY_EXERCISE_CATALOG
   );
@@ -719,8 +986,10 @@ export default function CutBulkApp() {
   const [logSheetTab, setLogSheetTab] = useState<LogSheetTab>("search");
   const [showLogPrepForm, setShowLogPrepForm] = useState(false);
 
-  // Progress inline check-in toggle
+  // Progress inline check-in toggle & Daily Calorie Balance window
   const [showInlineProgressCheckIn, setShowInlineProgressCheckIn] = useState(false);
+  const [balanceWindowDays, setBalanceWindowDays] = useState<7 | 14>(7);
+  const [selectedBalanceDateKey, setSelectedBalanceDateKey] = useState<string | null>(null);
 
   // Goal / Onboarding & Weight Check-In form fields
   const [checkInWeightInput, setCheckInWeightInput] = useState("80");
@@ -743,6 +1012,13 @@ export default function CutBulkApp() {
   const [goalSessionCap, setGoalSessionCap] = useState<45 | 60 | 75>(60);
   const [starterPantryChoice, setStarterPantryChoice] =
     useState<StarterPantryOption>("global_lifter");
+  const [onboardingBowlPresetIds, setOnboardingBowlPresetIds] = useState<string[]>([]);
+  const [onboardingCustomBowls, setOnboardingCustomBowls] = useState<
+    OnboardingCustomBowlDraft[]
+  >([]);
+  const [showOnboardingCustomBowl, setShowOnboardingCustomBowl] = useState(false);
+  const [onboardingBowlName, setOnboardingBowlName] = useState("");
+  const [onboardingBowlMl, setOnboardingBowlMl] = useState("520");
 
   // Meals, Generic Food Inventory Search, Draft Composer & Inline Meal Edit state
   const [foodQuery, setFoodQuery] = useState("");
@@ -767,8 +1043,11 @@ export default function CutBulkApp() {
   const [prepName, setPrepName] = useState("");
   const [prepMethod, setPrepMethod] = useState<CookingMethod>("saute");
   const [prepServings, setPrepServings] = useState("4");
+  const [prepUtensilId, setPrepUtensilId] = useState("");
   const [prepCookedToday, setPrepCookedToday] = useState(true);
   const [prepIngredients, setPrepIngredients] = useState<RecipeIngredient[]>([]);
+  const [prepImportText, setPrepImportText] = useState("");
+  const [parsingPrepPhoto, setParsingPrepPhoto] = useState(false);
   const [ingQuery, setIngQuery] = useState("");
   const [ingQtyInput, setIngQtyInput] = useState("100");
   const [ingUnit, setIngUnit] = useState<IngredientUnit>("g");
@@ -791,6 +1070,19 @@ export default function CutBulkApp() {
   const [customProtein, setCustomProtein] = useState("");
   const [customCarbs, setCustomCarbs] = useState("");
   const [customFat, setCustomFat] = useState("");
+  const [quickSaveToPantry, setQuickSaveToPantry] = useState(false);
+
+  // Bowls & Containers (Settings -> Foods -> Bowls & Containers)
+  const [bowlNameInput, setBowlNameInput] = useState("");
+  const [bowlTypeInput, setBowlTypeInput] = useState<
+    "bowl" | "meal_prep_box" | "plate" | "cup" | "shaker"
+  >("bowl");
+  const [bowlVolumeInput, setBowlVolumeInput] = useState("450");
+  const [bowlVisualSummary, setBowlVisualSummary] = useState("");
+  const [bowlCalibrationMode, setBowlCalibrationMode] = useState<
+    "water_measured" | "ai_estimated"
+  >("water_measured");
+  const [estimatingBowlPhoto, setEstimatingBowlPhoto] = useState(false);
 
   // Extra Activity / Cardio & Inline Burn Edit state (Today)
   const [showActivityComposer, setShowActivityComposer] = useState(false);
@@ -827,6 +1119,8 @@ export default function CutBulkApp() {
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const labelPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const prepPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const bowlPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
   const inventoryItemsByIdRef = useRef<Record<string, GenericFoodInventoryItem>>({});
   const goalPresetRef = useRef<PhaseType>("cut");
@@ -911,6 +1205,8 @@ export default function CutBulkApp() {
         goalSessionCap,
         starterPantryChoice,
         onboardingStep,
+        onboardingBowlPresetIds,
+        onboardingCustomBowls,
       };
       window.localStorage.setItem(
         ONBOARDING_DRAFT_STORAGE_KEY,
@@ -973,6 +1269,25 @@ export default function CutBulkApp() {
       ) {
         setOnboardingStep(draft.onboardingStep);
       }
+      if (Array.isArray(draft.onboardingBowlPresetIds)) {
+        setOnboardingBowlPresetIds(
+          draft.onboardingBowlPresetIds.filter((id): id is string => typeof id === "string")
+        );
+      }
+      if (Array.isArray(draft.onboardingCustomBowls)) {
+        setOnboardingCustomBowls(
+          draft.onboardingCustomBowls.filter(
+            (b): b is OnboardingCustomBowlDraft =>
+              Boolean(
+                b &&
+                  typeof b.id === "string" &&
+                  typeof b.name === "string" &&
+                  typeof b.volumeMl === "number" &&
+                  b.volumeMl > 0
+              )
+          )
+        );
+      }
       return true;
     } catch {
       return false;
@@ -1014,6 +1329,10 @@ export default function CutBulkApp() {
     } else if (s.profile.activePantryPacks[0]) {
       setStarterPantryChoice(s.profile.activePantryPacks[0]);
     }
+    const existingPresetIds = ONBOARDING_BOWL_PRESETS.filter((p) =>
+      s.utensils.some((u) => u.id === p.id)
+    ).map((p) => p.id);
+    setOnboardingBowlPresetIds(existingPresetIds);
   }
 
   useEffect(() => {
@@ -1046,6 +1365,8 @@ export default function CutBulkApp() {
     goalSessionCap,
     starterPantryChoice,
     onboardingStep,
+    onboardingBowlPresetIds,
+    onboardingCustomBowls,
   ]);
 
   useEffect(() => {
@@ -1091,7 +1412,7 @@ export default function CutBulkApp() {
           : createCleanAppState({ todayDateKey: nowKey });
       const cleanLocal: CutBulkAppState = {
         ...rawLocal,
-        utensils: [],
+        utensils: Array.isArray(rawLocal.utensils) ? rawLocal.utensils : [],
       };
 
       if (!cancelled) {
@@ -1138,7 +1459,6 @@ export default function CutBulkApp() {
 
         const merged: CutBulkAppState = {
           ...mergeOutcome.merged,
-          utensils: [],
           profile: {
             ...mergeOutcome.merged.profile,
             hevyUserId: json.session.hevyUserId,
@@ -1372,7 +1692,6 @@ export default function CutBulkApp() {
     setAppState((prev) => {
       const next: CutBulkAppState = {
         ...updater(prev),
-        utensils: [],
         updatedAt: new Date().toISOString(),
       };
       void localStore.saveState(next);
@@ -1449,7 +1768,6 @@ export default function CutBulkApp() {
       const syncedIso = json.syncedAt ?? new Date().toISOString();
       const next: CutBulkAppState = {
         ...base,
-        utensils: [],
         profile: {
           ...base.profile,
           hevyUserId: json.userInfo?.id ?? base.profile.hevyUserId,
@@ -1682,13 +2000,25 @@ export default function CutBulkApp() {
       } else if (srcType === "recipe") {
         const rec = appState.recipes.find((r) => r.id === srcId);
         if (!rec) continue;
-        const snap = recipeServingNutrients(rec);
+        const linkedBowl = rec.defaultUtensilId
+          ? appState.utensils.find((u) => u.id === rec.defaultUtensilId)
+          : undefined;
+        const snap = linkedBowl
+          ? calculateRecipeServing({
+              recipe: rec,
+              quantity: 1,
+              unit: "utensil",
+              utensil: linkedBowl,
+              fillRatio: 1,
+            })
+          : recipeServingNutrients(rec, appState.utensils);
         const item: MealLogItem = {
           id: `fav_${srcId}`,
           sourceType: "recipe",
           sourceId: rec.id,
           name: rec.name,
-          unit: "serving",
+          unit: linkedBowl ? "utensil" : "serving",
+          ...(linkedBowl ? { utensilId: linkedBowl.id, fillRatio: 1 } : {}),
           confirmedQty: 1,
           modifierApplied: false,
           confidence: "high",
@@ -1724,6 +2054,7 @@ export default function CutBulkApp() {
     appState.favoriteFoodKeys,
     appState.brands,
     appState.recipes,
+    appState.utensils,
     mealSlot,
     preparedTodayIds,
   ]);
@@ -1825,13 +2156,25 @@ export default function CutBulkApp() {
   }
 
   function handleQuickLogRecipeOneTap(recipe: HouseholdRecipe) {
-    const snap = recipeServingNutrients(recipe);
+    const linkedBowl = recipe.defaultUtensilId
+      ? appState.utensils.find((u) => u.id === recipe.defaultUtensilId)
+      : undefined;
+    const snap = linkedBowl
+      ? calculateRecipeServing({
+          recipe,
+          quantity: 1,
+          unit: "utensil",
+          utensil: linkedBowl,
+          fillRatio: 1,
+        })
+      : recipeServingNutrients(recipe, appState.utensils);
     const item: MealLogItem = {
       id: `item_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       sourceType: "recipe",
       sourceId: recipe.id,
       name: recipe.name,
-      unit: "serving",
+      unit: linkedBowl ? "utensil" : "serving",
+      ...(linkedBowl ? { utensilId: linkedBowl.id, fillRatio: 1 } : {}),
       confirmedQty: 1,
       modifierApplied: false,
       confidence: "high",
@@ -1857,13 +2200,10 @@ export default function CutBulkApp() {
   }
 
   function handleQuickLogShortcut(sc: RecentFoodShortcut) {
-    const cleanUnit = sc.lastItem.unit === "utensil" ? "serving" : sc.lastItem.unit;
+    const normalized = normalizeMealItemUtensil(sc.lastItem, appState.utensils);
     const clonedItem: MealLogItem = {
-      ...sc.lastItem,
+      ...normalized,
       id: `item_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      unit: cleanUnit,
-      utensilId: undefined,
-      fillRatio: undefined,
     };
     const meal: MealLog = {
       id: `meal_${Date.now()}`,
@@ -1892,11 +2232,8 @@ export default function CutBulkApp() {
       loggedAt: nowIso,
       mealSlot: ym.mealSlot,
       items: ym.items.map((it, ii) => ({
-        ...it,
+        ...normalizeMealItemUtensil(it, appState.utensils),
         id: `item_rep_${Date.now()}_${idx}_${ii}`,
-        utensilId: undefined,
-        fillRatio: undefined,
-        unit: it.unit === "utensil" ? "serving" : it.unit,
       })),
       totalNutrients: ym.totalNutrients,
     }));
@@ -2018,7 +2355,6 @@ export default function CutBulkApp() {
 
     const previewState: CutBulkAppState = {
       ...appState,
-      utensils: [],
       profile: {
         ...appState.profile,
         ageYears,
@@ -2171,6 +2507,28 @@ export default function CutBulkApp() {
     });
   }
 
+  function handleToggleOnboardingBowlPreset(presetId: string) {
+    setOnboardingBowlPresetIds((prev) =>
+      prev.includes(presetId)
+        ? prev.filter((id) => id !== presetId)
+        : [...prev, presetId]
+    );
+  }
+
+  function handleAddOnboardingCustomBowl() {
+    const name = onboardingBowlName.trim();
+    const ml = Math.round(Number.parseFloat(onboardingBowlMl) || 0);
+    if (!name || ml < 30 || ml > 4000) {
+      showNotice("Enter a bowl name and size (30–4000 ml)");
+      return;
+    }
+    const id = `ut_custom_${Date.now()}`;
+    setOnboardingCustomBowls((prev) => [...prev, { id, name, volumeMl: ml }]);
+    setOnboardingBowlName("");
+    setOnboardingBowlMl("520");
+    setShowOnboardingCustomBowl(false);
+  }
+
   function handleCommitGoalPlan(applyStarterPantry = false) {
     const {
       startKg,
@@ -2186,8 +2544,54 @@ export default function CutBulkApp() {
       let nextBrands = prev.brands;
       let nextRecipes = prev.recipes;
       let nextPacks = prev.profile.activePantryPacks;
+      let nextUtensils = prev.utensils;
 
       if (applyStarterPantry) {
+        const nowIso = new Date().toISOString();
+        const presetIdSet = new Set(ONBOARDING_BOWL_PRESETS.map((p) => p.id));
+        const selectedPresets: HouseholdUtensil[] = ONBOARDING_BOWL_PRESETS.filter(
+          (p) => onboardingBowlPresetIds.includes(p.id)
+        ).map((p) => ({
+          id: p.id,
+          householdId: prev.profile.kitchenId,
+          name: p.name,
+          utensilType: p.utensilType,
+          volumeMl: p.volumeMl,
+          defaultFillPct: 1,
+          calibrationMode: "water_measured",
+          visualSummary: "",
+          createdAt: nowIso,
+        }));
+        const addedCustom: HouseholdUtensil[] = onboardingCustomBowls.map((cb) => ({
+          id: cb.id,
+          householdId: prev.profile.kitchenId,
+          name: cb.name,
+          utensilType: "bowl",
+          volumeMl: cb.volumeMl,
+          defaultFillPct: 1,
+          calibrationMode: "water_measured",
+          visualSummary: "",
+          createdAt: nowIso,
+        }));
+
+        const retainedUserUtensils = prev.utensils.filter((u) => {
+          if (presetIdSet.has(u.id)) return false;
+          if (!prev.phaseConfig.onboardingCompleted || starterPantryChoice === "empty") {
+            return (
+              !u.id.startsWith("ut_") ||
+              u.id.startsWith("ut_user_") ||
+              u.id.startsWith("ut_custom_")
+            );
+          }
+          return true;
+        });
+
+        const utMap = new Map<string, HouseholdUtensil>();
+        for (const u of retainedUserUtensils) utMap.set(u.id, u);
+        for (const u of selectedPresets) utMap.set(u.id, u);
+        for (const u of addedCustom) utMap.set(u.id, u);
+        nextUtensils = Array.from(utMap.values());
+
         if (starterPantryChoice === "empty") {
           const userCustomBrands = prev.brands.filter(
             (b) => b.id.startsWith("custom_") || b.id.startsWith("brand_")
@@ -2203,9 +2607,13 @@ export default function CutBulkApp() {
             starterPantryChoice,
             prev.profile.kitchenId
           );
+          const validUtensilIds = new Set(nextUtensils.map((u) => u.id));
           const sanitizedPackRecipes = bundle.recipes.map((r) => ({
             ...r,
-            defaultUtensilId: undefined,
+            defaultUtensilId:
+              r.defaultUtensilId && validUtensilIds.has(r.defaultUtensilId)
+                ? r.defaultUtensilId
+                : undefined,
           }));
           if (!prev.phaseConfig.onboardingCompleted) {
             nextBrands = bundle.brands;
@@ -2224,7 +2632,7 @@ export default function CutBulkApp() {
 
       return {
         ...prev,
-        utensils: [],
+        utensils: nextUtensils,
         brands: nextBrands,
         recipes: nextRecipes,
         profile: {
@@ -2252,6 +2660,8 @@ export default function CutBulkApp() {
       };
     });
     clearOnboardingDraftStorage();
+    setOnboardingCustomBowls([]);
+    setShowOnboardingCustomBowl(false);
     setEditedPlanByWeekday({});
     setOnboardingStep(1);
     setShowOnboardingModal(false);
@@ -2404,7 +2814,7 @@ export default function CutBulkApp() {
     }
   }
 
-  // Meal Photo + Optional Hint Re-estimate (Zero Utensils)
+  // Meal Photo + Optional Hint Re-estimate (with calibrated user Bowls & Containers)
   async function runPhotoAnalysis(compressedDataUrl: string, hintText: string) {
     setAnalyzingPhoto(true);
     try {
@@ -2414,7 +2824,7 @@ export default function CutBulkApp() {
         imageBase64: compressedDataUrl,
         imageFileName: "dish.jpg",
         userHint: hintText.trim(),
-        utensils: [],
+        utensils: appState.utensils,
         recipes: appState.recipes,
         brands: appState.brands,
         habits: appState.habits,
@@ -2430,12 +2840,9 @@ export default function CutBulkApp() {
           const json = (await res.json()) as { items?: MealLogItem[] };
           if (json.items?.length) {
             setDraftItems(
-              json.items.map((it) => ({
-                ...it,
-                utensilId: undefined,
-                fillRatio: undefined,
-                unit: it.unit === "utensil" ? "serving" : it.unit,
-              }))
+              json.items.map((it) =>
+                normalizeMealItemUtensil(it, appState.utensils)
+              )
             );
             return;
           }
@@ -2444,12 +2851,9 @@ export default function CutBulkApp() {
 
       const offline = analyzeMealOfflineSmart(payload);
       setDraftItems(
-        offline.items.map((it) => ({
-          ...it,
-          utensilId: undefined,
-          fillRatio: undefined,
-          unit: it.unit === "utensil" ? "serving" : it.unit,
-        }))
+        offline.items.map((it) =>
+          normalizeMealItemUtensil(it, appState.utensils)
+        )
       );
     } finally {
       setAnalyzingPhoto(false);
@@ -2522,18 +2926,31 @@ export default function CutBulkApp() {
   }
 
   function handlePickRecipeFood(recipe: HouseholdRecipe) {
+    const linkedBowl = recipe.defaultUtensilId
+      ? appState.utensils.find((u) => u.id === recipe.defaultUtensilId)
+      : undefined;
+    const snap = linkedBowl
+      ? calculateRecipeServing({
+          recipe,
+          quantity: 1,
+          unit: "utensil",
+          utensil: linkedBowl,
+          fillRatio: 1,
+        })
+      : recipeServingNutrients(recipe, appState.utensils);
     const item: MealLogItem = {
       id: `item_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       sourceType: "recipe",
       sourceId: recipe.id,
       name: recipe.name,
-      unit: "serving",
+      unit: linkedBowl ? "utensil" : "serving",
+      ...(linkedBowl ? { utensilId: linkedBowl.id, fillRatio: 1 } : {}),
       confirmedQty: 1,
       modifierApplied: false,
       confidence: "high",
       alternatives: [],
       userEdited: false,
-      nutrientsSnapshot: recipeServingNutrients(recipe),
+      nutrientsSnapshot: snap,
     };
     openDraftWithAppendedItem(item);
   }
@@ -2595,19 +3012,14 @@ export default function CutBulkApp() {
       {
         userId: appState.profile.userId,
         mealSlot,
-        utensils: [],
+        utensils: appState.utensils,
         recipes: appState.recipes,
         brands: appState.brands,
         habits: appState.habits,
       }
     );
     setDraftItems(
-      result.items.map((it) => ({
-        ...it,
-        utensilId: undefined,
-        fillRatio: undefined,
-        unit: it.unit === "utensil" ? "serving" : it.unit,
-      }))
+      result.items.map((it) => normalizeMealItemUtensil(it, appState.utensils))
     );
     setQuickCorrectionText("");
     if (result.summary) {
@@ -2641,15 +3053,17 @@ export default function CutBulkApp() {
   }
 
   // =========================================================================
-  // PREPARED MEAL BUILDER ("Meals We Prepare" — Ingredient Steppers)
+  // PREPARED MEAL BUILDER ("Meals We Prepare" — Ingredient Steppers & Prep Import)
   // =========================================================================
   function resetPreparedMealBuilder() {
     setEditingRecipeId(null);
     setPrepName("");
     setPrepMethod("saute");
     setPrepServings("4");
+    setPrepUtensilId("");
     setPrepCookedToday(true);
     setPrepIngredients([]);
+    setPrepImportText("");
     setIngQuery("");
     setIngQtyInput("100");
     setIngUnit("g");
@@ -2664,9 +3078,86 @@ export default function CutBulkApp() {
         ? recipe.yieldAmount
         : (recipe.yieldUtensilCount ?? 1);
     setPrepServings(String(Math.max(1, Math.round(servCount))));
+    setPrepUtensilId(
+      recipe.defaultUtensilId &&
+        appState.utensils.some((u) => u.id === recipe.defaultUtensilId)
+        ? recipe.defaultUtensilId
+        : ""
+    );
     setPrepCookedToday(isRecipePreparedOnDate(recipe, activeDateKey));
     setPrepIngredients(recipe.ingredients);
+    setPrepImportText("");
     setIngQuery("");
+  }
+
+  function applyParsedFoodPrepDraft(draft: ParsedFoodPrepDraft) {
+    if (!prepName.trim() && draft.name) {
+      setPrepName(draft.name);
+    }
+    setPrepMethod(draft.cookingMethod);
+    setPrepServings(String(Math.max(1, Math.round(draft.servings || 4))));
+    if (draft.ingredients.length > 0) {
+      setPrepIngredients(draft.ingredients);
+      showNotice(`Imported ${draft.ingredients.length} ingredients`);
+    } else {
+      showNotice("Add quantities like '600g chicken, 300g cooked rice'");
+    }
+  }
+
+  function handleAutoFillPrepFromText() {
+    const text = prepImportText.trim();
+    if (text.length < 2) {
+      showNotice("Type or paste ingredients to auto-fill");
+      return;
+    }
+    const draft = parseFoodPrepTextOffline(text, { brands: appState.brands });
+    applyParsedFoodPrepDraft(draft);
+  }
+
+  async function handlePrepPhotoSelected(file: File) {
+    setParsingPrepPhoto(true);
+    try {
+      const compressed = await compressMealImage(file, 780);
+      const res = await fetch("/api/parse-prep", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageBase64: compressed,
+          textHint: prepImportText.trim(),
+          brands: appState.brands,
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        draft?: ParsedFoodPrepDraft;
+      };
+      if (!res.ok || !json.ok || !json.draft) {
+        if (prepImportText.trim().length >= 2) {
+          applyParsedFoodPrepDraft(
+            parseFoodPrepTextOffline(prepImportText.trim(), {
+              brands: appState.brands,
+            })
+          );
+          return;
+        }
+        showNotice(json.error || "Could not parse prep photo — paste ingredients instead");
+        return;
+      }
+      applyParsedFoodPrepDraft(json.draft);
+    } catch {
+      if (prepImportText.trim().length >= 2) {
+        applyParsedFoodPrepDraft(
+          parseFoodPrepTextOffline(prepImportText.trim(), {
+            brands: appState.brands,
+          })
+        );
+      } else {
+        showNotice("Prep scan unavailable — type ingredients above to auto-fill");
+      }
+    } finally {
+      setParsingPrepPhoto(false);
+    }
   }
 
   function handleStepPrepIngredient(idx: number, direction: -1 | 1) {
@@ -2742,30 +3233,61 @@ export default function CutBulkApp() {
 
   const livePrepCalc = useMemo(() => {
     const servings = Math.max(1, Number.parseFloat(prepServings) || 4);
+    const linkedBowl = prepUtensilId
+      ? appState.utensils.find((u) => u.id === prepUtensilId)
+      : undefined;
+    const yieldType = linkedBowl ? ("volume_ml" as const) : ("pieces" as const);
+    const yieldAmount = linkedBowl
+      ? round1(servings * linkedBowl.volumeMl)
+      : servings;
+    const calc = calculateRecipeNutrition({
+      ingredients: prepIngredients,
+      cookingMethod: prepMethod,
+      yieldType,
+      yieldAmount,
+      brands: appState.brands,
+    });
+    const perServing = linkedBowl
+      ? scaleNutrients(calc.nutrientsPerBaseUnit, linkedBowl.volumeMl / 100)
+      : calc.nutrientsPerBaseUnit;
     return {
       servings,
-      calc: calculateRecipeNutrition({
-        ingredients: prepIngredients,
-        cookingMethod: prepMethod,
-        yieldType: "pieces",
-        yieldAmount: servings,
-        brands: appState.brands,
-      }),
+      linkedBowl,
+      calc,
+      perServing,
     };
-  }, [prepIngredients, prepMethod, prepServings, appState.brands]);
+  }, [
+    prepIngredients,
+    prepMethod,
+    prepServings,
+    prepUtensilId,
+    appState.utensils,
+    appState.brands,
+  ]);
 
   function savePreparedMealRecord(alsoLogOneServing: boolean) {
     if (!prepName.trim() || prepIngredients.length === 0) return;
     const servings = Math.max(1, round1(Number.parseFloat(prepServings) || 4));
+    const linkedBowl = prepUtensilId
+      ? appState.utensils.find((u) => u.id === prepUtensilId)
+      : undefined;
     const built = buildCalibratedRecipe({
       id: editingRecipeId ?? `rec_user_${Date.now()}`,
       householdId: appState.profile.kitchenId,
       name: prepName.trim(),
-      category: "protein_main",
+      category: linkedBowl ? "bowl" : "protein_main",
       cookingMethod: prepMethod,
       ingredients: prepIngredients,
-      yieldType: "pieces",
-      yieldAmount: servings,
+      yieldType: linkedBowl ? "volume_ml" : "pieces",
+      yieldAmount: linkedBowl
+        ? round1(servings * linkedBowl.volumeMl)
+        : servings,
+      ...(linkedBowl
+        ? {
+            defaultUtensilId: linkedBowl.id,
+            yieldUtensilCount: servings,
+          }
+        : {}),
       cookedToday: prepCookedToday,
       brands: appState.brands,
       updatedAt: new Date().toISOString(),
@@ -2777,13 +3299,22 @@ export default function CutBulkApp() {
     };
 
     if (alsoLogOneServing) {
-      const snap = recipeServingNutrients(recipe);
+      const snap = linkedBowl
+        ? calculateRecipeServing({
+            recipe,
+            quantity: 1,
+            unit: "utensil",
+            utensil: linkedBowl,
+            fillRatio: 1,
+          })
+        : recipeServingNutrients(recipe, appState.utensils);
       const item: MealLogItem = {
         id: `item_${Date.now()}`,
         sourceType: "recipe",
         sourceId: recipe.id,
         name: recipe.name,
-        unit: "serving",
+        unit: linkedBowl ? "utensil" : "serving",
+        ...(linkedBowl ? { utensilId: linkedBowl.id, fillRatio: 1 } : {}),
         confirmedQty: 1,
         modifierApplied: false,
         confidence: "high",
@@ -2888,6 +3419,121 @@ export default function CutBulkApp() {
         commitState((prev) => ({
           ...prev,
           brands: [target, ...prev.brands.filter((b) => b.id !== target.id)],
+          deletedRecordIds: (prev.deletedRecordIds ?? []).filter(
+            (id) => id !== target.id
+          ),
+        }));
+      });
+    }
+  }
+
+  // =========================================================================
+  // CUSTOM BOWLS & CONTAINERS (Presets, Manual ml Form, Bowl Photo, 5s Undo)
+  // =========================================================================
+  function handleAddSettingsPresetBowl(preset: BowlPresetOption) {
+    const alreadyExists = appState.utensils.some((u) => u.id === preset.id);
+    if (alreadyExists) return;
+    const utensil: HouseholdUtensil = {
+      id: preset.id,
+      householdId: appState.profile.kitchenId,
+      name: preset.name,
+      utensilType: preset.utensilType,
+      volumeMl: preset.volumeMl,
+      defaultFillPct: 1,
+      calibrationMode: "water_measured",
+      visualSummary: "",
+      createdAt: new Date().toISOString(),
+    };
+    commitState((prev) => ({
+      ...prev,
+      utensils: [...prev.utensils, utensil],
+      deletedRecordIds: (prev.deletedRecordIds ?? []).filter(
+        (id) => id !== utensil.id
+      ),
+    }));
+    showNotice(`Added ${preset.name} (${preset.volumeMl} ml)`);
+  }
+
+  function handleAddCustomBowl() {
+    const name = bowlNameInput.trim();
+    const volumeMl = Math.round(Number.parseFloat(bowlVolumeInput) || 0);
+    if (!name || volumeMl < 30 || volumeMl > 4000) {
+      showNotice("Enter a name and volume between 30 and 4000 ml");
+      return;
+    }
+    const utensil: HouseholdUtensil = {
+      id: `ut_custom_${Date.now()}`,
+      householdId: appState.profile.kitchenId,
+      name,
+      utensilType: bowlTypeInput,
+      volumeMl,
+      defaultFillPct: 1,
+      calibrationMode: bowlCalibrationMode,
+      visualSummary: bowlVisualSummary,
+      createdAt: new Date().toISOString(),
+    };
+    commitState((prev) => ({
+      ...prev,
+      utensils: [utensil, ...prev.utensils],
+    }));
+    setBowlNameInput("");
+    setBowlVisualSummary("");
+    setBowlCalibrationMode("water_measured");
+    showNotice(`Saved ${utensil.name} (${utensil.volumeMl} ml)`);
+  }
+
+  async function handleBowlPhotoSelected(file: File) {
+    setEstimatingBowlPhoto(true);
+    try {
+      const compressed = await compressMealImage(file, 760);
+      const res = await fetch("/api/estimate-bowl", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageBase64: compressed,
+          hintText: bowlNameInput.trim(),
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        draft?: EstimatedBowlDraft;
+      };
+      const draft =
+        res.ok && json.ok && json.draft
+          ? json.draft
+          : estimateBowlVolumeOfflineFromHint(bowlNameInput.trim());
+      setBowlNameInput(draft.name);
+      setBowlTypeInput(normalizeSelectableBowlType(draft.utensilType));
+      setBowlVolumeInput(String(Math.max(30, Math.round(draft.volumeMl))));
+      setBowlVisualSummary(draft.visualSummary || "");
+      setBowlCalibrationMode("ai_estimated");
+      showNotice(`Estimated ${draft.name} (~${Math.round(draft.volumeMl)} ml)`);
+    } catch {
+      const fallback = estimateBowlVolumeOfflineFromHint(bowlNameInput.trim());
+      setBowlNameInput(fallback.name);
+      setBowlTypeInput(normalizeSelectableBowlType(fallback.utensilType));
+      setBowlVolumeInput(String(Math.max(30, Math.round(fallback.volumeMl))));
+      setBowlVisualSummary(fallback.visualSummary || "");
+      setBowlCalibrationMode("ai_estimated");
+      showNotice(`Estimated ~${Math.round(fallback.volumeMl)} ml — adjust & save`);
+    } finally {
+      setEstimatingBowlPhoto(false);
+    }
+  }
+
+  function handleDeleteUtensil(utensilId: string) {
+    const target = appState.utensils.find((u) => u.id === utensilId);
+    commitState((prev) => ({
+      ...prev,
+      utensils: prev.utensils.filter((u) => u.id !== utensilId),
+      deletedRecordIds: appendDeletedRecordId(prev.deletedRecordIds, utensilId),
+    }));
+    if (target) {
+      showNotice(`Deleted ${target.name}`, () => {
+        commitState((prev) => ({
+          ...prev,
+          utensils: [target, ...prev.utensils.filter((u) => u.id !== target.id)],
           deletedRecordIds: (prev.deletedRecordIds ?? []).filter(
             (id) => id !== target.id
           ),
@@ -3020,6 +3666,7 @@ export default function CutBulkApp() {
         return;
       }
       applyParsedBrandDraftToForm(json.draft);
+      setQuickSaveToPantry(true);
       showNotice("Parsed nutrition label");
     } catch {
       showNotice("Label scan unavailable — enter macros below");
@@ -3178,6 +3825,7 @@ export default function CutBulkApp() {
           it.confirmedQty * factor,
           prev.brands,
           prev.recipes,
+          prev.utensils,
           inventoryItemsByIdRef.current
         )
       ),
@@ -3251,7 +3899,6 @@ export default function CutBulkApp() {
       const outcome = mergeCutBulkStates(appState, parsed);
       const nextMerged: CutBulkAppState = {
         ...outcome.merged,
-        utensils: [],
       };
       commitState(() => nextMerged);
       syncGoalFormFromState(nextMerged);
@@ -3958,6 +4605,69 @@ export default function CutBulkApp() {
     };
   }, [progressView.chartPoints, unit]);
 
+  const activeCalorieBalance =
+    balanceWindowDays === 14
+      ? progressView.calorieBalance14d
+      : progressView.calorieBalance7d;
+
+  const selectedBalancePoint = useMemo(() => {
+    const pts = activeCalorieBalance.points;
+    if (pts.length === 0) return null;
+    if (selectedBalanceDateKey) {
+      const explicit = pts.find((p) => p.dateKey === selectedBalanceDateKey);
+      if (explicit) return explicit;
+    }
+    const activePt = pts.find((p) => p.dateKey === activeDateKey);
+    if (activePt && activePt.hasFoodLogged) return activePt;
+    for (let i = pts.length - 1; i >= 0; i -= 1) {
+      if (pts[i].hasFoodLogged) return pts[i];
+    }
+    return activePt ?? pts[pts.length - 1];
+  }, [activeCalorieBalance.points, selectedBalanceDateKey, activeDateKey]);
+
+  const balanceChartGeometry = useMemo(() => {
+    const pts = activeCalorieBalance.points;
+    if (pts.length === 0) return null;
+
+    const leftX = 14;
+    const rightX = 330;
+    const plotLeft = 24;
+    const plotRight = 328;
+    const topY = 16;
+    const bottomY = 122;
+    const zeroY = 69;
+    const halfSpanPx = 53;
+
+    let peakAbs = Math.max(550, Math.abs(activeCalorieBalance.plannedDailyDeltaKcal));
+    for (const pt of pts) {
+      if (pt.hasFoodLogged && typeof pt.netDeltaKcal === "number") {
+        peakAbs = Math.max(peakAbs, Math.abs(pt.netDeltaKcal));
+      }
+    }
+    const scaleMaxKcal = Math.max(600, Math.ceil((peakAbs * 1.15) / 100) * 100);
+    const toY = (deltaKcal: number): number => {
+      const raw = zeroY - (deltaKcal / scaleMaxKcal) * halfSpanPx;
+      return round1(Math.max(topY, Math.min(bottomY, raw)));
+    };
+
+    const goalY = toY(activeCalorieBalance.plannedDailyDeltaKcal);
+    const colStep = (plotRight - plotLeft) / pts.length;
+    const barWidth = pts.length <= 7 ? 20 : 11;
+
+    return {
+      leftX,
+      rightX,
+      topY,
+      bottomY,
+      zeroY,
+      goalY,
+      scaleMaxKcal,
+      colStep,
+      plotLeft,
+      barWidth,
+    };
+  }, [activeCalorieBalance]);
+
   const needsOnboarding = hydrated && !appState.phaseConfig.onboardingCompleted;
 
   function renderHeightField() {
@@ -4035,7 +4745,7 @@ export default function CutBulkApp() {
   }
 
   function renderPreparedMealBuilder(allowLogImmediately: boolean) {
-    const perServ = livePrepCalc.calc.nutrientsPerBaseUnit;
+    const perServ = livePrepCalc.perServing;
     const batchKcal = Math.round(livePrepCalc.calc.totalBatchNutrients.calories);
     const canSavePrep = Boolean(prepName.trim()) && prepIngredients.length > 0;
 
@@ -4056,7 +4766,56 @@ export default function CutBulkApp() {
           </button>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "1.5fr 1fr 0.75fr", gap: 6 }}>
+        {/* Import Food Prep (Photo or Recipe Text) */}
+        <div
+          style={{
+            padding: "8px 9px",
+            borderRadius: 8,
+            background: "var(--bg-card)",
+            border: "1px solid var(--border-line)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
+          }}
+        >
+          <span style={{ fontSize: "0.73rem", fontWeight: 700, color: "var(--text-secondary)" }}>
+            Import Food Prep (Photo or Recipe Text)
+          </span>
+          <input
+            type="text"
+            className="cb-input"
+            placeholder="e.g. 600g chicken breast, 300g cooked rice, 1 tbsp olive oil, makes 3 bowls"
+            value={prepImportText}
+            onChange={(e) => setPrepImportText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                handleAutoFillPrepFromText();
+              }
+            }}
+          />
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            <button
+              type="button"
+              className="cb-action-btn"
+              disabled={prepImportText.trim().length < 2}
+              onClick={handleAutoFillPrepFromText}
+            >
+              Auto-Fill
+            </button>
+            <button
+              type="button"
+              className="cb-action-btn"
+              disabled={parsingPrepPhoto}
+              onClick={() => prepPhotoInputRef.current?.click()}
+            >
+              <IconCamera size={13} />
+              <span>{parsingPrepPhoto ? "Scanning..." : "Prep Photo"}</span>
+            </button>
+          </div>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 6 }}>
           <label className="cb-field-label">
             <span>Meal Name</span>
             <input
@@ -4081,6 +4840,9 @@ export default function CutBulkApp() {
               ))}
             </select>
           </label>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "0.75fr 1.45fr", gap: 6 }}>
           <label className="cb-field-label">
             <span>Servings</span>
             <input
@@ -4091,6 +4853,22 @@ export default function CutBulkApp() {
               value={prepServings}
               onChange={(e) => setPrepServings(e.target.value)}
             />
+          </label>
+          <label className="cb-field-label">
+            <span>Serving Container</span>
+            <select
+              className="cb-select"
+              aria-label="Serving Container"
+              value={prepUtensilId}
+              onChange={(e) => setPrepUtensilId(e.target.value)}
+            >
+              <option value="">Standard Servings</option>
+              {appState.utensils.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name} ({Math.round(u.volumeMl)}ml)
+                </option>
+              ))}
+            </select>
           </label>
         </div>
 
@@ -4252,8 +5030,11 @@ export default function CutBulkApp() {
             fontWeight: 600,
           }}
         >
-          Per serving (1 of {Math.round(livePrepCalc.servings)}):{" "}
-          {Math.round(perServ.calories)} kcal · {Math.round(perServ.proteinG)}g P ·{" "}
+          Per{" "}
+          {livePrepCalc.linkedBowl
+            ? `bowl (${livePrepCalc.linkedBowl.name} · ${Math.round(livePrepCalc.linkedBowl.volumeMl)}ml, 1 of ${Math.round(livePrepCalc.servings)})`
+            : `serving (1 of ${Math.round(livePrepCalc.servings)})`}
+          : {Math.round(perServ.calories)} kcal · {Math.round(perServ.proteinG)}g P ·{" "}
           {Math.round(perServ.carbsG)}g C · {Math.round(perServ.fatG)}g F
           <span className="cb-muted"> (Batch {batchKcal} kcal)</span>
         </div>
@@ -4716,6 +5497,89 @@ export default function CutBulkApp() {
               </div>
             </div>
 
+            <div className="cb-field-label">
+              <span>My Bowls & Containers (Optional)</span>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {ONBOARDING_BOWL_PRESETS.map((preset) => {
+                  const active = onboardingBowlPresetIds.includes(preset.id);
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="cb-tag"
+                      style={{ padding: "5px 9px", fontSize: "0.74rem" }}
+                      data-active={active}
+                      onClick={() => handleToggleOnboardingBowlPreset(preset.id)}
+                    >
+                      {active ? "✓ " : ""}
+                      {preset.chipLabel}
+                    </button>
+                  );
+                })}
+                {onboardingCustomBowls.map((cb) => (
+                  <button
+                    key={cb.id}
+                    type="button"
+                    className="cb-tag"
+                    style={{ padding: "5px 9px", fontSize: "0.74rem" }}
+                    data-active="true"
+                    title="Tap to remove"
+                    onClick={() =>
+                      setOnboardingCustomBowls((prev) =>
+                        prev.filter((x) => x.id !== cb.id)
+                      )
+                    }
+                  >
+                    ✓ {cb.name} · {cb.volumeMl}ml ✕
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="cb-tag"
+                  style={{ padding: "5px 9px", fontSize: "0.74rem" }}
+                  data-active={showOnboardingCustomBowl}
+                  onClick={() => setShowOnboardingCustomBowl((v) => !v)}
+                >
+                  + Custom Bowl (ml)
+                </button>
+              </div>
+
+              {showOnboardingCustomBowl && (
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1.4fr 0.85fr auto",
+                    gap: 6,
+                    marginTop: 4,
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="cb-input"
+                    placeholder="Bowl name (e.g. Soup Bowl)"
+                    value={onboardingBowlName}
+                    onChange={(e) => setOnboardingBowlName(e.target.value)}
+                  />
+                  <input
+                    type="number"
+                    min={30}
+                    max={4000}
+                    className="cb-input"
+                    placeholder="ml (e.g. 520)"
+                    value={onboardingBowlMl}
+                    onChange={(e) => setOnboardingBowlMl(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="cb-action-btn"
+                    onClick={handleAddOnboardingCustomBowl}
+                  >
+                    Add
+                  </button>
+                </div>
+              )}
+            </div>
+
             <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
               <span className="cb-badge-rect">USDA & OpenFoodFacts API</span>
               <span className="cb-badge-rect">Prepared Meals (Servings)</span>
@@ -4846,7 +5710,8 @@ export default function CutBulkApp() {
   const setupFoodsDone = hasUserStockedFoodOrMeal(
     appState.recipes,
     appState.brands,
-    activeDateKey
+    activeDateKey,
+    appState.utensils
   );
   const setupFirstMealDone = appState.mealLogs.length > 0;
   const setupDoneCount = [
@@ -4884,7 +5749,7 @@ export default function CutBulkApp() {
     <div className="cb-app" data-has-fab={activeTab === "today"}>
       {renderToastBanner(showStickyLogFab)}
 
-      {/* Hidden Dish Photo File Input (Accessible from Photo tab & quick triggers) */}
+      {/* Hidden File Inputs (Dish Photo, Label OCR, Food Prep Photo, Bowl Photo) */}
       <input
         ref={photoInputRef}
         id="cb-dish-photo-input"
@@ -4894,6 +5759,42 @@ export default function CutBulkApp() {
         onChange={(e) => {
           const f = e.target.files?.[0];
           if (f) void handlePhotoSelected(f);
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={labelPhotoInputRef}
+        id="cb-label-photo-input"
+        type="file"
+        accept="image/*"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleLabelPhotoSelected(f);
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={prepPhotoInputRef}
+        id="cb-prep-photo-input"
+        type="file"
+        accept="image/*"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handlePrepPhotoSelected(f);
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={bowlPhotoInputRef}
+        id="cb-bowl-photo-input"
+        type="file"
+        accept="image/*"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleBowlPhotoSelected(f);
           e.target.value = "";
         }}
       />
@@ -5253,7 +6154,7 @@ export default function CutBulkApp() {
               <div className="cb-chip-fade-wrap" style={{ marginBottom: 8 }}>
                 <div className="cb-tag-row">
                   {preparedTodayRecipes.map((rec) => {
-                    const snap = recipeServingNutrients(rec);
+                    const snap = recipeServingNutrients(rec, appState.utensils);
                     return (
                       <button
                         key={rec.id}
@@ -5458,11 +6359,13 @@ export default function CutBulkApp() {
                                   {meal.items.map((it, itemIdx) => {
                                     const unitOpts = getAllowedUnitsForItem(
                                       it,
-                                      appState.recipes
+                                      appState.recipes,
+                                      appState.utensils
                                     );
-                                    const selVal = unitOpts.some((u) => u.value === it.unit)
-                                      ? it.unit
-                                      : unitOpts[0].value;
+                                    const selVal = getMealItemUnitSelectValue(
+                                      it,
+                                      unitOpts
+                                    );
                                     return (
                                       <div
                                         key={it.id}
@@ -5499,12 +6402,31 @@ export default function CutBulkApp() {
                                             style={{ flex: "1 1 110px" }}
                                             value={selVal}
                                             onChange={(e) => {
-                                              const nextU = e.target
-                                                .value as MealLogItem["unit"];
+                                              const rawVal = e.target.value;
                                               mutateLoggedMeal(meal.id, (m, prev) => ({
                                                 ...m,
                                                 items: m.items.map((row, ri) => {
                                                   if (ri !== itemIdx) return row;
+                                                  if (rawVal.startsWith("utensil:")) {
+                                                    const utId = rawVal.slice(
+                                                      "utensil:".length
+                                                    );
+                                                    return rescaleMealItem(
+                                                      row,
+                                                      1,
+                                                      prev.brands,
+                                                      prev.recipes,
+                                                      prev.utensils,
+                                                      inventoryItemsByIdRef.current,
+                                                      {
+                                                        nextUnit: "utensil",
+                                                        nextUtensilId: utId,
+                                                        nextFillRatio: 1,
+                                                      }
+                                                    );
+                                                  }
+                                                  const nextU =
+                                                    rawVal as MealLogItem["unit"];
                                                   const nextQ = defaultQtyWhenSwitchingUnit(
                                                     row,
                                                     nextU,
@@ -5517,8 +6439,9 @@ export default function CutBulkApp() {
                                                     nextQ,
                                                     prev.brands,
                                                     prev.recipes,
+                                                    prev.utensils,
                                                     inventoryItemsByIdRef.current,
-                                                    nextU
+                                                    { nextUnit: nextU }
                                                   );
                                                 }),
                                               }));
@@ -5550,6 +6473,7 @@ export default function CutBulkApp() {
                                                         v,
                                                         prev.brands,
                                                         prev.recipes,
+                                                        prev.utensils,
                                                         inventoryItemsByIdRef.current
                                                       )
                                                     : row
@@ -5573,6 +6497,70 @@ export default function CutBulkApp() {
                                             <IconTrash size={11} />
                                           </button>
                                         </div>
+
+                                        {it.unit === "utensil" && it.utensilId && (
+                                          <div
+                                            style={{
+                                              display: "flex",
+                                              alignItems: "center",
+                                              flexWrap: "wrap",
+                                              gap: 5,
+                                            }}
+                                          >
+                                            <span
+                                              className="cb-muted"
+                                              style={{ fontSize: "0.72rem" }}
+                                            >
+                                              Fill:
+                                            </span>
+                                            {BOWL_FILL_OPTIONS.map((fo) => {
+                                              const isActiveFill =
+                                                Math.abs((it.fillRatio ?? 1) - fo.ratio) <
+                                                  0.03 &&
+                                                Math.abs(it.confirmedQty - 1) < 0.03;
+                                              return (
+                                                <button
+                                                  key={fo.label}
+                                                  type="button"
+                                                  className="cb-tag"
+                                                  style={{
+                                                    padding: "3px 8px",
+                                                    fontSize: "0.72rem",
+                                                  }}
+                                                  data-active={isActiveFill}
+                                                  onClick={() =>
+                                                    mutateLoggedMeal(
+                                                      meal.id,
+                                                      (m, prev) => ({
+                                                        ...m,
+                                                        items: m.items.map((row, ri) =>
+                                                          ri === itemIdx
+                                                            ? rescaleMealItem(
+                                                                row,
+                                                                1,
+                                                                prev.brands,
+                                                                prev.recipes,
+                                                                prev.utensils,
+                                                                inventoryItemsByIdRef.current,
+                                                                {
+                                                                  nextUnit: "utensil",
+                                                                  nextUtensilId:
+                                                                    row.utensilId,
+                                                                  nextFillRatio: fo.ratio,
+                                                                }
+                                                              )
+                                                            : row
+                                                        ),
+                                                      })
+                                                    )
+                                                  }
+                                                >
+                                                  {fo.label}
+                                                </button>
+                                              );
+                                            })}
+                                          </div>
+                                        )}
                                       </div>
                                     );
                                   })}
@@ -6475,6 +7463,286 @@ export default function CutBulkApp() {
             )}
           </section>
 
+          {/* Daily Calorie Deficit / Excess Diverging Bar Chart */}
+          <section className="cb-card" data-testid="calorie-balance-card">
+            <div className="cb-row-between" style={{ flexWrap: "wrap", marginBottom: 4 }}>
+              <h2 className="cb-section-title">Daily Calorie Balance</h2>
+              <div
+                style={{ display: "inline-flex", gap: 4 }}
+                role="group"
+                aria-label="Calorie balance window"
+              >
+                {([7, 14] as const).map((win) => (
+                  <button
+                    key={win}
+                    type="button"
+                    className="cb-tag"
+                    style={{ padding: "3px 8px", fontSize: "0.72rem" }}
+                    data-active={balanceWindowDays === win}
+                    onClick={() => setBalanceWindowDays(win)}
+                  >
+                    {win}d
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="cb-macro-tiles" style={{ marginTop: 6, marginBottom: 8 }}>
+              <div className="cb-macro-tile">
+                <div className="cb-muted">Avg Intake</div>
+                <div style={{ fontSize: "0.84rem", fontWeight: 700, marginTop: 1 }}>
+                  {activeCalorieBalance.avgIntakeKcal.toLocaleString()} kcal
+                </div>
+              </div>
+              <div className="cb-macro-tile">
+                <div className="cb-muted">Avg Burned</div>
+                <div style={{ fontSize: "0.84rem", fontWeight: 700, marginTop: 1 }}>
+                  {activeCalorieBalance.avgBurnedKcal.toLocaleString()} kcal
+                </div>
+                {activeCalorieBalance.totalHevyBurnKcal > 0 && (
+                  <div className="cb-muted" style={{ fontSize: "0.69rem", marginTop: 1 }}>
+                    Hevy +{activeCalorieBalance.totalHevyBurnKcal.toLocaleString()} kcal
+                  </div>
+                )}
+              </div>
+              <div className="cb-macro-tile">
+                <div className="cb-muted">Avg Net</div>
+                <div style={{ fontSize: "0.84rem", fontWeight: 700, marginTop: 1 }}>
+                  {activeCalorieBalance.loggedDays === 0
+                    ? "—"
+                    : `${
+                        activeCalorieBalance.avgNetDeltaKcal <= 0
+                          ? `−${Math.abs(activeCalorieBalance.avgNetDeltaKcal).toLocaleString()}`
+                          : `+${activeCalorieBalance.avgNetDeltaKcal.toLocaleString()}`
+                      } kcal/d`}
+                </div>
+                <div className="cb-muted" style={{ fontSize: "0.69rem", marginTop: 1 }}>
+                  {activeCalorieBalance.loggedDays === 0
+                    ? "No food logged"
+                    : activeCalorieBalance.avgNetDeltaKcal < 0
+                      ? "Deficit"
+                      : activeCalorieBalance.avgNetDeltaKcal > 0
+                        ? "Excess"
+                        : "Balanced"}
+                </div>
+              </div>
+            </div>
+
+            {balanceChartGeometry && (
+              <svg
+                viewBox="0 0 340 148"
+                style={{ width: "100%", height: "auto", display: "block" }}
+                role="img"
+                aria-label="Daily calorie excess or deficit chart"
+              >
+                {/* 0 kcal Maintenance Baseline */}
+                <line
+                  x1={balanceChartGeometry.leftX}
+                  y1={balanceChartGeometry.zeroY}
+                  x2={balanceChartGeometry.rightX}
+                  y2={balanceChartGeometry.zeroY}
+                  stroke="var(--border-bright)"
+                  strokeWidth="1.2"
+                />
+                <text
+                  x={balanceChartGeometry.leftX}
+                  y={balanceChartGeometry.zeroY - 3}
+                  fontSize="8.5"
+                  fill="var(--text-muted)"
+                >
+                  0
+                </text>
+
+                {/* Dashed Planned Goal Delta Line */}
+                <line
+                  x1={balanceChartGeometry.leftX}
+                  y1={balanceChartGeometry.goalY}
+                  x2={balanceChartGeometry.rightX}
+                  y2={balanceChartGeometry.goalY}
+                  stroke="var(--text-muted)"
+                  strokeWidth="1.2"
+                  strokeDasharray="3 3"
+                />
+                <text
+                  x={balanceChartGeometry.rightX}
+                  y={
+                    balanceChartGeometry.goalY < balanceChartGeometry.zeroY
+                      ? Math.max(11, balanceChartGeometry.goalY - 3)
+                      : Math.min(125, balanceChartGeometry.goalY + 9)
+                  }
+                  fontSize="8.5"
+                  textAnchor="end"
+                  fill="var(--text-muted)"
+                >
+                  Goal{" "}
+                  {activeCalorieBalance.plannedDailyDeltaKcal <= 0
+                    ? `−${Math.abs(activeCalorieBalance.plannedDailyDeltaKcal)}`
+                    : `+${activeCalorieBalance.plannedDailyDeltaKcal}`}
+                </text>
+
+                {activeCalorieBalance.points.map((pt, idx) => {
+                  const cx = round1(
+                    balanceChartGeometry.plotLeft +
+                      idx * balanceChartGeometry.colStep +
+                      balanceChartGeometry.colStep / 2
+                  );
+                  const isSelected = selectedBalancePoint?.dateKey === pt.dateKey;
+                  const showLabel =
+                    activeCalorieBalance.points.length <= 7 ||
+                    idx % 2 === 1 ||
+                    isSelected;
+                  const xLabel =
+                    activeCalorieBalance.points.length <= 7
+                      ? pt.shortLabel
+                      : pt.dateLabel;
+
+                  let barNode: React.ReactNode;
+                  if (!pt.hasFoodLogged || pt.netDeltaKcal === null) {
+                    barNode = (
+                      <line
+                        x1={cx - 4}
+                        y1={balanceChartGeometry.zeroY}
+                        x2={cx + 4}
+                        y2={balanceChartGeometry.zeroY}
+                        stroke="var(--text-muted)"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        opacity="0.65"
+                      />
+                    );
+                  } else {
+                    const rawY =
+                      balanceChartGeometry.zeroY -
+                      (pt.netDeltaKcal / balanceChartGeometry.scaleMaxKcal) * 53;
+                    const clampedY = Math.max(
+                      balanceChartGeometry.topY,
+                      Math.min(balanceChartGeometry.bottomY, rawY)
+                    );
+                    const barHeight = Math.max(
+                      3,
+                      round1(Math.abs(clampedY - balanceChartGeometry.zeroY))
+                    );
+                    const barTop =
+                      pt.netDeltaKcal >= 0
+                        ? round1(balanceChartGeometry.zeroY - barHeight)
+                        : balanceChartGeometry.zeroY;
+                    const isAligned =
+                      phase === "cut"
+                        ? pt.netDeltaKcal <= 0
+                        : phase === "lean_bulk"
+                          ? pt.netDeltaKcal >= -50 &&
+                            pt.netDeltaKcal <=
+                              activeCalorieBalance.plannedDailyDeltaKcal + 220
+                          : Math.abs(pt.netDeltaKcal) <= 200;
+
+                    barNode = (
+                      <rect
+                        x={round1(cx - balanceChartGeometry.barWidth / 2)}
+                        y={barTop}
+                        width={balanceChartGeometry.barWidth}
+                        height={barHeight}
+                        rx={activeCalorieBalance.points.length <= 7 ? 4 : 3}
+                        fill={isAligned ? "var(--ok-green)" : "var(--phase-cut)"}
+                        opacity={pt.isPartial ? 0.65 : 0.92}
+                      />
+                    );
+                  }
+
+                  return (
+                    <g
+                      key={pt.dateKey}
+                      style={{ cursor: "pointer" }}
+                      onClick={() => setSelectedBalanceDateKey(pt.dateKey)}
+                    >
+                      {isSelected && (
+                        <rect
+                          x={round1(cx - balanceChartGeometry.colStep / 2 + 1)}
+                          y={balanceChartGeometry.topY - 3}
+                          width={Math.max(8, round1(balanceChartGeometry.colStep - 2))}
+                          height={
+                            balanceChartGeometry.bottomY -
+                            balanceChartGeometry.topY +
+                            24
+                          }
+                          rx="5"
+                          fill="var(--bg-subtle)"
+                        />
+                      )}
+                      <rect
+                        x={round1(cx - balanceChartGeometry.colStep / 2)}
+                        y={balanceChartGeometry.topY - 4}
+                        width={round1(balanceChartGeometry.colStep)}
+                        height={
+                          balanceChartGeometry.bottomY -
+                          balanceChartGeometry.topY +
+                          26
+                        }
+                        fill="transparent"
+                      />
+                      {barNode}
+                      {showLabel && (
+                        <text
+                          x={cx}
+                          y={139}
+                          fontSize="8.5"
+                          fontWeight={isSelected ? 700 : 500}
+                          textAnchor="middle"
+                          fill={
+                            isSelected ? "var(--text-primary)" : "var(--text-muted)"
+                          }
+                        >
+                          {xLabel}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
+            )}
+
+            {selectedBalancePoint && (
+              <div
+                style={{
+                  marginTop: 6,
+                  padding: "7px 9px",
+                  borderRadius: 7,
+                  background: "var(--bg-subtle)",
+                  border: "1px solid var(--border-line)",
+                  fontSize: "0.74rem",
+                  lineHeight: 1.35,
+                  wordBreak: "break-word",
+                }}
+              >
+                {(() => {
+                  const pt = selectedBalancePoint;
+                  const bParts: string[] = [
+                    `Base ${pt.restingBurnKcal.toLocaleString()}`,
+                  ];
+                  if (pt.hevyBurnKcal > 0) {
+                    bParts.push(`Hevy ${pt.hevyBurnKcal.toLocaleString()}`);
+                  }
+                  if (pt.extraCardioBurnKcal > 0) {
+                    bParts.push(`Cardio ${pt.extraCardioBurnKcal.toLocaleString()}`);
+                  }
+                  if (pt.hasFoodLogged && pt.netDeltaKcal !== null) {
+                    const netStr =
+                      pt.netDeltaKcal < 0
+                        ? `−${Math.abs(pt.netDeltaKcal).toLocaleString()} kcal deficit`
+                        : pt.netDeltaKcal > 0
+                          ? `+${pt.netDeltaKcal.toLocaleString()} kcal excess`
+                          : "0 kcal balanced";
+                    return `${pt.dateLabel} · Intake ${pt.intakeKcal.toLocaleString()} − Burn ${pt.totalBurnedKcal.toLocaleString()} (${bParts.join(" + ")}) = ${netStr}`;
+                  }
+                  return `${pt.dateLabel} · No food logged yet · Burn so far ${pt.totalBurnedKcal.toLocaleString()} kcal (${bParts.join(" + ")})`;
+                })()}
+              </div>
+            )}
+
+            <div className="cb-muted" style={{ marginTop: 6, fontSize: "0.72rem" }}>
+              Down = Deficit (−) · Up = Excess (+) · - - Goal
+            </div>
+          </section>
+
           <section className="cb-card">
             <div className="cb-row-between" style={{ flexWrap: "wrap", marginBottom: 10 }}>
               <h2 className="cb-section-title">
@@ -6702,6 +7970,19 @@ export default function CutBulkApp() {
               </div>
             </div>
 
+            <button
+              type="button"
+              className="cb-action-btn"
+              style={{ width: "100%" }}
+              onClick={() => {
+                setShowCalcSheet(false);
+                setActiveTab("progress");
+              }}
+            >
+              <IconTrend size={13} />
+              <span>View Deficit / Excess Chart</span>
+            </button>
+
             <div style={{ display: "flex", gap: 8 }}>
               <button
                 type="button"
@@ -6838,10 +8119,12 @@ export default function CutBulkApp() {
                     <div className="cb-muted">Analyzing dish photo...</div>
                   ) : (
                     draftItems.map((it, idx) => {
-                      const unitOptions = getAllowedUnitsForItem(it, appState.recipes);
-                      const curUnit = unitOptions.some((u) => u.value === it.unit)
-                        ? it.unit
-                        : unitOptions[0].value;
+                      const unitOptions = getAllowedUnitsForItem(
+                        it,
+                        appState.recipes,
+                        appState.utensils
+                      );
+                      const curUnit = getMealItemUnitSelectValue(it, unitOptions);
                       const isFav = favoriteSet.has(`${it.sourceType}:${it.sourceId}`);
 
                       return (
@@ -6890,10 +8173,27 @@ export default function CutBulkApp() {
                               aria-label="Portion unit"
                               value={curUnit}
                               onChange={(e) => {
-                                const nextU = e.target.value as MealLogItem["unit"];
+                                const rawVal = e.target.value;
                                 setDraftItems((list) =>
                                   list.map((row, i) => {
                                     if (i !== idx) return row;
+                                    if (rawVal.startsWith("utensil:")) {
+                                      const utId = rawVal.slice("utensil:".length);
+                                      return rescaleMealItem(
+                                        row,
+                                        1,
+                                        appState.brands,
+                                        appState.recipes,
+                                        appState.utensils,
+                                        inventoryItemsByIdRef.current,
+                                        {
+                                          nextUnit: "utensil",
+                                          nextUtensilId: utId,
+                                          nextFillRatio: 1,
+                                        }
+                                      );
+                                    }
+                                    const nextU = rawVal as MealLogItem["unit"];
                                     const nextQ = defaultQtyWhenSwitchingUnit(
                                       row,
                                       nextU,
@@ -6906,8 +8206,9 @@ export default function CutBulkApp() {
                                       nextQ,
                                       appState.brands,
                                       appState.recipes,
+                                      appState.utensils,
                                       inventoryItemsByIdRef.current,
-                                      nextU
+                                      { nextUnit: nextU }
                                     );
                                   })
                                 );
@@ -6947,6 +8248,7 @@ export default function CutBulkApp() {
                                             v,
                                             appState.brands,
                                             appState.recipes,
+                                            appState.utensils,
                                             inventoryItemsByIdRef.current
                                           )
                                         : row
@@ -6971,6 +8273,7 @@ export default function CutBulkApp() {
                                                 : Math.max(0.25, row.confirmedQty - 0.25),
                                               appState.brands,
                                               appState.recipes,
+                                              appState.utensils,
                                               inventoryItemsByIdRef.current
                                             )
                                           : row
@@ -6995,6 +8298,7 @@ export default function CutBulkApp() {
                                                 : row.confirmedQty + 0.25,
                                               appState.brands,
                                               appState.recipes,
+                                              appState.utensils,
                                               inventoryItemsByIdRef.current
                                             )
                                           : row
@@ -7019,6 +8323,61 @@ export default function CutBulkApp() {
                               </div>
                             </div>
                           </div>
+
+                          {it.unit === "utensil" && it.utensilId && (
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                flexWrap: "wrap",
+                                gap: 5,
+                              }}
+                            >
+                              <span
+                                className="cb-muted"
+                                style={{ fontSize: "0.72rem" }}
+                              >
+                                Fill:
+                              </span>
+                              {BOWL_FILL_OPTIONS.map((fo) => {
+                                const isActiveFill =
+                                  Math.abs((it.fillRatio ?? 1) - fo.ratio) < 0.03 &&
+                                  Math.abs(it.confirmedQty - 1) < 0.03;
+                                return (
+                                  <button
+                                    key={fo.label}
+                                    type="button"
+                                    className="cb-tag"
+                                    style={{ padding: "3px 8px", fontSize: "0.72rem" }}
+                                    data-active={isActiveFill}
+                                    onClick={() =>
+                                      setDraftItems((list) =>
+                                        list.map((row, i) =>
+                                          i === idx
+                                            ? rescaleMealItem(
+                                                row,
+                                                1,
+                                                appState.brands,
+                                                appState.recipes,
+                                                appState.utensils,
+                                                inventoryItemsByIdRef.current,
+                                                {
+                                                  nextUnit: "utensil",
+                                                  nextUtensilId: row.utensilId,
+                                                  nextFillRatio: fo.ratio,
+                                                }
+                                              )
+                                            : row
+                                        )
+                                      )
+                                    }
+                                  >
+                                    {fo.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       );
                     })
@@ -7095,7 +8454,7 @@ export default function CutBulkApp() {
 
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     {matchedPreparedRecipes.map((rec) => {
-                      const snap = recipeServingNutrients(rec);
+                      const snap = recipeServingNutrients(rec, appState.utensils);
                       const isFav = favoriteSet.has(`recipe:${rec.id}`);
                       const isTodayPin = isRecipePreparedOnDate(rec, activeDateKey);
                       return (
@@ -7267,7 +8626,7 @@ export default function CutBulkApp() {
                   ) : (
                     <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
                       {appState.recipes.map((r) => {
-                        const snap = recipeServingNutrients(r);
+                        const snap = recipeServingNutrients(r, appState.utensils);
                         const isPinnedToday = isRecipePreparedOnDate(r, activeDateKey);
                         return (
                           <div
@@ -7377,6 +8736,37 @@ export default function CutBulkApp() {
               {/* LOG SHEET TAB 4: QUICK KCAL */}
               {logSheetTab === "quick" && (
                 <div className="cb-subpanel" style={{ marginBottom: 0 }}>
+                  <div className="cb-row-between" style={{ flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="cb-action-btn"
+                      disabled={parsingLabelPhoto}
+                      onClick={() => labelPhotoInputRef.current?.click()}
+                    >
+                      <IconCamera size={13} />
+                      <span>{parsingLabelPhoto ? "Scanning..." : "Label Photo"}</span>
+                    </button>
+
+                    <label
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        fontSize: "0.77rem",
+                        fontWeight: 600,
+                        color: "var(--text-secondary)",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={quickSaveToPantry}
+                        onChange={(e) => setQuickSaveToPantry(e.target.checked)}
+                      />
+                      <span>Save to Pantry</span>
+                    </label>
+                  </div>
+
                   <div style={{ display: "grid", gridTemplateColumns: "1.8fr 1fr", gap: 8 }}>
                     <label className="cb-field-label">
                       <span>Food Name</span>
@@ -7462,18 +8852,24 @@ export default function CutBulkApp() {
                       className="cb-cta-block"
                       style={{ flex: 1 }}
                       disabled={!customName.trim() || customAtwater.effectiveCalories <= 0}
-                      onClick={handleQuickKcalLogOnly}
+                      onClick={
+                        quickSaveToPantry
+                          ? handleSaveCustomFoodAndLog
+                          : handleQuickKcalLogOnly
+                      }
                     >
                       Log Meal
                     </button>
-                    <button
-                      type="button"
-                      className="cb-action-btn"
-                      disabled={!customName.trim() || customAtwater.effectiveCalories <= 0}
-                      onClick={handleSaveCustomFoodAndLog}
-                    >
-                      Save to Pantry & Log
-                    </button>
+                    {!quickSaveToPantry && (
+                      <button
+                        type="button"
+                        className="cb-action-btn"
+                        disabled={!customName.trim() || customAtwater.effectiveCalories <= 0}
+                        onClick={handleSaveCustomFoodAndLog}
+                      >
+                        Save to Pantry & Log
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -8088,7 +9484,7 @@ export default function CutBulkApp() {
                     ) : (
                       <div className="cb-list">
                         {appState.recipes.map((r) => {
-                          const snap = recipeServingNutrients(r);
+                          const snap = recipeServingNutrients(r, appState.utensils);
                           const isPinnedToday = isRecipePreparedOnDate(r, activeDateKey);
                           return (
                             <div key={r.id} className="cb-list-row" style={{ padding: "6px 0" }}>
@@ -8138,7 +9534,172 @@ export default function CutBulkApp() {
                     )}
                   </div>
 
-                  {/* Sub-Section 2: Pantry Foods */}
+                  {/* Sub-Section 2: Bowls & Containers */}
+                  <div style={{ borderTop: "1px solid var(--border-line)", paddingTop: 10 }}>
+                    <div className="cb-row-between" style={{ marginBottom: 6, flexWrap: "wrap" }}>
+                      <span
+                        style={{
+                          fontSize: "0.83rem",
+                          fontWeight: 700,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 6,
+                        }}
+                      >
+                        <IconBowl size={14} />
+                        <span>Bowls & Containers ({appState.utensils.length})</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="cb-action-btn"
+                        disabled={estimatingBowlPhoto}
+                        onClick={() => bowlPhotoInputRef.current?.click()}
+                      >
+                        <IconCamera size={13} />
+                        <span>{estimatingBowlPhoto ? "Estimating..." : "Bowl Photo"}</span>
+                      </button>
+                    </div>
+
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: 8 }}>
+                      {SETTINGS_BOWL_PRESETS.map((preset) => {
+                        const alreadyAdded = appState.utensils.some(
+                          (u) => u.id === preset.id
+                        );
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            className="cb-tag"
+                            style={{ padding: "4px 8px", fontSize: "0.73rem" }}
+                            data-active={alreadyAdded}
+                            disabled={alreadyAdded}
+                            onClick={() => handleAddSettingsPresetBowl(preset)}
+                          >
+                            {alreadyAdded
+                              ? `✓ ${preset.volumeMl}ml ${preset.name}`
+                              : preset.settingsChipLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "1.35fr 1fr 0.9fr",
+                        gap: 6,
+                        marginBottom: 6,
+                      }}
+                    >
+                      <label className="cb-field-label">
+                        <span>Bowl / Container Name</span>
+                        <input
+                          type="text"
+                          className="cb-input"
+                          placeholder="e.g. Ceramic Bowl"
+                          value={bowlNameInput}
+                          onChange={(e) => setBowlNameInput(e.target.value)}
+                        />
+                      </label>
+                      <label className="cb-field-label">
+                        <span>Type</span>
+                        <select
+                          className="cb-select"
+                          value={bowlTypeInput}
+                          onChange={(e) =>
+                            setBowlTypeInput(
+                              e.target.value as
+                                | "bowl"
+                                | "meal_prep_box"
+                                | "plate"
+                                | "cup"
+                                | "shaker"
+                            )
+                          }
+                        >
+                          {UTENSIL_TYPE_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="cb-field-label">
+                        <span>
+                          Size (ml) · ≈{" "}
+                          {(
+                            Math.max(0, Number.parseFloat(bowlVolumeInput) || 0) /
+                            240
+                          ).toFixed(1)}{" "}
+                          cups
+                        </span>
+                        <input
+                          type="number"
+                          min={30}
+                          max={4000}
+                          className="cb-input"
+                          value={bowlVolumeInput}
+                          onChange={(e) => {
+                            setBowlVolumeInput(e.target.value);
+                            setBowlCalibrationMode("water_measured");
+                          }}
+                        />
+                      </label>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="cb-action-btn"
+                      style={{ width: "100%", marginBottom: 8 }}
+                      disabled={
+                        !bowlNameInput.trim() ||
+                        (Number.parseFloat(bowlVolumeInput) || 0) < 30
+                      }
+                      onClick={handleAddCustomBowl}
+                    >
+                      <IconPlus size={13} />
+                      <span>Add Bowl / Container</span>
+                    </button>
+
+                    {appState.utensils.length === 0 ? (
+                      <div className="cb-muted">
+                        No custom bowls saved yet — tap a preset or add your bowl size in ml.
+                      </div>
+                    ) : (
+                      <div className="cb-list">
+                        {appState.utensils.map((u) => (
+                          <div
+                            key={u.id}
+                            className="cb-list-row"
+                            style={{ padding: "6px 0" }}
+                          >
+                            <div className="cb-row-main">
+                              <div
+                                className="cb-row-title"
+                                style={{ fontSize: "0.81rem" }}
+                              >
+                                {u.name}
+                              </div>
+                              <div className="cb-muted">
+                                {Math.round(u.volumeMl)} ml (
+                                {(u.volumeMl / 240).toFixed(1)} cups)
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className="cb-step-btn"
+                              aria-label={`Delete ${u.name}`}
+                              onClick={() => handleDeleteUtensil(u.id)}
+                            >
+                              <IconTrash size={12} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Sub-Section 3: Pantry Foods */}
                   <div style={{ borderTop: "1px solid var(--border-line)", paddingTop: 10 }}>
                     <div style={{ fontSize: "0.83rem", fontWeight: 700, marginBottom: 6 }}>
                       Pantry Foods ({appState.brands.length})
@@ -8233,17 +9794,6 @@ export default function CutBulkApp() {
                         <IconBarcode size={14} />
                         <span>{lookingUpBarcode ? "..." : "Lookup"}</span>
                       </button>
-                      <input
-                        ref={labelPhotoInputRef}
-                        type="file"
-                        accept="image/*"
-                        style={{ display: "none" }}
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) void handleLabelPhotoSelected(f);
-                          e.target.value = "";
-                        }}
-                      />
                       <button
                         type="button"
                         className="cb-action-btn"

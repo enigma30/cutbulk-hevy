@@ -3,9 +3,12 @@ import {
   buildLifterQuickCombos,
   calculateBrandServing,
   calculateRecipeServing,
+  calculateReferenceServing,
   createCleanAppState,
+  findFoodReferenceById,
   FOOD_REFERENCE_DB,
   getPantryPackBundle,
+  hasUserStockedFoodOrMeal,
   searchFoodReferences,
   solveMacroGapFromPantry,
   validateOrEstimateAtwaterCalories,
@@ -120,5 +123,36 @@ describe("@cutbulk/nutrition-engine", () => {
       const bundle = getPantryPackBundle(packId);
       expect(bundle.recipes.every((r) => r.cookedToday === false)).toBe(true);
     }
+
+    // Custom bowl scaling works for USDA reference items and ticks setup checklist
+    const riceRef = findFoodReferenceById("usda_jasmine_rice_cooked")!;
+    const customBowl = {
+      id: "ut_user_rice_bowl",
+      householdId: "h1",
+      name: "Medium Rice Bowl",
+      utensilType: "bowl" as const,
+      volumeMl: 450,
+      defaultFillPct: 0.85,
+      calibrationMode: "water_measured" as const,
+      visualSummary: "450ml bowl",
+      createdAt: "2027-01-01T00:00:00Z",
+    };
+    const fullBowlRice = calculateReferenceServing({
+      foodRef: riceRef,
+      quantity: 1,
+      unit: "utensil",
+      utensil: customBowl,
+      fillRatio: 1,
+    });
+    const halfBowlRice = calculateReferenceServing({
+      foodRef: riceRef,
+      quantity: 1,
+      unit: "utensil",
+      utensil: customBowl,
+      fillRatio: 0.5,
+    });
+    expect(fullBowlRice.calories).toBeGreaterThan(350);
+    expect(halfBowlRice.calories).toBeCloseTo(fullBowlRice.calories / 2, 0);
+    expect(hasUserStockedFoodOrMeal([], [], "2027-01-01", [customBowl])).toBe(true);
   });
 });

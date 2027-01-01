@@ -27,7 +27,7 @@
 ### 3.1 Guided 3-Step Onboarding (`1 · Goal` → `2 · Training` → `3 · Foods`)
 1. **`1 · Goal`:** `KG` / `LBS` toggle (`Ft` / `In` height in `LBS`), optional **Connect Hevy** card (persisting draft state across OAuth redirects and recalculating preset target weight from imported Hevy bodyweight), 3 presets (`Cut`, `Lean Bulk`, `Maintain`), `Current`, `Goal`, `Months`, `Age`, `Height`, `Sex`, `Daily Activity` (`Desk`, `Light`, `Active`, `Very Active`), and muscle-safe weekly pace summary.
 2. **`2 · Training`:** `Lift Days (M T W T F S S)` + `Session Cap (45m / 60m / 75m)` + live `2×2` preview (`Est. BMR`, `Target Protein`, `Lift Day Target`, `Rest Day Target`) matching `Today` to the exact calorie.
-3. **`3 · Foods`:** Utensil-free starter inventory cards (`Global Staples`, `Mediterranean`, `Plant-Based`, `Empty` — all seeded with `cookedToday: false` so zero fake pins appear on Day 1) -> **`Start Plan`**.
+3. **`3 · Foods`:** Starter inventory cards (`Global Staples`, `Mediterranean`, `Plant-Based`, `Empty` — seeded with `cookedToday: false` so zero fake pins appear on Day 1) + optional 1-tap **My Bowls & Containers** presets (`300ml`, `450ml`, `750ml`, `700ml` or custom `ml`) -> **`Start Plan`**.
 
 ### 3.2 Tab 1 — `Today` & Single `"+ Log"` Sheet
 1. **Hero Energy Card (Self-Reconciling):**
@@ -42,9 +42,9 @@
    - Each meal slot header (`Breakfast`, `Pre-Lift`, `Lunch`, `Post-Lift`, `Dinner`, `Snack`) includes a subtle `+ Add` action; end-of-day **`Logged everything?`** (`✓ Yes` / `Not all`) protects adaptive TDEE from partial logs.
 4. **Sticky `"+ Log"` Primary Action -> Full-Height 4-Tab Logging Sheet:**
    - **`Search`:** Auto-focused live `/api/food-search` (local USDA + USDA FoodData Central + OpenFoodFacts) with **two-line result rows** (Line 1: full food name; Line 2: `source · serving · kcal · P` + `★`) and bottom `Quick Add` fallback.
-   - **`Prepared`:** Saved batch recipes + **`+ New Prepared Meal`** builder with explicit field labels (`Meal Name`, `Cooking Method`, `Servings`, `Ingredient Search`, `Qty`, `Unit`), inline `−` / `+` ingredient gram steppers, live per-serving preview, and clear disabled-button guidance.
-   - **`Photo / Scan`:** Meal photo vision (`/api/analyze-meal` + `$0` offline smart fallback), plus camera barcode scanning (`expo-camera` on iOS/Android) and smart multi-item text description.
-   - **`Quick kcal`:** Labeled manual macro entry with Atwater `4P + 4C + 9F` auto-calorie estimation.
+   - **`Prepared`:** Saved batch recipes + **`+ New Prepared Meal`** builder with **Upload Prep Photo / Paste Recipe Text** auto-fill (`/api/parse-prep` + `$0` `parseFoodPrepTextOffline`), optional saved Bowl/Container yield link, explicit field labels, inline `−` / `+` ingredient gram steppers, and live per-serving preview.
+   - **`Photo / Scan`:** Meal photo vision (`/api/analyze-meal` with non-linear tapered-bowl geometry & reference bowl/recipe grounding + `$0` offline smart fallback), camera barcode scanning (`expo-camera` on iOS/Android), and Draft Review custom bowl fill pills (`½ · ¾ · Full · 1.5×`).
+   - **`Quick kcal`:** **`📷 Label Photo` OCR** (`/api/parse-label` on Web & Mobile) + `"Save to Pantry"` toggle + labeled manual macro entry with Atwater `4P + 4C + 9F` auto-calorie estimation.
 5. **Activity & Burn Sheet:**
    - Dedicated sheet with `Cancel`, Compendium net-MET / speed-aware distance burn, inline kcal override (`✎`), duplicate Hevy-cardio warning, and bottom toast with **5-second `Undo`** on deletes.
 
@@ -57,6 +57,7 @@
 ### 3.4 Tab 3 — `Progress`
 - **Calibration Honesty:** Shows **`Calibrating · Day N/7`** until `>= 3` weigh-ins span `>= 7` days (never premature `"On pace"` on Day 1).
 - **Weight Trend vs. Plan Chart:** Clean left y-axis labels, dashed planned trajectory vs. solid 7-day EWMA trend, weekly rate comparison (`Actual −0.40 kg/wk vs −0.38 planned`), and plain **`Check in weight`** inline input (`upsertBodyWeightSafe` to Hevy).
+- **Daily Calorie Balance (Deficit / Excess) Chart (`7d` | `14d`):** Compares logged food intake against total daily burn (`Base BMR/NEAT + Synced Hevy Workout Burn + Extra Cardio`), plotting diverging bars below `0` for **Deficit (`−kcal`)** and above `0` for **Excess (`+kcal`)** against a dashed `Goal` reference line, keeping unlogged days neutral (`—`), and showing a tap-to-inspect day equation (`Intake − Burn (Base + Hevy) = Net`).
 - **7-Day Compliance Strip:** Counts every day with logged food (`✓` on target, `○` partial, `●` over, `–` unlogged) with legend and tap-to-inspect navigation.
 
 ### 3.5 Full-Height `⚙️ Settings` (`Goal` · `Foods` · `Hevy` · `Data`)

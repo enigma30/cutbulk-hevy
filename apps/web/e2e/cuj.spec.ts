@@ -124,4 +124,70 @@ test.describe("CutBulk AI — Automated Browser CUJ Suite (CUJ-01 .. CUJ-12)", (
       expect(overflow).toBe(false);
     }
   });
+
+  test("CUJ-13..15: New user adds custom bowl in onboarding, imports food preparation via Auto-Fill, logs bowl fill fraction, and views Daily Calorie Balance deficit/excess chart", async ({
+    page,
+  }) => {
+    // 1. New user steps to 3 · Foods and picks a 450ml Medium Bowl + custom 520ml Soup Bowl
+    await page.getByRole("button", { name: /3 · Foods/i }).click();
+    await page.getByText("Empty").click();
+    await expect(page.getByText(/My Bowls & Containers/i)).toBeVisible();
+    await page.getByRole("button", { name: /Medium Bowl · 450ml/i }).click();
+    await page.getByRole("button", { name: /\+ Custom Bowl/i }).click();
+    await page.getByPlaceholder(/Bowl name/i).fill("Ceramic Soup Bowl");
+    await page.getByPlaceholder(/ml \(e\.g\./i).fill("520");
+    await page.locator('button:has-text("Add")').last().click();
+    await expect(page.getByText(/Ceramic Soup Bowl · 520ml/i)).toBeVisible();
+
+    await page.getByRole("button", { name: /Start Plan/i }).click();
+    // Adding a custom bowl ticks Setup 2/4 immediately
+    await expect(page.getByText(/Setup 2\/4/i)).toBeVisible();
+
+    // 2. Upload / paste a Food Preparation recipe via Auto-Fill and link it to the 450ml Medium Bowl
+    await page.getByRole("button", { name: /^Log meal$/i }).click();
+    await page.getByRole("tab", { name: /^Prepared$/i }).click();
+    await page.getByRole("button", { name: /New Prepared Meal/i }).click();
+
+    await page
+      .getByPlaceholder(/600g chicken breast/i)
+      .fill(
+        "Air-Fried Chicken Rice Prep: 600g chicken breast, 300g cooked jasmine rice, 1 tbsp olive oil, makes 3 bowls"
+      );
+    await page.getByRole("button", { name: /^Auto-Fill$/i }).click();
+
+    await expect(page.getByLabel(/Meal Name/i)).toHaveValue("Air-Fried Chicken Rice Prep");
+    await expect(page.getByLabel(/Servings/i)).toHaveValue("3");
+    await page.getByLabel(/Serving Container/i).selectOption("ut_user_bowl_450");
+    await page.getByRole("button", { name: /Save & Log 1 Serving/i }).click();
+
+    await expect(page.getByText("Air-Fried Chicken Rice Prep").first()).toBeVisible();
+
+    // 3. Log a food using custom bowl ½ / Full fill-ratio pills in Draft Review
+    await page.getByRole("button", { name: /^Log meal$/i }).click();
+    await page.getByRole("tab", { name: /^Search$/i }).click();
+    await page.getByPlaceholder(/Search/i).first().fill("jasmine rice");
+    await page.locator(".cb-search-row-main").first().click();
+
+    const portionSelect = page.getByLabel(/Portion unit/i).first();
+    await portionSelect.selectOption("utensil:ut_user_bowl_450");
+    await expect(page.getByRole("button", { name: "½" })).toBeVisible();
+    await page.getByRole("button", { name: "½" }).click();
+    await page.getByRole("button", { name: /^Log Meal \(/i }).click();
+
+    // 4. Verify Daily Calorie Balance (Deficit / Excess) chart on Progress
+    await page.getByRole("button", { name: /^Progress$/i }).click();
+    const balanceCard = page.getByTestId("calorie-balance-card");
+    await expect(balanceCard).toBeVisible();
+    await expect(balanceCard.getByText("Daily Calorie Balance")).toBeVisible();
+    await expect(balanceCard.getByText("Avg Intake")).toBeVisible();
+    await expect(balanceCard.getByText("Avg Burned")).toBeVisible();
+    await expect(balanceCard.getByText("Avg Net")).toBeVisible();
+    await expect(
+      balanceCard.getByRole("img", { name: /Daily calorie excess or deficit chart/i })
+    ).toBeVisible();
+
+    // Toggle 14d window cleanly
+    await balanceCard.getByRole("button", { name: "14d" }).click();
+    await expect(balanceCard.getByText(/Intake .* Burn/i)).toBeVisible();
+  });
 });

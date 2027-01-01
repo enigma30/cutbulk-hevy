@@ -15,22 +15,23 @@
 | **Phase 8** | Expo Mobile Companion (`SDK 58`, `API 36`) & Isolated Cloud Run Deploy | `CB-040`..`CB-041` | **LIVE** | `95%` *(Portal URL paste `CB-042` remaining)* |
 | **Phase 9** | Focused 1-CUJ 3-Tab Minimal UX, Guided 3-Step Onboarding, Generic Food API & Prepared Meals | `CB-043`, `CB-049`..`CB-052` | **DONE** | `100%` |
 | **Phase 10** | Correctness & Data-Safety Merge, Reconciling Hero Math, Single `+ Log` Sheet, Mobile Camera & Playwright E2E | `CB-053`..`CB-070` | **DONE** | `100%` |
+| **Phase 11** | Onboarding Custom Bowls, Food-Prep & Label Uploads, Tapered-Bowl Vision & Daily Calorie Deficit/Excess Chart | `CB-046`, `CB-047`, `CB-071`, `CB-072` | **DONE** | `100%` |
 
 ---
 
-## 2. Package & App Health Matrix (`66/66` Vitest Tests + `4/4` Playwright E2E Specs · `9/9` Typechecks Passing)
+## 2. Package & App Health Matrix (`68/68` Vitest Tests + `5/5` Playwright E2E Specs · `9/9` Typechecks Passing)
 
 | Workspace Project | Typecheck | Unit / E2E Tests | Build / Bundle | Isolation / Sanitization |
 |---|---|---|---|---|
 | `@cutbulk/shared` | **PASS** | **PASS** (`6` tests) | Workspace TS | **PASS** (`cb_*`) |
-| `@cutbulk/nutrition-engine` | **PASS** | **PASS** (`5` tests) | Workspace TS | **PASS** (`42` USDA foods) |
+| `@cutbulk/nutrition-engine` | **PASS** | **PASS** (`5` tests · custom bowl scaling) | Workspace TS | **PASS** (`42` USDA foods) |
 | `@cutbulk/habit-engine` | **PASS** | **PASS** (`2` tests) | Workspace TS | **PASS** |
-| `@cutbulk/storage` | **PASS** | **PASS** (`3` tests · `mergeCutBulkStates`) | Workspace TS | **PASS** (`cutbulk_hevy_*`) |
-| `@cutbulk/phase-engine` | **PASS** | **PASS** (`27` tests) | Workspace TS | **PASS** |
+| `@cutbulk/storage` | **PASS** | **PASS** (`3` tests · `mergeCutBulkStates` + `utensils`) | Workspace TS | **PASS** (`cutbulk_hevy_*`) |
+| `@cutbulk/phase-engine` | **PASS** | **PASS** (`27` tests · `computeDailyCalorieBalanceSeries`) | Workspace TS | **PASS** |
 | `@cutbulk/hevy-client` | **PASS** | **PASS** (`12` tests) | Workspace TS | **PASS** (`76` Hevy templates) |
-| `@cutbulk/ai-vision` | **PASS** | **PASS** (`5` tests) | Workspace TS | **PASS** (`USDA FDC + OpenFoodFacts`) |
-| `@cutbulk/web` (`apps/web` PWA) | **PASS** | **PASS** (`6` Vitest + `4/4` Playwright E2E) | **PASS** (`22/22` Next.js 15 routes) | **PASS** |
-| `@cutbulk/mobile` (`apps/mobile` Expo) | **PASS** | `20/20` Expo Doctor + Maestro CUJ flow | **PASS** (`SDK 58.1.5`, `targetSdkVersion 36`, `versionCode 9`) | **PASS** |
+| `@cutbulk/ai-vision` | **PASS** | **PASS** (`6` tests · food-prep & bowl vision) | Workspace TS | **PASS** (`USDA FDC + OpenFoodFacts`) |
+| `@cutbulk/web` (`apps/web` PWA) | **PASS** | **PASS** (`7` Vitest + `5/5` Playwright E2E) | **PASS** (`24/24` Next.js 15 routes) | **PASS** |
+| `@cutbulk/mobile` (`apps/mobile` Expo) | **PASS** | `20/20` Expo Doctor + Maestro CUJ flow | **PASS** (`SDK 58.1.5`, `targetSdkVersion 36`, `versionCode 10`) | **PASS** |
 
 ---
 
@@ -91,3 +92,8 @@
 - Implemented per-record cross-device cloud merge (`packages/storage/src/mergeState.ts` + `deletedRecordIds` tombstones + Mobile `GET /api/state` pull on launch/foreground/OAuth + `15s` debounced push + `429` notice), single reconciling energy equation (`displayBurnKcal = resting + effectiveLift + activity` + unified `estimatePlannedLiftBurnKcal`), honest `Progress` calibration (`Calibrating · Day N/7` + partial days counted in `loggedDays7`), date-expiring `Prepared Today` pins (`cookedToday: false` in starter packs), and `5s Undo` bottom toasts + 2-step `Confirm Reset`.
 - Redesigned `Today` around one reconciling Hero card (`"How this is calculated"` sheet), a 1-line collapsible `Setup X/4` bar, deduplicated `320px`-faded quick-log chips, and one sticky **`+ Log`** button opening a full-height 4-tab Logging Sheet (`Search` · `Prepared` · `Photo / Scan` · `Quick kcal`), plus full-height 4-tab `⚙️ Settings` (`Goal · Foods · Hevy · Data` with JSON & `CB1:` Transfer Code portability).
 - Deduplicated ~850 lines in `apps/mobile` against `@cutbulk/ai-vision` & `@cutbulk/habit-engine` (`6`-slot parity), added `expo-camera` UPC/EAN barcode scanning + `expo-image-picker` meal photo vision (`apps/mobile/src/mobileCameraAndTransfer.tsx`, `versionCode: 9`), added `66/66` Vitest unit/CUJ tests + `4/4` automated Playwright E2E specs (`apps/web/e2e/cuj.spec.ts` in CI), refreshed `FEATURES.md`, `docs/UX_AND_PRODUCT_SPEC.md`, and `docs/ONBOARDING_AND_CUJ_GUIDE.md`, deployed Cloud Run revision `cutbulk-hevy-00014-w65`, and built production Android App Bundle `8e6ccf31-f3c9-46e3-a03d-b45db57fa740` (`cutbulk-hevy-1.0.0-vc9.aab`).
+
+### `2027-01-01` — Session 12: Onboarding Custom Bowls, Food-Prep & Label Uploads, Tapered-Bowl Vision & Daily Calorie Deficit/Excess Chart (`CB-046`, `CB-047`, `CB-071`, `CB-072`)
+- Audited `CalorieTracker` read-only (`0` diff) and ported sanitized tapered-bowl non-linear volume geometry (`h^2`–`h^2.5`) + reference bowl/recipe photo grounding into `@cutbulk/ai-vision`, fixed `mergeCutBulkStates` to merge `utensils` across devices with `deletedRecordIds` tombstones, and extended `calculateReferenceServing` + `calculateGenericInventoryItemServing` for custom bowl `ml`/fill-ratio scaling.
+- Shipped Onboarding Step 3 **`My Bowls & Containers`** presets (`300ml`, `450ml`, `750ml`, `700ml` + custom `ml`), `⚙️ Settings -> Foods -> Bowls & Containers` (`📷 Bowl Photo` `/api/estimate-bowl` + `5s Undo` delete), **`Import Food Prep (Photo or Recipe Text)`** (`/api/parse-prep` + `$0` `parseFoodPrepTextOffline`) with custom bowl yield linking, **`📷 Label Photo` OCR** directly inside `+ Log -> Quick kcal` & Pantry Foods across Web PWA and Native Mobile (`versionCode: 10`), and Draft Review `½ · ¾ · Full · 1.5×` bowl fill pills.
+- Implemented `computeDailyCalorieBalanceSeries` (`7d` | `14d`) and rendered the **`Daily Calorie Balance` (Deficit / Excess)** diverging bar chart on `Progress` across Web PWA and Native Mobile comparing Food Logged Intake against Total Calories Burned (`Base BMR/NEAT + Synced Hevy Workout Burn + Extra Cardio`), verified by `68/68` Vitest tests (`11/11` suites), `5/5` Playwright browser E2E specs, `24/24` Next.js routes, and `20/20` Expo Doctor checks.

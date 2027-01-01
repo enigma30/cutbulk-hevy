@@ -9,6 +9,7 @@ import {
   round2,
   scaleNutrients,
   type FoodReferenceItem,
+  type HouseholdUtensil,
   type MealLogItem,
   type NutrientProfile,
 } from "@cutbulk/shared";
@@ -94,18 +95,34 @@ export function mapFoodRefToInventoryItem(ref: FoodReferenceItem): GenericFoodIn
 export function calculateGenericInventoryItemServing(
   item: GenericFoodInventoryItem,
   quantity: number,
-  unit: MealLogItem["unit"]
+  unit: MealLogItem["unit"],
+  utensil?: HouseholdUtensil,
+  fillRatio = 1
 ): NutrientProfile {
   const safeQty = Math.max(0.05, Number.isFinite(quantity) ? quantity : 1);
   if (item.foodRefId) {
     const localRef = FOOD_REFERENCE_DB.find((f) => f.id === item.foodRefId);
     if (localRef) {
-      return calculateReferenceServing({ foodRef: localRef, quantity: safeQty, unit });
+      return calculateReferenceServing({
+        foodRef: localRef,
+        quantity: safeQty,
+        unit,
+        utensil,
+        fillRatio,
+      });
     }
   }
   let grams = safeQty * item.servingGrams;
   if (unit === "g" || unit === "ml") {
     grams = safeQty;
+  } else if (unit === "utensil" && utensil) {
+    const isPowder =
+      utensil.utensilType === "shaker" ||
+      utensil.utensilType === "scoop" ||
+      (item.servingGrams <= 45 && item.nutrientsPer100g.calories >= 320);
+    grams = isPowder
+      ? safeQty * item.servingGrams
+      : Math.round(utensil.volumeMl * 0.85 * safeQty * fillRatio);
   } else if (unit === "cup") {
     grams = item.defaultUnit === "cup" ? safeQty * item.servingGrams : safeQty * 180;
   } else if (unit === "scoop") {

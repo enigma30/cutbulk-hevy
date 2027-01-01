@@ -5,6 +5,7 @@ import type {
   HevyWorkout,
   HouseholdBrand,
   HouseholdRecipe,
+  HouseholdUtensil,
   MealLog,
   RoutineSnapshotRecord,
   ScaleEntry,
@@ -95,6 +96,7 @@ export interface MergeCutBulkStatesResult {
   addedFromRemoteMeals: number;
   addedFromRemoteRecipes: number;
   addedFromRemoteBrands: number;
+  addedFromRemoteUtensils?: number;
 }
 
 /**
@@ -140,6 +142,13 @@ export function mergeCutBulkStates(
     remote.brands,
     deletedSet,
     (b) => b.updatedAt
+  );
+
+  const utensilsMerged = mergeByIdWithTimestamp<HouseholdUtensil>(
+    local.utensils ?? [],
+    remote.utensils ?? [],
+    deletedSet,
+    (u) => u.createdAt
   );
 
   const extrasMerged = mergeByIdWithTimestamp<ExtraActivityLog>(
@@ -223,7 +232,7 @@ export function mergeCutBulkStates(
       incompleteLogDateKeys,
       favoriteFoodKeys,
       hevyWorkoutBurnOverrides,
-      utensils: [],
+      utensils: utensilsMerged.items,
       recipes: recipesMerged.items,
       brands: brandsMerged.items,
       mealLogs: mealsMerged.items,
@@ -239,5 +248,6 @@ export function mergeCutBulkStates(
     addedFromRemoteMeals: mealsMerged.addedFromRemote,
     addedFromRemoteRecipes: recipesMerged.addedFromRemote,
     addedFromRemoteBrands: brandsMerged.addedFromRemote,
+    addedFromRemoteUtensils: utensilsMerged.addedFromRemote,
   };
 }

@@ -3,6 +3,8 @@ import {
   applyFreeFormCorrectionToDraft,
   analyzeMealOfflineSmart,
   calculateGenericInventoryItemServing,
+  estimateBowlVolumeOfflineFromHint,
+  parseFoodPrepTextOffline,
   searchGenericFoodInventory,
 } from "@cutbulk/ai-vision";
 import { buildQuickFoodShortcuts, updateHabitsFromMeal } from "@cutbulk/habit-engine";
@@ -298,5 +300,156 @@ describe("End-to-End Critical User Journeys (CUJ-01 .. CUJ-12)", () => {
     expect(progress.loggedDays7).toBe(1);
     expect(progress.avgConsumed7Kcal).toBe(204);
     expect(progress.weekStrip[progress.weekStrip.length - 1]?.status).toBe("partial");
+  });
+
+  it("CUJ-13..15: New-user onboarding with custom bowl sizes, food-prep recipe import, and Hevy burn vs food intake daily deficit/excess chart", () => {
+    const todayKey = "2027-01-02";
+    const yesterdayKey = "2027-01-01";
+    const base = createCleanAppState({ todayDateKey: todayKey });
+
+    // 1. User calibrates a custom bowl (500 ml ceramic bowl) during onboarding / Foods setup
+    const bowlDraft = estimateBowlVolumeOfflineFromHint("Deep Ceramic Bowl 500ml");
+    const customBowl = {
+      id: "ut_user_ceramic_500",
+      householdId: base.profile.kitchenId,
+      name: bowlDraft.name,
+      utensilType: bowlDraft.utensilType,
+      volumeMl: bowlDraft.volumeMl,
+      defaultFillPct: 0.85,
+      calibrationMode: "water_measured" as const,
+      visualSummary: bowlDraft.visualSummary,
+      createdAt: `${yesterdayKey}T09:00:00.000Z`,
+    };
+    expect(customBowl.volumeMl).toBe(500);
+    expect(hasUserStockedFoodOrMeal([], [], todayKey, [customBowl])).toBe(true);
+
+    // 2. User imports a custom food preparation batch linked to their 500ml bowl
+    const prepDraft = parseFoodPrepTextOffline(
+      "Grilled Chicken & Rice Prep: 600g chicken breast, 360g cooked jasmine rice, 1 tbsp olive oil, makes 3 bowls"
+    );
+    expect(prepDraft.servings).toBe(3);
+    expect(prepDraft.ingredients.length).toBe(3);
+
+    const prepRecipe = buildCalibratedRecipe({
+      id: "rec_user_chicken_rice_bowls",
+      householdId: base.profile.kitchenId,
+      name: prepDraft.name,
+      category: "bowl",
+      cookingMethod: prepDraft.cookingMethod,
+      yieldType: "volume_ml",
+      yieldAmount: customBowl.volumeMl * prepDraft.servings,
+      yieldUtensilCount: prepDraft.servings,
+      defaultUtensilId: customBowl.id,
+      ingredients: prepDraft.ingredients,
+      cookedToday: true,
+      updatedAt: `${todayKey}T10:00:00.000Z`,
+    });
+
+    const fullBowlNutrients = calculateRecipeServing({
+      recipe: prepRecipe,
+      quantity: 1,
+      unit: "utensil",
+      utensil: customBowl,
+      fillRatio: 1,
+    });
+    const halfBowlNutrients = calculateRecipeServing({
+      recipe: prepRecipe,
+      quantity: 1,
+      unit: "utensil",
+      utensil: customBowl,
+      fillRatio: 0.5,
+    });
+    expect(fullBowlNutrients.calories).toBeGreaterThan(400);
+    expect(halfBowlNutrients.calories).toBeCloseTo(fullBowlNutrients.calories / 2, 0);
+
+    // 3. Track Hevy workout calories burned + food calories intake -> Daily Calorie Deficit / Excess chart
+    const hevyLegWorkout = {
+      id: "wk_hevy_legs_01",
+      title: "Lower Body Squat & RDL",
+      start_time: `${todayKey}T17:00:00.000Z`,
+      end_time: `${todayKey}T18:05:00.000Z`,
+      media: [],
+      exercises: [
+        {
+          title: "Squat (Barbell)",
+          exercise_template_id: "D04AC939",
+          sets: [
+            { type: "normal" as const, weight_kg: 110, reps: 8 },
+            { type: "normal" as const, weight_kg: 110, reps: 8 },
+            { type: "normal" as const, weight_kg: 110, reps: 8 },
+          ],
+        },
+        {
+          title: "Romanian Deadlift (Barbell)",
+          exercise_template_id: "2B4B7310",
+          sets: [
+            { type: "normal" as const, weight_kg: 100, reps: 10 },
+            { type: "normal" as const, weight_kg: 100, reps: 10 },
+          ],
+        },
+      ],
+    };
+
+    const makeTotalMeal = (id: string, dk: string, kcal: number, p: number) => ({
+      id,
+      userId: base.profile.userId,
+      dateKey: dk,
+      loggedAt: `${dk}T18:30:00.000Z`,
+      mealSlot: "dinner" as const,
+      items: [],
+      totalNutrients: {
+        calories: kcal,
+        proteinG: p,
+        carbsG: 180,
+        fatG: 55,
+        fiberG: 25,
+        ironMg: 8,
+        calciumMg: 400,
+        vitaminB12Mcg: 2,
+        vitaminCMg: 40,
+        sodiumMg: 1500,
+        potassiumMg: 2400,
+        saturatedFatG: 12,
+        sugarG: 20,
+      },
+    });
+
+    const stateWithJourney = {
+      ...base,
+      utensils: [customBowl],
+      recipes: [prepRecipe],
+      hevyWorkouts: [hevyLegWorkout],
+      mealLogs: [
+        makeTotalMeal("m_excess", yesterdayKey, 2750, 175), // Rest day excess
+        makeTotalMeal("m_deficit", todayKey, 2050, 175), // Hevy lift day deficit
+      ],
+      phaseConfig: {
+        ...base.phaseConfig,
+        phaseType: "cut" as const,
+        onboardingCompleted: true,
+        startWeightKg: 80,
+        goalWeightKg: 70,
+        targetDurationWeeks: 26,
+        targetWeeklyRatePctBW: -0.48,
+        plannedLiftWeekdays: ["mon" as const, "wed" as const, "fri" as const, "sat" as const],
+        startedAtDateKey: yesterdayKey,
+      },
+    };
+
+    const progress = computeJourneyProgressView({
+      state: stateWithJourney,
+      referenceDateKey: todayKey,
+      templatesById: CURATED_HEVY_TEMPLATES_BY_ID,
+    });
+    const bal7 = progress.calorieBalance7d;
+    expect(bal7.loggedDays).toBe(2);
+    expect(bal7.totalHevyBurnKcal).toBeGreaterThan(200);
+
+    const yesterdayPt = bal7.points.find((p) => p.dateKey === yesterdayKey)!;
+    const todayPt = bal7.points.find((p) => p.dateKey === todayKey)!;
+    expect(yesterdayPt.netDeltaKcal!).toBeGreaterThan(150); // Excess (+)
+    expect(todayPt.hevyBurnKcal).toBeGreaterThan(200);
+    expect(todayPt.netDeltaKcal!).toBe(todayPt.intakeKcal - todayPt.totalBurnedKcal);
+    expect(todayPt.netDeltaKcal!).toBeLessThan(-350); // Deficit (-)
   });
 });

@@ -17,10 +17,10 @@
 | `F-06` | **P0** | Catalog-Grounded Custom & Split Routine Builder (`0` Hallucinated IDs) | `[VERIFIED]` | `@cutbulk/ai-vision`, `/api/hevy/routines/generate` | `read-exercise`, `GET /v1/exercise_templates` |
 | `F-07` | **P0** | Muscle-Retention Set Trimming & `cb_routine_snapshots` 1-Tap Undo | `[VERIFIED]` | `@cutbulk/phase-engine`, `/api/hevy/routines/restore` | `GET /v1/exercise_history/{id}`, `PUT /v1/routines/{id}` |
 | `F-08` | **P0** | Live Generic Food Inventory API (`USDA FDC` + `OpenFoodFacts` + Local USDA) | `[VERIFIED]` | `@cutbulk/ai-vision`, `/api/food-search` | Local 42 USDA items + parallel remote search + LRU cache |
-| `F-09` | **P0** | Utensil-Free Prepared Meals (*"Meals We Prepare"*) & Date-Expiring Pins | `[VERIFIED]` | `@cutbulk/nutrition-engine`, `apps/web`, `apps/mobile` | Batch ingredient snapshots + per-serving deterministic math |
-| `F-10` | **P0** | Multimodal Plate Photo, Barcode Camera, Label OCR & `$0` Smart Parser | `[VERIFIED]` | `@cutbulk/ai-vision`, `/api/analyze-meal`, `/api/lookup-barcode`, `/api/parse-label` | Zero-LLM-math deterministic hydration |
-| `F-11` | **P0** | Per-Record Cross-Device Cloud Merge, 5s Undo & Transfer Code Backup | `[VERIFIED]` | `@cutbulk/storage`, `/api/state` | `cb_users` + `mergeCutBulkStates` + `deletedRecordIds` |
-| `F-12` | **P0** | Honest Progress Calibration, 7-Day Compliance & Dynamic Plan Adjustments | `[VERIFIED]` | `@cutbulk/phase-engine` | `computeJourneyProgressView` |
+| `F-09` | **P0** | Prepared Meals (*"Meals We Prepare"*), Photo/Recipe Upload & Custom Bowls | `[VERIFIED]` | `@cutbulk/nutrition-engine`, `@cutbulk/ai-vision`, `/api/parse-prep`, `/api/estimate-bowl` | Batch ingredient extraction + custom `ml`/cup bowls + date-expiring pins |
+| `F-10` | **P0** | Multimodal Plate Photo, Barcode Camera, Label OCR & `$0` Smart Parser | `[VERIFIED]` | `@cutbulk/ai-vision`, `/api/analyze-meal`, `/api/lookup-barcode`, `/api/parse-label` | Tapered-bowl geometry + reference bowl/recipe grounding + Zero LLM math |
+| `F-11` | **P0** | Per-Record Cross-Device Cloud Merge, 5s Undo & Transfer Code Backup | `[VERIFIED]` | `@cutbulk/storage`, `/api/state` | `cb_users` + `mergeCutBulkStates` (`utensils`, `recipes`, `mealLogs`) + `deletedRecordIds` |
+| `F-12` | **P0** | Daily Calorie Deficit/Excess Chart, Honest Calibration & Dynamic Adjustments | `[VERIFIED]` | `@cutbulk/phase-engine` | `computeDailyCalorieBalanceSeries` (`7d`/`14d`) + `computeJourneyProgressView` |
 | `F-13` | **P0** | 3-Platform Delivery (PWA + Expo iOS/Android `API 36`) & 5-Layer Cost Shield | `[VERIFIED]` | `apps/web`, `apps/mobile`, `viralQuotaShield.ts` | Auth-gated AI, `60/day` write cap, `--max-instances=2` |
 | `F-14` | **P1** | Opt-In `800x800` Workout Telemetry Card & Hevy Terms Compliance | `[VERIFIED]` | `/api/hevy/share-card`, `/privacy`, `/terms`, `/api/hevy/disconnect` | Raw `image/png` `<3` media guard + 1-click `cb_*` purge |
 
@@ -33,8 +33,9 @@
    - `recommendedIntakeKcal = max(muscleSparingFloorKcal, displayBurnKcal + goalDailyDeltaKcal)` so every calorie displayed on `Today` and `Plan` reconciles identically.
 2. **Per-Record Cloud Merge & Write-Budget Protection (`F-11`, `F-13`):**
    - Both Web PWA and Native Mobile pull `GET /api/state` on launch/foreground, merge per record (`mealLogs`, `recipes`, `brands`, `extraActivities`, `scaleEntries`, `hevyWorkouts`, `hevyRoutines`) via `mergeCutBulkStates` respecting `deletedRecordIds` tombstones, and debounce `POST /api/state` by `15,000ms` within the `60 writes/day` Firestore budget.
-3. **Utensil-Free Food Inventory & Date-Scoped Prepared Meals (`F-08`, `F-09`):**
-   - Zero custom utensil/bowl volume calibration in v1; portions use standard `servings`, `piece`, `g`, `cup`, and `scoop`.
-   - Starter packs seed `cookedToday: false`, and `isRecipePreparedOnDate(recipe, activeDateKey)` expires `"Prepared Today"` pins automatically on the next calendar date.
-4. **Honest Progress & Safe Deletes (`F-11`, `F-12`):**
+3. **Food Preparation Uploads, Custom Bowl Sizes & Date-Scoped Prepared Meals (`F-08`, `F-09`, `F-10`):**
+   - Users can log in standard `servings`, `piece`, `g`, `cup`, and `scoop` OR calibrate optional **Custom Bowls & Containers** (`ml` / `cups` presets, water-measured `ml`, or `📷 Bowl Photo` estimation via `/api/estimate-bowl`) with `½ · ¾ · Full · 1.5×` fill pills and non-linear tapered-bowl vision grounding.
+   - Prepared Meals support 1-step photo or recipe-text import (`/api/parse-prep` + `$0` `parseFoodPrepTextOffline`), optional serving-bowl yield linking, `cookedToday: false` starter defaults, and `isRecipePreparedOnDate(recipe, activeDateKey)` auto-expiry on the next calendar date.
+4. **Daily Calorie Excess/Deficit Chart, Honest Progress & Safe Deletes (`F-11`, `F-12`):**
+   - `computeDailyCalorieBalanceSeries` (`7d` / `14d`) compares Food Logged Intake against Total Calories Burned (`Resting BMR/NEAT + Synced Hevy Workout Burn + Extra Cardio`) to plot daily Deficit (`−kcal`) vs. Excess (`+kcal`) bars against the planned goal delta while keeping unlogged days neutral (`netDeltaKcal: null`).
    - Any day with `consumedKcal > 0` counts in `loggedDays7` (marked `partial` until confirmed or `>= 52%` target), `"On pace"` and header `%` wait until `>= 3` weigh-ins span `>= 7` days (`Calibrating · Day N/7`), every item delete offers a 5-second `Undo` toast, and `Reset Local Data` requires explicit two-step confirmation.
