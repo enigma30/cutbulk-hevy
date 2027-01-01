@@ -7553,7 +7553,7 @@ export default function CutBulkApp() {
                   0
                 </text>
 
-                {/* Dashed Planned Goal Delta Line */}
+                {/* Dashed Planned Goal Delta Line (Label anchored left so Today's right column never overlaps it) */}
                 <line
                   x1={balanceChartGeometry.leftX}
                   y1={balanceChartGeometry.goalY}
@@ -7564,14 +7564,14 @@ export default function CutBulkApp() {
                   strokeDasharray="3 3"
                 />
                 <text
-                  x={balanceChartGeometry.rightX}
+                  x={balanceChartGeometry.leftX}
                   y={
                     balanceChartGeometry.goalY < balanceChartGeometry.zeroY
                       ? Math.max(11, balanceChartGeometry.goalY - 3)
-                      : Math.min(125, balanceChartGeometry.goalY + 9)
+                      : Math.min(125, balanceChartGeometry.goalY + 10)
                   }
                   fontSize="8.5"
-                  textAnchor="end"
+                  textAnchor="start"
                   fill="var(--text-muted)"
                 >
                   Goal{" "}

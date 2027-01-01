@@ -599,7 +599,24 @@ function resolveCandidateIngredient(
   }
 
   const hits = searchFoodReferences(cleanName);
-  const ref = hits[0] ?? FOOD_REFERENCE_DB[0];
+  const ref = hits[0];
+  if (!ref) {
+    const genericGrams = resolveIngredientGrams(safeQty, unit);
+    return {
+      id: `ing_prep_${Date.now()}_${idx}`,
+      name: cleanName,
+      quantity: safeQty,
+      unit,
+      grams: genericGrams,
+      nutrientsPer100g: NutrientProfileSchema.parse({
+        calories: 130,
+        proteinG: 7,
+        carbsG: 16,
+        fatG: 4,
+        fiberG: 2,
+      }),
+    };
+  }
   const effectiveUnit: IngredientUnit =
     unit === "g" && safeQty <= 8 && (ref.unitWeightsG.piece || ref.unitWeightsG.medium)
       ? "piece"

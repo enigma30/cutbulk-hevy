@@ -1156,10 +1156,41 @@ export function findFoodReferenceById(id: string): FoodReferenceItem | undefined
 export function searchFoodReferences(query: string): FoodReferenceItem[] {
   const q = query.trim().toLowerCase();
   if (!q) return FOOD_REFERENCE_DB;
-  return FOOD_REFERENCE_DB.filter(
+
+  const exactMatches = FOOD_REFERENCE_DB.filter(
     (item) =>
       item.name.toLowerCase().includes(q) ||
       item.aliases.some((alias) => alias.toLowerCase().includes(q)) ||
       item.code.toLowerCase().includes(q)
   );
+  if (exactMatches.length > 0) return exactMatches;
+
+  const tokens = q
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((tok) => tok.length >= 2 && tok !== "and" && tok !== "with");
+  if (tokens.length === 0) return [];
+
+  const scored: Array<{ item: FoodReferenceItem; score: number }> = [];
+  for (const item of FOOD_REFERENCE_DB) {
+    const haystack = `${item.name} ${item.aliases.join(" ")} ${item.state}`.toLowerCase();
+    let matchedCount = 0;
+    let bonus = 0;
+    for (const tok of tokens) {
+      if (haystack.includes(tok)) {
+        matchedCount += 1;
+        if (item.name.toLowerCase().includes(tok)) bonus += 0.25;
+      }
+    }
+    if (
+      matchedCount === tokens.length ||
+      (tokens.length >= 2 && matchedCount >= tokens.length - 1 && matchedCount >= 2) ||
+      (tokens.length === 1 && matchedCount === 1)
+    ) {
+      scored.push({ item, score: matchedCount + bonus });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.map((s) => s.item);
 }

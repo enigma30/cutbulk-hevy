@@ -239,6 +239,8 @@ describe("@cutbulk/ai-vision", () => {
     expect(prep.servings).toBe(3);
     expect(prep.ingredients.length).toBe(3);
     expect(prep.ingredients[0].grams).toBe(600);
+    expect(prep.ingredients[1].name.toLowerCase()).toContain("rice");
+    expect(prep.ingredients[1].name.toLowerCase()).not.toContain("whey");
 
     const bowlHint = estimateBowlVolumeOfflineFromHint("Deep Ceramic Soup Bowl 520ml");
     expect(bowlHint.utensilType).toBe("bowl");
