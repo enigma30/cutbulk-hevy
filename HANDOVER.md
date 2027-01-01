@@ -2,8 +2,8 @@
 
 > **Last Updated:** `2027-01-01` (Phase 0–6 Complete: Cross-Device Cloud Merge, Reconciling Hero Math, Single `+ Log` Sheet, Mobile Camera/Photo `vc9`, Automated Playwright E2E Suite)
 > **Active Branch:** `main` · **Remote:** `https://github.com/enigma30/cutbulk-hevy` (Public)
-> **Live Cloud Run URL:** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app`
-> **Expo / EAS Project:** `@another-engineer/cutbulk-hevy` (`28fc295c-f32a-43a7-b5bc-63371c450682`, `com.cutbulkai.hevy`, Expo SDK `58.1.5`, `versionCode: 9`, `buildNumber: "9"`, `targetSdkVersion: 36`)
+> **Live Cloud Run URL:** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app` (Revision `cutbulk-hevy-00014-w65`, live-verified)
+> **Expo / EAS Project:** `@another-engineer/cutbulk-hevy` (`28fc295c-f32a-43a7-b5bc-63371c450682`, `com.cutbulkai.hevy`, Expo SDK `58.1.5`, `versionCode: 9`, `buildNumber: "9"`, `targetSdkVersion: 36`, EAS Build `8e6ccf31-f3c9-46e3-a03d-b45db57fa740` -> `apps/mobile/dist-android/cutbulk-hevy-1.0.0-vc9.aab`)
 > **Workspace Path:** `/Users/Javeshg/Documents/Antigravity/HevyFuel`
 
 ---
