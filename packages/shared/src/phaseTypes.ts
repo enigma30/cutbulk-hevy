@@ -78,6 +78,8 @@ export const PhaseConfigSchema = z.object({
   startedAtDateKey: z.string(),
   /** DateKey when user acknowledged "Keep the date" on a dynamic calorie target adjustment */
   dismissedPlanAdjustmentDateKey: z.string().optional(),
+  /** Whether the user dismissed the Day-1 Getting Started setup checklist on Today */
+  setupChecklistDismissed: z.boolean().optional(),
   /** Strictly opt-in (`false` by default) to avoid unexpected Hevy feed image posts */
   optInWorkoutShareCard: z.boolean().default(false),
 });

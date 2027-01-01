@@ -101,6 +101,7 @@ import {
   IconEdit,
   IconFlame,
   IconGear,
+  IconHelp,
   IconMoon,
   IconNutrition,
   IconPlan,
@@ -118,6 +119,27 @@ import {
 type MainTab = "today" | "plan" | "progress";
 type SettingsTab = "goal" | "foods" | "hevy";
 type StarterPantryOption = "empty" | PantryPackId;
+type OnboardingStep = 1 | 2 | 3;
+
+const ONBOARDING_DRAFT_STORAGE_KEY = "cutbulk_hevy_onboarding_draft_v1";
+
+interface OnboardingDraftSnapshot {
+  weightUnit: WeightUnit;
+  goalPreset: PhaseType;
+  goalStartInput: string;
+  goalTargetInput: string;
+  goalMonthsInput: string;
+  goalAgeInput: string;
+  goalHeightInput: string;
+  goalFeetInput: string;
+  goalInchesInput: string;
+  goalSex: BiologicalSex;
+  goalActivity: DailyActivityLevel;
+  goalLiftWeekdays: WeekdayKey[];
+  goalSessionCap: 45 | 60 | 75;
+  starterPantryChoice: StarterPantryOption;
+  onboardingStep: OnboardingStep;
+}
 
 interface EditableExerciseRow {
   templateId: string;
@@ -153,6 +175,16 @@ const MEAL_SLOT_ORDER: ReadonlyArray<{ slot: MealSlot; label: string }> = [
   { slot: "snack", label: "Snack" },
 ];
 
+const DAILY_ACTIVITY_OPTIONS: ReadonlyArray<{
+  value: DailyActivityLevel;
+  shortLabel: string;
+}> = [
+  { value: "sedentary", shortLabel: "Desk" },
+  { value: "lightly_active", shortLabel: "Light" },
+  { value: "moderately_active", shortLabel: "Active" },
+  { value: "very_active", shortLabel: "Very Active" },
+];
+
 const COOKING_METHOD_OPTIONS: ReadonlyArray<{
   value: CookingMethod;
   label: string;
@@ -176,14 +208,31 @@ const INGREDIENT_UNIT_OPTIONS: ReadonlyArray<{
   { value: "scoop", label: "scoop" },
 ];
 
-const STARTER_PANTRY_OPTIONS: ReadonlyArray<{
+const STARTER_PANTRY_CARDS: ReadonlyArray<{
   id: StarterPantryOption;
   label: string;
+  subtitle: string;
 }> = [
-  { id: "empty", label: "Empty" },
-  { id: "global_lifter", label: "Global Staples" },
-  { id: "mediterranean_kitchen", label: "Mediterranean" },
-  { id: "plant_lifter", label: "Plant-Based" },
+  {
+    id: "global_lifter",
+    label: "Global Staples",
+    subtitle: "Chicken & rice prep, sirloin & sweet potato, whey oats, Greek yogurt",
+  },
+  {
+    id: "mediterranean_kitchen",
+    label: "Mediterranean",
+    subtitle: "Chicken shawarma plate, shakshuka & pita, salmon quinoa, hummus",
+  },
+  {
+    id: "plant_lifter",
+    label: "Plant-Based",
+    subtitle: "Crispy tofu & rice, seared tempeh quinoa, lentil stew, plant isolate",
+  },
+  {
+    id: "empty",
+    label: "Empty",
+    subtitle: "0 preloaded foods — search USDA / OpenFoodFacts or add meals as you go",
+  },
 ];
 
 const WEEKDAY_SINGLE_LETTERS: Record<WeekdayKey, string> = {
@@ -233,9 +282,9 @@ const GOAL_PRESETS: readonly GoalPresetOption[] = [
   },
   {
     phase: "lean_bulk",
-    titleKg: "Bulk · Build Lean Muscle",
+    titleKg: "Lean Bulk · Build Muscle",
     subtitleKg: "75 → 80 kg · 5m",
-    titleLbs: "Bulk · Build Lean Muscle",
+    titleLbs: "Lean Bulk · Build Muscle",
     subtitleLbs: "165 → 176 lbs · 5m",
     startKg: 75,
     goalKg: 80,
@@ -278,6 +327,12 @@ function parseInputToKg(raw: string, unit: WeightUnit, fallbackKg: number): numb
   const num = Number.parseFloat(raw);
   if (!Number.isFinite(num) || num <= 20) return fallbackKg;
   return unit === "lbs" ? lbsToKg(num) : round2(num);
+}
+
+function presetGoalKgFromStart(startKg: number, preset: PhaseType): number {
+  if (preset === "cut") return Math.max(45, round1(startKg - 10));
+  if (preset === "lean_bulk") return round1(startKg + 5);
+  return round1(startKg);
 }
 
 function formatWeeklyRate(weeklyDeltaKg: number, unit: WeightUnit): string {
@@ -455,9 +510,10 @@ function rescaleMealItem(
   }
 
   const prevGramsEq =
-    item.unit === "g" ? Math.max(1, item.confirmedQty) : Math.max(0.25, item.confirmedQty) * 100;
-  const nextGramsEq =
-    rawUnit === "g" ? safeQty : safeQty * 100;
+    item.unit === "g"
+      ? Math.max(1, item.confirmedQty)
+      : Math.max(0.25, item.confirmedQty) * 100;
+  const nextGramsEq = rawUnit === "g" ? safeQty : safeQty * 100;
   const factor = prevGramsEq > 0 ? nextGramsEq / prevGramsEq : 1;
 
   return {
@@ -570,10 +626,15 @@ export default function CutBulkApp() {
   const [savingRoutine, setSavingRoutine] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Onboarding & Settings modal state
+  // Onboarding, Quick Guide & Settings modal state
+  const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>(1);
   const [showOnboardingModal, setShowOnboardingModal] = useState(false);
+  const [showGuideModal, setShowGuideModal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("goal");
+
+  // Progress inline check-in toggle
+  const [showInlineProgressCheckIn, setShowInlineProgressCheckIn] = useState(false);
 
   // Goal / Onboarding & Weight Check-In form fields
   const [checkInWeightInput, setCheckInWeightInput] = useState("80");
@@ -633,9 +694,13 @@ export default function CutBulkApp() {
   );
   const [searchingIngApi, setSearchingIngApi] = useState(false);
 
-  // Pantry Foods & Barcode Lookup inputs (Today & Settings > Foods)
+  // Pantry Foods, Live Pantry Stock Search, Barcode & Label Photo OCR inputs
+  const [pantrySearchQuery, setPantrySearchQuery] = useState("");
+  const [pantryApiResults, setPantryApiResults] = useState<GenericFoodInventoryItem[]>([]);
+  const [searchingPantryApi, setSearchingPantryApi] = useState(false);
   const [barcodeInput, setBarcodeInput] = useState("");
   const [lookingUpBarcode, setLookingUpBarcode] = useState(false);
+  const [parsingLabelPhoto, setParsingLabelPhoto] = useState(false);
   const [customBarcode, setCustomBarcode] = useState<string | undefined>(undefined);
   const [customName, setCustomName] = useState("");
   const [customServingG, setCustomServingG] = useState("100");
@@ -677,10 +742,16 @@ export default function CutBulkApp() {
 
   const cloudSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const labelPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const inventoryItemsByIdRef = useRef<Record<string, GenericFoodInventoryItem>>({});
+  const goalPresetRef = useRef<PhaseType>("cut");
   const hevyConnectedRef = useRef(false);
   const hevySyncingRef = useRef(false);
   const lastSyncMsRef = useRef(0);
+
+  useEffect(() => {
+    goalPresetRef.current = goalPreset;
+  }, [goalPreset]);
 
   useEffect(() => {
     hevyConnectedRef.current = hevyConnected;
@@ -706,6 +777,93 @@ export default function CutBulkApp() {
     }
   }
 
+  function persistOnboardingDraftNow() {
+    if (typeof window === "undefined") return;
+    try {
+      const snap: OnboardingDraftSnapshot = {
+        weightUnit: appState.profile.weightUnit,
+        goalPreset,
+        goalStartInput,
+        goalTargetInput,
+        goalMonthsInput,
+        goalAgeInput,
+        goalHeightInput,
+        goalFeetInput,
+        goalInchesInput,
+        goalSex,
+        goalActivity,
+        goalLiftWeekdays,
+        goalSessionCap,
+        starterPantryChoice,
+        onboardingStep,
+      };
+      window.localStorage.setItem(
+        ONBOARDING_DRAFT_STORAGE_KEY,
+        JSON.stringify(snap)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  function clearOnboardingDraftStorage() {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.removeItem(ONBOARDING_DRAFT_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+  }
+
+  function restoreOnboardingDraftIfPresent(targetUnit: WeightUnit): boolean {
+    if (typeof window === "undefined") return false;
+    try {
+      const raw = window.localStorage.getItem(ONBOARDING_DRAFT_STORAGE_KEY);
+      if (!raw) return false;
+      const draft = JSON.parse(raw) as Partial<OnboardingDraftSnapshot>;
+      if (!draft || typeof draft !== "object" || !draft.goalPreset) return false;
+
+      const draftUnit: WeightUnit = draft.weightUnit === "lbs" ? "lbs" : "kg";
+      const startKg = parseInputToKg(draft.goalStartInput ?? "80", draftUnit, 80);
+      const targetKg = parseInputToKg(draft.goalTargetInput ?? "70", draftUnit, 70);
+
+      setGoalPreset(draft.goalPreset);
+      goalPresetRef.current = draft.goalPreset;
+      setGoalStartInput(String(displayWeightNumber(startKg, targetUnit)));
+      setGoalTargetInput(String(displayWeightNumber(targetKg, targetUnit)));
+      if (draft.goalMonthsInput) setGoalMonthsInput(draft.goalMonthsInput);
+      if (draft.goalAgeInput) setGoalAgeInput(draft.goalAgeInput);
+      if (draft.goalHeightInput) setGoalHeightInput(draft.goalHeightInput);
+      if (draft.goalFeetInput) setGoalFeetInput(draft.goalFeetInput);
+      if (draft.goalInchesInput) setGoalInchesInput(draft.goalInchesInput);
+      if (draft.goalSex) setGoalSex(draft.goalSex);
+      if (draft.goalActivity) setGoalActivity(draft.goalActivity);
+      if (Array.isArray(draft.goalLiftWeekdays) && draft.goalLiftWeekdays.length > 0) {
+        setGoalLiftWeekdays(draft.goalLiftWeekdays);
+      }
+      if (
+        draft.goalSessionCap === 45 ||
+        draft.goalSessionCap === 60 ||
+        draft.goalSessionCap === 75
+      ) {
+        setGoalSessionCap(draft.goalSessionCap);
+      }
+      if (draft.starterPantryChoice) {
+        setStarterPantryChoice(draft.starterPantryChoice);
+      }
+      if (
+        draft.onboardingStep === 1 ||
+        draft.onboardingStep === 2 ||
+        draft.onboardingStep === 3
+      ) {
+        setOnboardingStep(draft.onboardingStep);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function syncGoalFormFromState(s: CutBulkAppState, currentWeightHintKg?: number) {
     const u = s.profile.weightUnit;
     const startKg = s.phaseConfig.startWeightKg ?? s.profile.baselineWeightKg ?? 80;
@@ -716,11 +874,7 @@ export default function CutBulkApp() {
     const curKg = currentWeightHintKg ?? latestScaleKg ?? startKg;
     const targetKg =
       s.phaseConfig.goalWeightKg ??
-      (s.phaseConfig.phaseType === "cut"
-        ? Math.max(45, startKg - 10)
-        : s.phaseConfig.phaseType === "lean_bulk"
-          ? startKg + 5
-          : startKg);
+      presetGoalKgFromStart(startKg, s.phaseConfig.phaseType);
     const weeks = s.phaseConfig.targetDurationWeeks ?? 26;
     const months = Math.max(1, Math.round(weeks / 4.33));
     const hCm = s.profile.heightCm || 176;
@@ -728,6 +882,7 @@ export default function CutBulkApp() {
 
     setCheckInWeightInput(String(displayWeightNumber(curKg, u)));
     setGoalPreset(s.phaseConfig.phaseType);
+    goalPresetRef.current = s.phaseConfig.phaseType;
     setGoalStartInput(String(displayWeightNumber(startKg, u)));
     setGoalTargetInput(String(displayWeightNumber(targetKg, u)));
     setGoalMonthsInput(String(months));
@@ -749,6 +904,34 @@ export default function CutBulkApp() {
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
+
+  // Continuously save onboarding draft to localStorage while user is onboarding
+  useEffect(() => {
+    if (!hydrated) return;
+    if (!appState.phaseConfig.onboardingCompleted || showOnboardingModal) {
+      persistOnboardingDraftNow();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    hydrated,
+    appState.phaseConfig.onboardingCompleted,
+    appState.profile.weightUnit,
+    showOnboardingModal,
+    goalPreset,
+    goalStartInput,
+    goalTargetInput,
+    goalMonthsInput,
+    goalAgeInput,
+    goalHeightInput,
+    goalFeetInput,
+    goalInchesInput,
+    goalSex,
+    goalActivity,
+    goalLiftWeekdays,
+    goalSessionCap,
+    starterPantryChoice,
+    onboardingStep,
+  ]);
 
   useEffect(() => {
     setMounted(true);
@@ -791,6 +974,9 @@ export default function CutBulkApp() {
       if (!cancelled) {
         setAppState(cleanLocal);
         syncGoalFormFromState(cleanLocal);
+        if (!cleanLocal.phaseConfig.onboardingCompleted) {
+          restoreOnboardingDraftIfPresent(cleanLocal.profile.weightUnit);
+        }
         setSelectedPlanWeekday(getWeekdayKeyFromDateKey(nowKey));
         if (cleanLocal.lastHevySyncAt) {
           lastSyncMsRef.current = Date.parse(cleanLocal.lastHevySyncAt) || 0;
@@ -830,6 +1016,9 @@ export default function CutBulkApp() {
         };
         setAppState(merged);
         syncGoalFormFromState(merged);
+        if (!merged.phaseConfig.onboardingCompleted) {
+          restoreOnboardingDraftIfPresent(merged.profile.weightUnit);
+        }
         if (merged.lastHevySyncAt) {
           lastSyncMsRef.current = Date.parse(merged.lastHevySyncAt) || 0;
         }
@@ -931,9 +1120,10 @@ export default function CutBulkApp() {
     };
   }, [foodComposerMode, foodQuery]);
 
-  // Debounced Live Generic Food API Search (/api/food-search) for Prepared Meal Builder ingredients
+  // Debounced Live Generic Food API Search for Prepared Meal Builder ingredients
   const isPrepBuilderOpen =
-    foodComposerMode === "prepared" || (showSettings && settingsTab === "foods" && showSettingsPrepForm);
+    foodComposerMode === "prepared" ||
+    (showSettings && settingsTab === "foods" && showSettingsPrepForm);
 
   useEffect(() => {
     if (!isPrepBuilderOpen) return;
@@ -987,6 +1177,57 @@ export default function CutBulkApp() {
       controller.abort();
     };
   }, [isPrepBuilderOpen, ingQuery]);
+
+  // Debounced Live Generic Food API Search inside ⚙️ Settings -> Foods -> Pantry Foods (+ Stock)
+  useEffect(() => {
+    if (!showSettings || settingsTab !== "foods") return;
+    const q = pantrySearchQuery.trim();
+    if (q.length < 2) {
+      setPantryApiResults([]);
+      setSearchingPantryApi(false);
+      return;
+    }
+
+    const localInstant = FOOD_REFERENCE_DB.filter(
+      (f) =>
+        f.name.toLowerCase().includes(q.toLowerCase()) ||
+        f.aliases.some((a) => a.toLowerCase().includes(q.toLowerCase()))
+    )
+      .slice(0, 6)
+      .map(mapFoodRefToInventoryItem);
+    setPantryApiResults(localInstant);
+    setSearchingPantryApi(true);
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/food-search?q=${encodeURIComponent(q)}&limit=10`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          ok?: boolean;
+          items?: GenericFoodInventoryItem[];
+        };
+        if (json.ok && Array.isArray(json.items)) {
+          cacheInventoryItems(json.items);
+          setPantryApiResults(json.items);
+        }
+      } catch {
+        // Keep instant local matches
+      } finally {
+        if (!controller.signal.aborted) {
+          setSearchingPantryApi(false);
+        }
+      }
+    }, 280);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [showSettings, settingsTab, pantrySearchQuery]);
 
   function commitState(updater: (prev: CutBulkAppState) => CutBulkAppState) {
     setAppState((prev) => {
@@ -1074,10 +1315,17 @@ export default function CutBulkApp() {
         lastHevySyncAt: syncedIso,
       };
       setAppState(next);
+
+      // Preset-Safe Weight Import during onboarding: update BOTH Current AND Goal weight
+      // for the active preset so a lighter user's Cut preset never flips into a Bulk!
       if (!next.phaseConfig.onboardingCompleted && latestHevyKg) {
         const u = next.profile.weightUnit;
+        const activePreset = goalPresetRef.current;
+        const nextGoalKg = presetGoalKgFromStart(latestHevyKg, activePreset);
         setGoalStartInput(String(displayWeightNumber(latestHevyKg, u)));
+        setGoalTargetInput(String(displayWeightNumber(nextGoalKg, u)));
       }
+
       await localStore.saveState(next);
       if (!opts?.silent) showNotice("Synced with Hevy");
     } catch {
@@ -1363,22 +1611,13 @@ export default function CutBulkApp() {
     });
   }
 
-  function handleToggleFavoriteApiItem(item: GenericFoodInventoryItem) {
-    if (item.foodRefId) {
-      handleToggleFavoriteFood("reference", item.foodRefId);
-      return;
-    }
+  function handleStockApiItemInPantry(
+    item: GenericFoodInventoryItem,
+    alsoStar = false
+  ) {
     const savedBrandId = toOnlineBrandId(item.id);
     const favKey = `brand:${savedBrandId}`;
     commitState((prev) => {
-      const curFavs = prev.favoriteFoodKeys ?? [];
-      const isFav = curFavs.includes(favKey);
-      if (isFav) {
-        return {
-          ...prev,
-          favoriteFoodKeys: curFavs.filter((k) => k !== favKey),
-        };
-      }
       const brandExists = prev.brands.some((b) => b.id === savedBrandId);
       const nextBrand: HouseholdBrand = {
         id: savedBrandId,
@@ -1392,12 +1631,35 @@ export default function CutBulkApp() {
         nutrientsPer100g: item.nutrientsPer100g,
         updatedAt: new Date().toISOString(),
       };
+      const curFavs = prev.favoriteFoodKeys ?? [];
+      const nextFavs =
+        alsoStar && !curFavs.includes(favKey) ? [favKey, ...curFavs] : curFavs;
       return {
         ...prev,
         brands: brandExists ? prev.brands : [nextBrand, ...prev.brands],
-        favoriteFoodKeys: [favKey, ...curFavs],
+        favoriteFoodKeys: nextFavs,
       };
     });
+    if (!alsoStar) {
+      showNotice(`Stocked ${item.name}`);
+    }
+  }
+
+  function handleToggleFavoriteApiItem(item: GenericFoodInventoryItem) {
+    if (item.foodRefId) {
+      handleToggleFavoriteFood("reference", item.foodRefId);
+      return;
+    }
+    const savedBrandId = toOnlineBrandId(item.id);
+    const favKey = `brand:${savedBrandId}`;
+    if (favoriteSet.has(favKey)) {
+      commitState((prev) => ({
+        ...prev,
+        favoriteFoodKeys: (prev.favoriteFoodKeys ?? []).filter((k) => k !== favKey),
+      }));
+      return;
+    }
+    handleStockApiItemInPantry(item, true);
   }
 
   function handleQuickLogRecipeOneTap(recipe: HouseholdRecipe) {
@@ -1588,6 +1850,9 @@ export default function CutBulkApp() {
       goalWeightKg: goalKg,
       targetDurationWeeks,
     });
+    const rawWeeklyPct =
+      (((goalKg - startKg) / targetDurationWeeks) / Math.max(35, startKg)) * 100;
+    const wasRateCapped = Math.abs(rawWeeklyPct - rate.targetWeeklyRatePctBW) > 0.06;
 
     const previewState: CutBulkAppState = {
       ...appState,
@@ -1655,6 +1920,7 @@ export default function CutBulkApp() {
       heightCm,
       safeWeekdays,
       rate,
+      wasRateCapped,
       bmrKcal: Math.round(liftLedger.bmrKcal),
       liftDayKcal: Math.round(liftLedger.recommendedIntakeKcal),
       restDayKcal,
@@ -1707,14 +1973,10 @@ export default function CutBulkApp() {
         ? appState.scaleEntries[appState.scaleEntries.length - 1].weightKg
         : undefined;
     const startKg = latestHevyKg ?? preset.startKg;
-    const goalKg =
-      preset.phase === "cut"
-        ? Math.max(45, round1(startKg - 10))
-        : preset.phase === "lean_bulk"
-          ? round1(startKg + 5)
-          : round1(startKg);
+    const goalKg = presetGoalKgFromStart(startKg, preset.phase);
 
     setGoalPreset(preset.phase);
+    goalPresetRef.current = preset.phase;
     setGoalStartInput(String(displayWeightNumber(startKg, unit)));
     setGoalTargetInput(String(displayWeightNumber(goalKg, unit)));
     setGoalMonthsInput(String(preset.months));
@@ -1765,11 +2027,11 @@ export default function CutBulkApp() {
 
       if (applyStarterPantry) {
         if (starterPantryChoice === "empty") {
-          const userCustomBrands = prev.brands.filter((b) =>
-            b.id.startsWith("custom_") || b.id.startsWith("brand_")
+          const userCustomBrands = prev.brands.filter(
+            (b) => b.id.startsWith("custom_") || b.id.startsWith("brand_")
           );
           const userCustomRecipes = prev.recipes.filter(
-            (r) => !r.id.startsWith("rec_") || prev.phaseConfig.onboardingCompleted
+            (r) => !r.id.startsWith("rec_") || r.id.startsWith("rec_user_")
           );
           nextBrands = prev.phaseConfig.onboardingCompleted ? userCustomBrands : [];
           nextRecipes = prev.phaseConfig.onboardingCompleted ? userCustomRecipes : [];
@@ -1827,10 +2089,12 @@ export default function CutBulkApp() {
         },
       };
     });
+    clearOnboardingDraftStorage();
     setEditedPlanByWeekday({});
+    setOnboardingStep(1);
     setShowOnboardingModal(false);
     setShowSettings(false);
-    showNotice("Goal plan updated");
+    showNotice("Goal plan active");
   }
 
   async function handleCheckInWeight() {
@@ -2198,7 +2462,7 @@ export default function CutBulkApp() {
   }
 
   // =========================================================================
-  // PREPARED MEAL BUILDER ("Meals We Prepare" — Zero Utensils, Servings Made)
+  // PREPARED MEAL BUILDER ("Meals We Prepare" — Ingredient Steppers)
   // =========================================================================
   function resetPreparedMealBuilder() {
     setEditingRecipeId(null);
@@ -2224,6 +2488,26 @@ export default function CutBulkApp() {
     setPrepCookedToday(recipe.cookedToday);
     setPrepIngredients(recipe.ingredients);
     setIngQuery("");
+  }
+
+  function handleStepPrepIngredient(idx: number, direction: -1 | 1) {
+    setPrepIngredients((prev) =>
+      prev.map((ing, i) => {
+        if (i !== idx) return ing;
+        const isMass = ing.unit === "g" || ing.unit === "ml";
+        const delta = isMass ? 25 : 0.5;
+        const minQty = isMass ? 10 : 0.25;
+        const nextQty = round2(Math.max(minQty, ing.quantity + direction * delta));
+        const ratio = ing.quantity > 0 ? nextQty / ing.quantity : 1;
+        const nextGrams =
+          ing.unit === "g" ? nextQty : Math.max(1, round2(ing.grams * ratio));
+        return {
+          ...ing,
+          quantity: nextQty,
+          grams: nextGrams,
+        };
+      })
+    );
   }
 
   function handleAddIngredientFromApi(inv: GenericFoodInventoryItem) {
@@ -2428,7 +2712,7 @@ export default function CutBulkApp() {
     });
   }
 
-  // Atwater 4/4/9 validation & Barcode Lookup for Pantry / Custom Foods
+  // Atwater 4/4/9 validation, Barcode Lookup & Label Photo OCR for Pantry Foods
   const customAtwater = useMemo(() => {
     const rawKcal = Number.parseFloat(customKcal);
     return validateOrEstimateAtwaterCalories({
@@ -2438,6 +2722,22 @@ export default function CutBulkApp() {
       fatG: Number.parseFloat(customFat) || 0,
     });
   }, [customKcal, customProtein, customCarbs, customFat]);
+
+  function applyParsedBrandDraftToForm(d: ParsedBrandDraft, fallbackBarcode?: string) {
+    const sg = Math.max(5, round1(d.servingGrams || 100));
+    const mult = sg / 100;
+    const labelName =
+      d.brandName && d.brandName !== "Pantry Brand" && d.brandName !== "Custom Brand"
+        ? `${d.brandName} ${d.productName}`.trim()
+        : d.productName;
+    setCustomBarcode(d.barcode || fallbackBarcode);
+    setCustomName(labelName);
+    setCustomServingG(String(sg));
+    setCustomKcal(String(Math.round(d.nutrientsPer100g.calories * mult)));
+    setCustomProtein(String(round1(d.nutrientsPer100g.proteinG * mult)));
+    setCustomCarbs(String(round1(d.nutrientsPer100g.carbsG * mult)));
+    setCustomFat(String(round1(d.nutrientsPer100g.fatG * mult)));
+  }
 
   async function handleBarcodeLookup() {
     const code = barcodeInput.replace(/[^0-9]/g, "");
@@ -2461,25 +2761,39 @@ export default function CutBulkApp() {
         showNotice(json.error || "Barcode not found");
         return;
       }
-      const d = json.draft;
-      const sg = Math.max(5, round1(d.servingGrams || 100));
-      const mult = sg / 100;
-      const labelName =
-        d.brandName && d.brandName !== "Pantry Brand"
-          ? `${d.brandName} ${d.productName}`.trim()
-          : d.productName;
-      setCustomBarcode(d.barcode || code);
-      setCustomName(labelName);
-      setCustomServingG(String(sg));
-      setCustomKcal(String(Math.round(d.nutrientsPer100g.calories * mult)));
-      setCustomProtein(String(round1(d.nutrientsPer100g.proteinG * mult)));
-      setCustomCarbs(String(round1(d.nutrientsPer100g.carbsG * mult)));
-      setCustomFat(String(round1(d.nutrientsPer100g.fatG * mult)));
+      applyParsedBrandDraftToForm(json.draft, code);
       showNotice("Loaded nutrition from barcode");
     } catch {
       showNotice("Barcode lookup failed");
     } finally {
       setLookingUpBarcode(false);
+    }
+  }
+
+  async function handleLabelPhotoSelected(file: File) {
+    setParsingLabelPhoto(true);
+    try {
+      const compressed = await compressMealImage(file, 760);
+      const res = await fetch("/api/parse-label", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imageBase64: compressed }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        draft?: ParsedBrandDraft;
+      };
+      if (!res.ok || !json.ok || !json.draft) {
+        showNotice(json.error || "Use barcode or manual entry");
+        return;
+      }
+      applyParsedBrandDraftToForm(json.draft);
+      showNotice("Parsed nutrition label");
+    } catch {
+      showNotice("Label scan unavailable — enter macros below");
+    } finally {
+      setParsingLabelPhoto(false);
     }
   }
 
@@ -2796,19 +3110,38 @@ export default function CutBulkApp() {
                     },
                   ]
                 : [];
+              // Preserve existing warmup sets and working-set weight_kg locally
+              const prevWarmups = (prevEx?.sets ?? [])
+                .filter((s) => s.type === "warmup")
+                .map((s, wi) => ({
+                  ...s,
+                  index: wi,
+                  type: "warmup" as const,
+                }));
+              const prevWorking = (prevEx?.sets ?? []).filter(
+                (s) => s.type !== "warmup"
+              );
+              const workingSets = Array.from({ length: row.sets }, (_, si) => {
+                const inheritedWeight =
+                  prevWorking[si]?.weight_kg ??
+                  prevWorking[prevWorking.length - 1]?.weight_kg ??
+                  null;
+                return {
+                  index: prevWarmups.length + si,
+                  type: "normal" as const,
+                  weight_kg: inheritedWeight,
+                  reps: row.repEnd,
+                  rep_range: { start: row.repStart, end: row.repEnd },
+                };
+              });
+
               return {
                 index: idx,
                 title: row.title,
                 exercise_template_id: row.templateId,
                 rest_seconds: row.restSeconds,
                 pinned_notes: [...userNotes, ...cbNotes],
-                sets: Array.from({ length: row.sets }, (_, si) => ({
-                  index: si,
-                  type: "normal" as const,
-                  weight_kg: null,
-                  reps: row.repEnd,
-                  rep_range: { start: row.repStart, end: row.repEnd },
-                })),
+                sets: [...prevWarmups, ...workingSets],
               };
             }),
           };
@@ -2894,75 +3227,76 @@ export default function CutBulkApp() {
     showNotice("Saved local routine draft");
   }
 
-  async function handleSaveRoutineToHevy() {
-    if (activeRoutineExercises.length === 0) return;
-    if (!hevyConnected) {
-      handleSaveLocalDraftRoutine();
-      return;
-    }
+  function buildRoutineConversionPlan(
+    title: string,
+    rows: EditableExerciseRow[],
+    sourceRoutineId: string | undefined,
+    changeReason: string
+  ): RoutineConversionPlan {
+    const estMins =
+      estimateRoutineDurationMinutes(rows) ||
+      appState.phaseConfig.sessionCapMinutes ||
+      60;
+    return {
+      sourceRoutineId,
+      title,
+      targetPhase: phase,
+      estimatedDurationMinutes: estMins,
+      exerciseDiffs: rows.map((e) => ({
+        exerciseTemplateId: e.templateId,
+        exerciseTitle: e.title,
+        primaryMuscle: templatesById[e.templateId]?.primary_muscle_group ?? "other",
+        warmupSetsPreserved: 0,
+        beforeWorkingSets: e.sets,
+        afterWorkingSets: e.sets,
+        beforeRepRange: `${e.repStart}-${e.repEnd}`,
+        afterRepRange: `${e.repStart}-${e.repEnd}`,
+        restSeconds: e.restSeconds,
+        coachingNote: e.note ?? "",
+        changeReason,
+      })),
+      hevyWritePayload: {
+        routine: {
+          title,
+          notes: null,
+          exercises: rows.map((e) => ({
+            exercise_template_id: e.templateId,
+            superset_id: null,
+            rest_seconds: e.restSeconds,
+            pinned_notes: e.note
+              ? [
+                  {
+                    content: e.note.startsWith("[CutBulk AI]")
+                      ? e.note
+                      : `[CutBulk AI] ${e.note}`,
+                  },
+                ]
+              : [],
+            sets: Array.from({ length: e.sets }, () => ({
+              type: "normal" as const,
+              weight_kg: null,
+              reps: e.repEnd,
+              rep_range: { start: e.repStart, end: e.repEnd },
+            })),
+          })),
+        },
+      },
+    };
+  }
 
+  async function applyRoutinePlansToHevy(
+    plans: RoutineConversionPlan[],
+    mode: "create_folder" | "update_in_place",
+    explicitReplaceId?: string
+  ) {
     setSavingRoutine(true);
     try {
-      const estMins = liveEstimatedMinutes || appState.phaseConfig.sessionCapMinutes || 60;
-      const chosenSourceId = hasValidHevySource
-        ? activeSourceHevyId
-        : needsFreeTierReplace && effectiveReplaceId
-          ? effectiveReplaceId
-          : undefined;
-
-      const plan: RoutineConversionPlan = {
-        sourceRoutineId: chosenSourceId,
-        title: activeSessionTitle,
-        targetPhase: phase,
-        estimatedDurationMinutes: estMins,
-        exerciseDiffs: activeRoutineExercises.map((e) => ({
-          exerciseTemplateId: e.templateId,
-          exerciseTitle: e.title,
-          primaryMuscle: templatesById[e.templateId]?.primary_muscle_group ?? "other",
-          warmupSetsPreserved: 0,
-          beforeWorkingSets: e.sets,
-          afterWorkingSets: e.sets,
-          beforeRepRange: `${e.repStart}-${e.repEnd}`,
-          afterRepRange: `${e.repStart}-${e.repEnd}`,
-          restSeconds: e.restSeconds,
-          coachingNote: e.note ?? "",
-          changeReason: activeAdaptationTag,
-        })),
-        hevyWritePayload: {
-          routine: {
-            title: activeSessionTitle,
-            notes: null,
-            exercises: activeRoutineExercises.map((e) => ({
-              exercise_template_id: e.templateId,
-              superset_id: null,
-              rest_seconds: e.restSeconds,
-              pinned_notes: e.note
-                ? [
-                    {
-                      content: e.note.startsWith("[CutBulk AI]")
-                        ? e.note
-                        : `[CutBulk AI] ${e.note}`,
-                    },
-                  ]
-                : [],
-              sets: Array.from({ length: e.sets }, () => ({
-                type: "normal" as const,
-                weight_kg: null,
-                reps: e.repEnd,
-                rep_range: { start: e.repStart, end: e.repEnd },
-              })),
-            })),
-          },
-        },
-      };
-
-      const useInPlace = Boolean(chosenSourceId);
-      const mode = useInPlace ? "update_in_place" : "create_folder";
-      const reason = useInPlace
-        ? phase === "lean_bulk"
-          ? "bulk_conversion"
-          : "cut_conversion"
-        : "ai_new_split";
+      const reason =
+        mode === "update_in_place"
+          ? phase === "lean_bulk"
+            ? "bulk_conversion"
+            : "cut_conversion"
+          : "ai_new_split";
 
       const res = await fetch("/api/hevy/routines/apply", {
         method: "POST",
@@ -2971,10 +3305,8 @@ export default function CutBulkApp() {
           mode,
           folderTitle: `CutBulk · ${phase === "cut" ? "Cut" : phase === "lean_bulk" ? "Bulk" : "Plan"}`,
           reason,
-          ...(needsFreeTierReplace && effectiveReplaceId
-            ? { replaceRoutineId: effectiveReplaceId }
-            : {}),
-          plans: [plan],
+          ...(explicitReplaceId ? { replaceRoutineId: explicitReplaceId } : {}),
+          plans,
         }),
       });
       const json = (await res.json()) as {
@@ -2992,7 +3324,7 @@ export default function CutBulkApp() {
         ) {
           setLimitRoutineOptions(json.existingRoutines);
           setReplaceRoutineId(json.existingRoutines[0].id);
-          showNotice("Select a routine to replace in Hevy");
+          showNotice("Free 4-routine cap — pick routine to replace");
           return;
         }
         showNotice(json.error || "Hevy sync failed");
@@ -3003,12 +3335,12 @@ export default function CutBulkApp() {
         const synced = json.syncedRoutines ?? [];
         let nextRoutines = prev.hevyRoutines;
         if (mode === "update_in_place" && synced.length > 0) {
-          const matchedAny = prev.hevyRoutines.some((r) =>
-            synced.some((sr) => sr.id === r.id)
+          const byId = new Map(synced.map((sr) => [sr.id, sr]));
+          const updatedExisting = prev.hevyRoutines.map((r) => byId.get(r.id) ?? r);
+          const brandNew = synced.filter(
+            (sr) => !prev.hevyRoutines.some((r) => r.id === sr.id)
           );
-          nextRoutines = matchedAny
-            ? prev.hevyRoutines.map((r) => synced.find((sr) => sr.id === r.id) ?? r)
-            : [...synced, ...prev.hevyRoutines];
+          nextRoutines = [...brandNew, ...updatedExisting];
         } else if (synced.length > 0) {
           nextRoutines = [...synced, ...prev.hevyRoutines];
         }
@@ -3025,10 +3357,92 @@ export default function CutBulkApp() {
         setPlanSubMode("hevy");
         setSelectedHevyIdx(0);
       }
-      showNotice("Synced routine to Hevy");
+      showNotice(
+        plans.length > 1
+          ? `Synced ${plans.length} lift days to Hevy`
+          : "Synced routine to Hevy"
+      );
     } finally {
       setSavingRoutine(false);
     }
+  }
+
+  async function handleSaveRoutineToHevy() {
+    if (activeRoutineExercises.length === 0) return;
+    if (!hevyConnected) {
+      handleSaveLocalDraftRoutine();
+      return;
+    }
+
+    const chosenSourceId = hasValidHevySource
+      ? activeSourceHevyId
+      : needsFreeTierReplace && effectiveReplaceId
+        ? effectiveReplaceId
+        : undefined;
+    const plan = buildRoutineConversionPlan(
+      activeSessionTitle,
+      activeRoutineExercises,
+      chosenSourceId,
+      activeAdaptationTag
+    );
+    await applyRoutinePlansToHevy(
+      [plan],
+      chosenSourceId ? "update_in_place" : "create_folder",
+      needsFreeTierReplace && effectiveReplaceId ? effectiveReplaceId : undefined
+    );
+  }
+
+  async function handleSyncAllPlannedLiftDays() {
+    if (!hevyConnected) return;
+    const seenTitles = new Set<string>();
+    const seenSources = new Set<string>();
+    const plans: RoutineConversionPlan[] = [];
+
+    for (const d of weeklyPlanDays) {
+      if (!d.isLiftDay || !d.routine) continue;
+      const rows: EditableExerciseRow[] =
+        editedPlanByWeekday[d.weekdayKey] ??
+        d.routine.exercises.map((e) => ({
+          templateId: e.templateId,
+          title: e.title,
+          sets: e.sets,
+          repStart: e.repStart,
+          repEnd: e.repEnd,
+          restSeconds: e.restSeconds,
+          ...(e.note ? { note: e.note } : {}),
+        }));
+      if (rows.length === 0) continue;
+
+      const normTitle = d.routine.sessionTitle.trim().toLowerCase();
+      if (seenTitles.has(normTitle)) continue;
+
+      const validSrc =
+        d.routine.sourceHevyRoutineId &&
+        !d.routine.sourceHevyRoutineId.startsWith("local_") &&
+        syncedHevyOnlyRoutines.some((r) => r.id === d.routine!.sourceHevyRoutineId)
+          ? d.routine.sourceHevyRoutineId
+          : undefined;
+      if (validSrc && seenSources.has(validSrc)) continue;
+
+      seenTitles.add(normTitle);
+      if (validSrc) seenSources.add(validSrc);
+
+      plans.push(
+        buildRoutineConversionPlan(
+          d.routine.sessionTitle,
+          rows,
+          validSrc,
+          d.routine.adaptationTag
+        )
+      );
+    }
+
+    if (plans.length === 0) return;
+    const allInPlace = plans.every((p) => Boolean(p.sourceRoutineId));
+    await applyRoutinePlansToHevy(
+      plans,
+      allInPlace ? "update_in_place" : "create_folder"
+    );
   }
 
   function handleLogOfflineSessionBurn() {
@@ -3400,17 +3814,37 @@ export default function CutBulkApp() {
                 <div
                   key={ing.id}
                   className="cb-row-between"
-                  style={{ padding: "4px 0", fontSize: "0.78rem" }}
+                  style={{ padding: "5px 0", fontSize: "0.78rem", flexWrap: "wrap" }}
                 >
-                  <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  <span style={{ minWidth: 0, flex: "1 1 130px" }}>
                     {ing.name} · {ing.quantity} {ing.unit} ({Math.round(ing.grams)}g)
                   </span>
-                  <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-                    <span className="cb-muted">{ingKcal} kcal</span>
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: 4, marginLeft: "auto" }}>
+                    <span className="cb-muted" style={{ marginRight: 2 }}>
+                      {ingKcal} kcal
+                    </span>
                     <button
                       type="button"
                       className="cb-step-btn"
-                      style={{ width: 26, height: 26 }}
+                      style={{ width: 28, height: 28 }}
+                      aria-label="Decrease ingredient"
+                      onClick={() => handleStepPrepIngredient(idx, -1)}
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      className="cb-step-btn"
+                      style={{ width: 28, height: 28 }}
+                      aria-label="Increase ingredient"
+                      onClick={() => handleStepPrepIngredient(idx, 1)}
+                    >
+                      +
+                    </button>
+                    <button
+                      type="button"
+                      className="cb-step-btn"
+                      style={{ width: 28, height: 28 }}
                       aria-label="Remove ingredient"
                       onClick={() =>
                         setPrepIngredients((prev) =>
@@ -3493,6 +3927,7 @@ export default function CutBulkApp() {
     );
   }
 
+  // Guided 3-Step Onboarding Wizard (1 · Goal -> 2 · Training -> 3 · Foods)
   function renderGoalOnboardingCard(isModal: boolean) {
     return (
       <section
@@ -3502,9 +3937,9 @@ export default function CutBulkApp() {
         <div className="cb-row-between" style={{ flexWrap: "wrap" }}>
           <div>
             <h2 className="cb-section-title" style={{ fontSize: "1rem" }}>
-              Set Your Goal
+              Setup Your Plan
             </h2>
-            <div className="cb-muted">1 plan for daily fuel & muscle retention</div>
+            <div className="cb-muted">3 quick steps · editable anytime in ⚙️</div>
           </div>
 
           <div style={{ display: "inline-flex", gap: 4 }}>
@@ -3532,219 +3967,363 @@ export default function CutBulkApp() {
           </div>
         </div>
 
-        {/* Bordered Step Card: Connect Hevy — Import weight, workouts & routines */}
-        <div
-          style={{
-            padding: "9px 11px",
-            borderRadius: 9,
-            border: "1px solid var(--border-line)",
-            background: "var(--bg-subtle)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 8,
-          }}
-        >
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: "0.81rem", fontWeight: 700 }}>
-              {hevyConnected
-                ? `Connected @${appState.profile.hevyUsername || "hevy"}`
-                : "Connect Hevy"}
-            </div>
-            <div className="cb-muted">
-              {hevyConnected
-                ? appState.scaleEntries.length > 0
-                  ? `Imported ${displayWeightNumber(appState.scaleEntries[appState.scaleEntries.length - 1].weightKg, unit)} ${unit} & ${appState.hevyRoutines.length} routines`
-                  : "Workouts & routines synced"
-                : "Import weight, workouts & routines"}
-            </div>
-          </div>
-          {hevyConnected ? (
+        {/* Tappable 3-Step Pill Header */}
+        <div className="cb-seg-tabs" role="tablist" aria-label="Onboarding steps">
+          {(
+            [
+              [1, "1 · Goal"],
+              [2, "2 · Training"],
+              [3, "3 · Foods"],
+            ] as const
+          ).map(([st, label]) => (
             <button
+              key={st}
               type="button"
-              className="cb-action-btn"
-              disabled={hevySyncing}
-              onClick={() => void handleHevySync()}
+              className="cb-seg-btn"
+              data-active={onboardingStep === st}
+              onClick={() => setOnboardingStep(st)}
             >
-              <IconSync size={13} />
-              <span>{hevySyncing ? "Syncing..." : "Sync"}</span>
-            </button>
-          ) : (
-            <a href="/api/hevy/oauth/start" className="cb-action-btn" data-hevy="true">
-              Connect Hevy
-            </a>
-          )}
-        </div>
-
-        {/* 3 Quick Goal Presets (Localized for KG vs LBS) */}
-        <div className="cb-preset-list">
-          {GOAL_PRESETS.map((p) => (
-            <button
-              key={p.phase}
-              type="button"
-              className="cb-preset-card"
-              data-active={goalPreset === p.phase}
-              onClick={() => handleApplyGoalPreset(p)}
-            >
-              <span style={{ fontSize: "0.84rem", fontWeight: 600 }}>
-                {unit === "lbs" ? p.titleLbs : p.titleKg}
-              </span>
-              <span className="cb-muted">
-                {unit === "lbs" ? p.subtitleLbs : p.subtitleKg}
-              </span>
+              {label}
             </button>
           ))}
         </div>
 
-        {/* Weight & Timeline Row */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
-          <label className="cb-field-label">
-            <span>Current ({unit})</span>
-            <input
-              type="number"
-              step="0.1"
-              className="cb-input"
-              value={goalStartInput}
-              onChange={(e) => setGoalStartInput(e.target.value)}
-            />
-          </label>
-          <label className="cb-field-label">
-            <span>Goal ({unit})</span>
-            <input
-              type="number"
-              step="0.1"
-              className="cb-input"
-              value={goalTargetInput}
-              onChange={(e) => setGoalTargetInput(e.target.value)}
-            />
-          </label>
-          <label className="cb-field-label">
-            <span>Months</span>
-            <input
-              type="number"
-              min={1}
-              max={24}
-              className="cb-input"
-              value={goalMonthsInput}
-              onChange={(e) => setGoalMonthsInput(e.target.value)}
-            />
-          </label>
-        </div>
-
-        {/* Compact BMR Row (Age, Height cm or Ft/In, Sex) */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: unit === "lbs" ? "0.85fr 1.3fr 0.95fr" : "repeat(3, 1fr)",
-            gap: 8,
-          }}
-        >
-          <label className="cb-field-label">
-            <span>Age</span>
-            <input
-              type="number"
-              min={18}
-              max={100}
-              className="cb-input"
-              value={goalAgeInput}
-              onChange={(e) => setGoalAgeInput(e.target.value)}
-            />
-          </label>
-          {renderHeightField()}
-          <label className="cb-field-label">
-            <span>Sex</span>
-            <select
-              className="cb-select"
-              value={goalSex}
-              onChange={(e) => setGoalSex(e.target.value as BiologicalSex)}
+        {/* STEP 1: GOAL, BMR & DAILY ACTIVITY */}
+        {onboardingStep === 1 && (
+          <>
+            <div
+              style={{
+                padding: "9px 11px",
+                borderRadius: 9,
+                border: "1px solid var(--border-line)",
+                background: "var(--bg-subtle)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 8,
+              }}
             >
-              <option value="male">Male</option>
-              <option value="female">Female</option>
-              <option value="unspecified">Other</option>
-            </select>
-          </label>
-        </div>
-
-        {/* Compact Training Week Row (Weekdays + Session Length) */}
-        <div className="cb-field-label">
-          <div className="cb-row-between">
-            <span>Training Week ({goalLiftWeekdays.length}d/wk)</span>
-            <div style={{ display: "inline-flex", gap: 4 }}>
-              {([45, 60, 75] as const).map((cap) => (
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: "0.81rem", fontWeight: 700 }}>
+                  {hevyConnected
+                    ? `Connected @${appState.profile.hevyUsername || "hevy"}`
+                    : "Connect Hevy (Optional)"}
+                </div>
+                <div className="cb-muted">
+                  {hevyConnected
+                    ? appState.scaleEntries.length > 0
+                      ? `Imported ${displayWeightNumber(appState.scaleEntries[appState.scaleEntries.length - 1].weightKg, unit)} ${unit} & ${appState.hevyRoutines.length} routines`
+                      : "Workouts & routines synced"
+                    : "Import weight, workouts & routines"}
+                </div>
+              </div>
+              {hevyConnected ? (
                 <button
-                  key={cap}
                   type="button"
-                  className="cb-tag"
-                  style={{ padding: "2px 7px", fontSize: "0.7rem" }}
-                  data-active={goalSessionCap === cap}
-                  onClick={() => setGoalSessionCap(cap)}
+                  className="cb-action-btn"
+                  disabled={hevySyncing}
+                  onClick={() => void handleHevySync()}
                 >
-                  {cap}m
+                  <IconSync size={13} />
+                  <span>{hevySyncing ? "Syncing..." : "Sync"}</span>
+                </button>
+              ) : (
+                <a
+                  href="/api/hevy/oauth/start"
+                  className="cb-action-btn"
+                  data-hevy="true"
+                  onClick={persistOnboardingDraftNow}
+                >
+                  Connect Hevy
+                </a>
+              )}
+            </div>
+
+            <div className="cb-preset-list">
+              {GOAL_PRESETS.map((p) => (
+                <button
+                  key={p.phase}
+                  type="button"
+                  className="cb-preset-card"
+                  data-active={goalPreset === p.phase}
+                  onClick={() => handleApplyGoalPreset(p)}
+                >
+                  <span style={{ fontSize: "0.84rem", fontWeight: 600 }}>
+                    {unit === "lbs" ? p.titleLbs : p.titleKg}
+                  </span>
+                  <span className="cb-muted">
+                    {unit === "lbs" ? p.subtitleLbs : p.subtitleKg}
+                  </span>
                 </button>
               ))}
             </div>
-          </div>
-          <div className="cb-weekday-pills">
-            {WEEKDAY_KEYS.map((wk) => (
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
+              <label className="cb-field-label">
+                <span>Current ({unit})</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  className="cb-input"
+                  value={goalStartInput}
+                  onChange={(e) => setGoalStartInput(e.target.value)}
+                />
+              </label>
+              <label className="cb-field-label">
+                <span>Goal ({unit})</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  className="cb-input"
+                  value={goalTargetInput}
+                  onChange={(e) => setGoalTargetInput(e.target.value)}
+                />
+              </label>
+              <label className="cb-field-label">
+                <span>Months</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={24}
+                  className="cb-input"
+                  value={goalMonthsInput}
+                  onChange={(e) => setGoalMonthsInput(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns:
+                  unit === "lbs" ? "0.85fr 1.3fr 0.95fr" : "repeat(3, 1fr)",
+                gap: 8,
+              }}
+            >
+              <label className="cb-field-label">
+                <span>Age</span>
+                <input
+                  type="number"
+                  min={18}
+                  max={100}
+                  className="cb-input"
+                  value={goalAgeInput}
+                  onChange={(e) => setGoalAgeInput(e.target.value)}
+                />
+              </label>
+              {renderHeightField()}
+              <label className="cb-field-label">
+                <span>Sex</span>
+                <select
+                  className="cb-select"
+                  value={goalSex}
+                  onChange={(e) => setGoalSex(e.target.value as BiologicalSex)}
+                >
+                  <option value="male">Male</option>
+                  <option value="female">Female</option>
+                  <option value="unspecified">Other</option>
+                </select>
+              </label>
+            </div>
+
+            {/* Daily Activity Baseline Selector */}
+            <div className="cb-field-label">
+              <span>Daily Activity (Non-Workout)</span>
+              <div className="cb-seg-4">
+                {DAILY_ACTIVITY_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className="cb-seg-btn"
+                    style={{ fontSize: "0.73rem", padding: "6px 4px" }}
+                    data-active={goalActivity === opt.value}
+                    onClick={() => setGoalActivity(opt.value)}
+                  >
+                    {opt.shortLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Pace Safety Summary */}
+            <div
+              style={{
+                padding: "7px 10px",
+                borderRadius: 8,
+                background: "var(--bg-subtle)",
+                border: "1px solid var(--border-line)",
+                fontSize: "0.75rem",
+                fontWeight: 600,
+              }}
+            >
+              Pace: {formatWeeklyRate(onboardingPreview.rate.weeklyDeltaKg, unit)} (
+              {Math.abs(onboardingPreview.rate.targetWeeklyRatePctBW).toFixed(2)}% BW/wk ·{" "}
+              {onboardingPreview.wasRateCapped
+                ? "capped for muscle retention"
+                : "muscle-safe pace"}
+              )
+            </div>
+
+            <button
+              type="button"
+              className="cb-cta-block"
+              onClick={() => setOnboardingStep(2)}
+            >
+              Next: Training →
+            </button>
+          </>
+        )}
+
+        {/* STEP 2: TRAINING SCHEDULE & LIVE FUEL TARGETS */}
+        {onboardingStep === 2 && (
+          <>
+            <div className="cb-field-label">
+              <span>Lift Days ({goalLiftWeekdays.length} days/wk)</span>
+              <div className="cb-weekday-pills">
+                {WEEKDAY_KEYS.map((wk) => (
+                  <button
+                    key={wk}
+                    type="button"
+                    className="cb-weekday-pill"
+                    aria-label={WEEKDAY_SHORT_LABELS[wk]}
+                    data-active={goalLiftWeekdays.includes(wk)}
+                    onClick={() => handleToggleGoalWeekday(wk)}
+                  >
+                    {WEEKDAY_SINGLE_LETTERS[wk]}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="cb-field-label">
+              <span>Session Cap</span>
+              <div className="cb-seg-tabs">
+                {([45, 60, 75] as const).map((cap) => (
+                  <button
+                    key={cap}
+                    type="button"
+                    className="cb-seg-btn"
+                    data-active={goalSessionCap === cap}
+                    onClick={() => setGoalSessionCap(cap)}
+                  >
+                    {cap} min
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Live Calculated Plan Preview Box */}
+            <div
+              style={{
+                padding: "10px 12px",
+                borderRadius: 9,
+                background: "var(--bg-subtle)",
+                border: "1px solid var(--border-line)",
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr",
+                gap: 8,
+              }}
+            >
+              <div>
+                <div className="cb-muted">Est. BMR</div>
+                <div style={{ fontSize: "0.9rem", fontWeight: 700 }}>
+                  {onboardingPreview.bmrKcal.toLocaleString()} kcal
+                </div>
+              </div>
+              <div>
+                <div className="cb-muted">Target Protein</div>
+                <div style={{ fontSize: "0.9rem", fontWeight: 700 }}>
+                  {onboardingPreview.targetProteinG}g / day
+                </div>
+              </div>
+              <div>
+                <div className="cb-muted">Lift Day Target</div>
+                <div style={{ fontSize: "0.9rem", fontWeight: 700 }}>
+                  {onboardingPreview.liftDayKcal.toLocaleString()} kcal
+                </div>
+              </div>
+              <div>
+                <div className="cb-muted">Rest Day Target</div>
+                <div style={{ fontSize: "0.9rem", fontWeight: 700 }}>
+                  {onboardingPreview.restDayKcal.toLocaleString()} kcal
+                </div>
+              </div>
+            </div>
+
+            <div className="cb-muted">
+              {hevyConnected
+                ? `✓ Connected @${appState.profile.hevyUsername || "hevy"} (${appState.hevyRoutines.length} routines synced)`
+                : "Connect Hevy anytime, or build routines in Plan."}
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1.6fr", gap: 8 }}>
               <button
-                key={wk}
                 type="button"
-                className="cb-weekday-pill"
-                aria-label={WEEKDAY_SHORT_LABELS[wk]}
-                data-active={goalLiftWeekdays.includes(wk)}
-                onClick={() => handleToggleGoalWeekday(wk)}
+                className="cb-action-btn"
+                onClick={() => setOnboardingStep(1)}
               >
-                {WEEKDAY_SINGLE_LETTERS[wk]}
+                ← Back
               </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Compact Starter Pantry Row (Zero Custom Utensils) */}
-        <div className="cb-field-label">
-          <span>Starter Pantry</span>
-          <div className="cb-tag-row">
-            {STARTER_PANTRY_OPTIONS.map((opt) => (
               <button
-                key={opt.id}
                 type="button"
-                className="cb-tag"
-                data-active={starterPantryChoice === opt.id}
-                onClick={() => setStarterPantryChoice(opt.id)}
+                className="cb-cta-block"
+                onClick={() => setOnboardingStep(3)}
               >
-                {opt.label}
+                Next: Foods →
               </button>
-            ))}
-          </div>
-        </div>
+            </div>
+          </>
+        )}
 
-        {/* Live Calculated Plan Preview Box */}
-        <div
-          style={{
-            padding: "9px 11px",
-            borderRadius: 8,
-            background: "var(--bg-subtle)",
-            border: "1px solid var(--border-line)",
-            fontSize: "0.76rem",
-            fontWeight: 600,
-            lineHeight: 1.45,
-          }}
-        >
-          Est. BMR: {onboardingPreview.bmrKcal.toLocaleString()} kcal · Lift Day:{" "}
-          {onboardingPreview.liftDayKcal.toLocaleString()} kcal · Rest Day:{" "}
-          {onboardingPreview.restDayKcal.toLocaleString()} kcal · Target Protein:{" "}
-          {onboardingPreview.targetProteinG}g (
-          {formatWeeklyRate(onboardingPreview.rate.weeklyDeltaKg, unit)})
-        </div>
+        {/* STEP 3: STARTER PANTRY & HOW LOGGING WORKS */}
+        {onboardingStep === 3 && (
+          <>
+            <div className="cb-field-label">
+              <span>Starter Pantry & Prepared Meals</span>
+              <div className="cb-preset-list">
+                {STARTER_PANTRY_CARDS.map((card) => (
+                  <button
+                    key={card.id}
+                    type="button"
+                    className="cb-preset-card"
+                    style={{ flexDirection: "column", alignItems: "flex-start", gap: 2 }}
+                    data-active={starterPantryChoice === card.id}
+                    onClick={() => setStarterPantryChoice(card.id)}
+                  >
+                    <span style={{ fontSize: "0.83rem", fontWeight: 700 }}>
+                      {card.label}
+                    </span>
+                    <span className="cb-muted">{card.subtitle}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
 
-        <button
-          type="button"
-          className="cb-cta-block"
-          onClick={() => handleCommitGoalPlan(true)}
-        >
-          Start Plan
-        </button>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+              <span className="cb-badge-rect">USDA & OpenFoodFacts API</span>
+              <span className="cb-badge-rect">Prepared Meals (Servings)</span>
+              <span className="cb-badge-rect">Photo & Quick Text</span>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1.6fr", gap: 8 }}>
+              <button
+                type="button"
+                className="cb-action-btn"
+                onClick={() => setOnboardingStep(2)}
+              >
+                ← Back
+              </button>
+              <button
+                type="button"
+                className="cb-cta-block"
+                onClick={() => handleCommitGoalPlan(true)}
+              >
+                Start Plan
+              </button>
+            </div>
+          </>
+        )}
       </section>
     );
   }
@@ -3819,11 +4398,26 @@ export default function CutBulkApp() {
         ? `+${paceAbsDisp} ${unit}`
         : `−${paceAbsDisp} ${unit}`;
 
+  // Day-1 Getting Started (X/4) Setup Checklist Status
+  const setupGoalDone = Boolean(appState.phaseConfig.onboardingCompleted);
+  const setupPlanDone = hevyConnected || appState.hevyRoutines.length > 0;
+  const setupFoodsDone =
+    appState.recipes.length > 0 || appState.brands.length > 0;
+  const setupFirstMealDone = appState.mealLogs.length > 0;
+  const setupDoneCount = [
+    setupGoalDone,
+    setupPlanDone,
+    setupFoodsDone,
+    setupFirstMealDone,
+  ].filter(Boolean).length;
+  const showSetupChecklist =
+    !appState.phaseConfig.setupChecklistDismissed && setupDoneCount < 4;
+
   return (
     <div className="cb-app">
       {toast && <div className="cb-toast">{toast}</div>}
 
-      {/* Minimal Top Header: [CB] CutBulk + Goal Pill | Single Settings Gear */}
+      {/* Minimal Top Header: [CB] CutBulk + Goal Pill | ? Quick Guide + ⚙️ Settings */}
       <header className="cb-header">
         <div className="cb-brand-group">
           <div className="cb-brand">
@@ -3845,6 +4439,15 @@ export default function CutBulkApp() {
         </div>
 
         <div className="cb-header-actions">
+          <button
+            type="button"
+            className="cb-icon-btn"
+            aria-label="Quick Guide"
+            title="Quick Guide"
+            onClick={() => setShowGuideModal(true)}
+          >
+            <IconHelp size={16} />
+          </button>
           <button
             type="button"
             className="cb-icon-btn"
@@ -3872,7 +4475,7 @@ export default function CutBulkApp() {
       </header>
 
       {/* ===================================================================== */}
-      {/* TAB 1: TODAY (Coach Strip, Plan-Stable Energy, Fast Meals, Activity)  */}
+      {/* TAB 1: TODAY (Coach Strip, Setup Checklist, Energy, Meals, Activity)  */}
       {/* ===================================================================== */}
       {activeTab === "today" && (
         <>
@@ -3911,6 +4514,123 @@ export default function CutBulkApp() {
               )
             )}
           </div>
+
+          {/* Day-1 Getting Started · X/4 Setup Checklist */}
+          {showSetupChecklist && (
+            <section className="cb-card" style={{ padding: "11px 14px" }}>
+              <div className="cb-row-between" style={{ marginBottom: 4 }}>
+                <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>
+                  Getting Started · {setupDoneCount}/4
+                </span>
+                <button
+                  type="button"
+                  className="cb-step-btn"
+                  style={{ width: 26, height: 26 }}
+                  aria-label="Dismiss setup checklist"
+                  onClick={() =>
+                    commitState((prev) => ({
+                      ...prev,
+                      phaseConfig: {
+                        ...prev.phaseConfig,
+                        setupChecklistDismissed: true,
+                      },
+                    }))
+                  }
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div>
+                <div className="cb-checklist-row">
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                    <span style={{ color: setupGoalDone ? "var(--ok-green)" : "var(--text-muted)" }}>
+                      {setupGoalDone ? "✓" : "○"}
+                    </span>
+                    <span>Goal & BMR calibrated</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="cb-action-btn"
+                    style={{ padding: "3px 8px", fontSize: "0.72rem" }}
+                    onClick={() => {
+                      syncGoalFormFromState(appState, ledger.currentWeightKg);
+                      setSettingsTab("goal");
+                      setShowSettings(true);
+                    }}
+                  >
+                    Edit
+                  </button>
+                </div>
+
+                <div className="cb-checklist-row">
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                    <span style={{ color: setupPlanDone ? "var(--ok-green)" : "var(--text-muted)" }}>
+                      {setupPlanDone ? "✓" : "○"}
+                    </span>
+                    <span>Connect Hevy or review Weekly Plan</span>
+                  </span>
+                  <div style={{ display: "inline-flex", gap: 4 }}>
+                    {!hevyConnected && (
+                      <a
+                        href="/api/hevy/oauth/start"
+                        className="cb-action-btn"
+                        data-hevy="true"
+                        style={{ padding: "3px 8px", fontSize: "0.72rem" }}
+                      >
+                        Connect
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      className="cb-action-btn"
+                      style={{ padding: "3px 8px", fontSize: "0.72rem" }}
+                      onClick={() => setActiveTab("plan")}
+                    >
+                      Plan →
+                    </button>
+                  </div>
+                </div>
+
+                <div className="cb-checklist-row">
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                    <span style={{ color: setupFoodsDone ? "var(--ok-green)" : "var(--text-muted)" }}>
+                      {setupFoodsDone ? "✓" : "○"}
+                    </span>
+                    <span>Stock a Prepared Meal or Pantry Food</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="cb-action-btn"
+                    style={{ padding: "3px 8px", fontSize: "0.72rem" }}
+                    onClick={() => {
+                      resetPreparedMealBuilder();
+                      setFoodComposerMode("prepared");
+                    }}
+                  >
+                    + Prepared
+                  </button>
+                </div>
+
+                <div className="cb-checklist-row">
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                    <span style={{ color: setupFirstMealDone ? "var(--ok-green)" : "var(--text-muted)" }}>
+                      {setupFirstMealDone ? "✓" : "○"}
+                    </span>
+                    <span>Log your first meal</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="cb-action-btn"
+                    style={{ padding: "3px 8px", fontSize: "0.72rem" }}
+                    onClick={() => setFoodComposerMode("search")}
+                  >
+                    + Food
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
 
           {/* Energy Balance Card (Stable Planned-Lift Pre-Credit) */}
           <section className="cb-card">
@@ -3958,7 +4678,6 @@ export default function CutBulkApp() {
               </span>
             </div>
 
-            {/* Compact 1-Line Burn Breakdown */}
             <div className="cb-burn-strip">
               <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontWeight: 600 }}>
                 <IconFlame size={13} />
@@ -3970,7 +4689,6 @@ export default function CutBulkApp() {
               </span>
             </div>
 
-            {/* 3 Slim Macro Tiles */}
             <div className="cb-macro-tiles">
               {[
                 {
@@ -4014,7 +4732,7 @@ export default function CutBulkApp() {
             </div>
           </section>
 
-          {/* Meals Card (Prepared Today, Favorites/Recents, Live Generic Food API, Prepared Meal Builder) */}
+          {/* Meals Card */}
           <section className="cb-card">
             <div className="cb-row-between" style={{ flexWrap: "wrap", marginBottom: 8 }}>
               <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
@@ -4093,7 +4811,6 @@ export default function CutBulkApp() {
               </div>
             </div>
 
-            {/* 1-Tap "Prepared Today" Strip */}
             {preparedTodayRecipes.length > 0 && (
               <div className="cb-tag-row" style={{ marginBottom: 8 }}>
                 {preparedTodayRecipes.map((rec) => {
@@ -4119,7 +4836,6 @@ export default function CutBulkApp() {
               </div>
             )}
 
-            {/* 1-Tap Repeat Yesterday & ★ Favorites / Recents Strip */}
             {(yesterdayRepeatMeals.length > 0 || quickShortcuts.length > 0) && (
               <div className="cb-tag-row" style={{ marginBottom: 10 }}>
                 {yesterdayRepeatMeals.length > 0 && (
@@ -4149,7 +4865,6 @@ export default function CutBulkApp() {
               </div>
             )}
 
-            {/* [+ Food] Unified Search: Prepared Meals -> Saved Pantry -> Live Generic Food API */}
             {foodComposerMode === "search" && (
               <div className="cb-subpanel">
                 <div style={{ display: "flex", gap: 6 }}>
@@ -4186,7 +4901,6 @@ export default function CutBulkApp() {
                     gap: 4,
                   }}
                 >
-                  {/* a) Matching Prepared Meals */}
                   {matchedPreparedRecipes.map((rec) => {
                     const snap = recipeServingNutrients(rec);
                     const isFav = favoriteSet.has(`recipe:${rec.id}`);
@@ -4224,7 +4938,6 @@ export default function CutBulkApp() {
                     );
                   })}
 
-                  {/* b) Matching Saved Pantry Foods */}
                   {matchedBrands.map((b) => {
                     const kcal = Math.round(
                       (b.nutrientsPer100g.calories * b.servingGrams) / 100
@@ -4266,7 +4979,6 @@ export default function CutBulkApp() {
                     );
                   })}
 
-                  {/* c) Live Generic Food API Items (USDA + OpenFoodFacts) */}
                   {apiFoodResults.map((inv) => {
                     const favKey = inv.foodRefId
                       ? `reference:${inv.foodRefId}`
@@ -4311,7 +5023,6 @@ export default function CutBulkApp() {
                   })}
                 </div>
 
-                {/* No Search Dead-Ends: Quick Add "${foodQuery}" Inline Fallback */}
                 {foodQuery.trim().length >= 2 && (
                   <div
                     style={{
@@ -4353,10 +5064,8 @@ export default function CutBulkApp() {
               </div>
             )}
 
-            {/* [+ Prepared Meal] Inline Builder */}
             {foodComposerMode === "prepared" && renderPreparedMealBuilder(true)}
 
-            {/* [+ Custom] Quick Custom Pantry Food & Meal Logger */}
             {foodComposerMode === "custom" && (
               <div className="cb-subpanel">
                 <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 6 }}>
@@ -4429,7 +5138,6 @@ export default function CutBulkApp() {
               </div>
             )}
 
-            {/* Meal Draft Composer (Slot + Time, Quick Text Edit, Companion Chips, Standard Units) */}
             {foodComposerMode === "draft" && (
               <div className="cb-subpanel">
                 <div className="cb-row-between" style={{ flexWrap: "wrap" }}>
@@ -4472,7 +5180,6 @@ export default function CutBulkApp() {
                   </button>
                 </div>
 
-                {/* Dish Photo Optional Hint */}
                 {draftPhotoUrl && (
                   <div style={{ display: "flex", gap: 6 }}>
                     <input
@@ -4685,7 +5392,6 @@ export default function CutBulkApp() {
                   })
                 )}
 
-                {/* Companion Suggestions Chips (<= 3) */}
                 {draftCompanionSuggestions.length > 0 && (
                   <div className="cb-tag-row">
                     {draftCompanionSuggestions.map((comp) => (
@@ -4702,7 +5408,6 @@ export default function CutBulkApp() {
                   </div>
                 )}
 
-                {/* Quick Text Edit Row (applyFreeFormCorrectionToDraft) */}
                 {!analyzingPhoto && draftItems.length > 0 && (
                   <div style={{ display: "flex", gap: 6 }}>
                     <input
@@ -4756,7 +5461,6 @@ export default function CutBulkApp() {
               </div>
             )}
 
-            {/* Logged Meals Grouped by Meal Slot + Full Inline Edit */}
             {todayMeals.length === 0 ? (
               <div className="cb-muted" style={{ padding: "2px 0" }}>
                 No meals logged for {dateLabel.toLowerCase()}.
@@ -4855,7 +5559,6 @@ export default function CutBulkApp() {
                                 </div>
                               </div>
 
-                              {/* Inline Meal Editor (Slot + Standard Units & Remove) */}
                               {isEditing && (
                                 <div className="cb-subpanel" style={{ marginTop: 2 }}>
                                   <div className="cb-row-between">
@@ -5018,7 +5721,6 @@ export default function CutBulkApp() {
                   );
                 })}
 
-                {/* End-of-Day "Logged everything?" Completeness Check */}
                 <div
                   className="cb-row-between"
                   style={{
@@ -5052,7 +5754,7 @@ export default function CutBulkApp() {
             )}
           </section>
 
-          {/* Activity Card (Editable Hevy & Activity Burn + Cardio Overlap Flag) */}
+          {/* Activity Card */}
           <section className="cb-card">
             <div className="cb-row-between" style={{ marginBottom: 8 }}>
               <h2 className="cb-section-title">Activity</h2>
@@ -5338,7 +6040,7 @@ export default function CutBulkApp() {
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 2: PLAN (7-Day Weekday Strip, Hevy Routines, + New & Honest CTA)  */}
+      {/* TAB 2: PLAN (7-Day Weekday Strip, Hevy Routines, + New & Multi-Sync)  */}
       {/* ===================================================================== */}
       {activeTab === "plan" && (
         <>
@@ -5708,14 +6410,28 @@ export default function CutBulkApp() {
                 )}
 
                 {hevyConnected ? (
-                  <button
-                    type="button"
-                    className="cb-cta-block"
-                    disabled={savingRoutine || activeRoutineExercises.length === 0}
-                    onClick={() => void handleSaveRoutineToHevy()}
-                  >
-                    {savingRoutine ? "Syncing..." : "Sync Routine to Hevy"}
-                  </button>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+                    <button
+                      type="button"
+                      className="cb-cta-block"
+                      disabled={savingRoutine || activeRoutineExercises.length === 0}
+                      onClick={() => void handleSaveRoutineToHevy()}
+                    >
+                      {savingRoutine ? "Syncing..." : "Sync Routine to Hevy"}
+                    </button>
+                    {planSubMode === "day" && livePlannedWeekdays.length > 1 && (
+                      <button
+                        type="button"
+                        className="cb-action-btn"
+                        style={{ width: "100%" }}
+                        disabled={savingRoutine}
+                        onClick={() => void handleSyncAllPlannedLiftDays()}
+                      >
+                        <IconSync size={13} />
+                        <span>Sync All {livePlannedWeekdays.length} Lift Days</span>
+                      </button>
+                    )}
+                  </div>
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                     <a href="/api/hevy/oauth/start" className="cb-cta-block">
@@ -5758,7 +6474,7 @@ export default function CutBulkApp() {
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 3: PROGRESS (Read-Only "Am I On Track?" Hero)                     */}
+      {/* TAB 3: PROGRESS ("Am I On Track?" Hero + 1-Tap Inline Check-In)       */}
       {/* ===================================================================== */}
       {activeTab === "progress" && (
         <>
@@ -5930,21 +6646,55 @@ export default function CutBulkApp() {
                   )}
                 </svg>
 
-                <div className="cb-row-between" style={{ marginTop: 6 }}>
+                <div className="cb-row-between" style={{ marginTop: 6, flexWrap: "wrap" }}>
                   <span className="cb-muted">— Trend · - - Plan</span>
                   <button
                     type="button"
                     className="cb-action-btn"
                     style={{ padding: "3px 8px", fontSize: "0.72rem" }}
                     onClick={() => {
-                      syncGoalFormFromState(appState, ledger.currentWeightKg);
-                      setSettingsTab("goal");
-                      setShowSettings(true);
+                      setCheckInWeightInput(
+                        String(displayWeightNumber(ledger.currentWeightKg, unit))
+                      );
+                      setShowInlineProgressCheckIn((v) => !v);
                     }}
                   >
-                    Weight syncs from Hevy · Check in
+                    {showInlineProgressCheckIn
+                      ? "Cancel"
+                      : "Weight syncs from Hevy · Check in"}
                   </button>
                 </div>
+
+                {showInlineProgressCheckIn && (
+                  <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+                    <input
+                      type="number"
+                      step="0.1"
+                      className="cb-input"
+                      style={{ flex: 1 }}
+                      aria-label={`Check in weight (${unit})`}
+                      placeholder={`Weight (${unit})`}
+                      value={checkInWeightInput}
+                      onChange={(e) => setCheckInWeightInput(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="cb-action-btn"
+                      onClick={async () => {
+                        await handleCheckInWeight();
+                        setShowInlineProgressCheckIn(false);
+                      }}
+                    >
+                      Save
+                    </button>
+                  </div>
+                )}
+
+                {appState.scaleEntries.length < 2 && (
+                  <div className="cb-muted" style={{ marginTop: 6 }}>
+                    Log weight in Hevy or check in 2–3×/wk to plot your smoothed trend.
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -6050,7 +6800,137 @@ export default function CutBulkApp() {
       )}
 
       {/* ===================================================================== */}
-      {/* RE-OPENABLE GOAL ONBOARDING PRESETS MODAL                             */}
+      {/* HOW CUTBULK WORKS — QUICK GUIDE MODAL (?)                             */}
+      {/* ===================================================================== */}
+      {showGuideModal && (
+        <div
+          className="cb-modal-backdrop"
+          onClick={() => setShowGuideModal(false)}
+        >
+          <div className="cb-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="cb-row-between">
+              <h3 style={{ margin: 0, fontSize: "0.98rem" }}>How CutBulk Works</h3>
+              <button
+                type="button"
+                className="cb-icon-btn"
+                aria-label="Close guide"
+                onClick={() => setShowGuideModal(false)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="cb-list">
+              <div className="cb-list-row">
+                <div className="cb-glyph-box">
+                  <IconFlame size={16} />
+                </div>
+                <div className="cb-row-main">
+                  <div className="cb-row-title">1. Goal & Adaptive Burn</div>
+                  <div className="cb-muted">
+                    Daily kcal & protein adapt to BMR, lift days & cardio.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="cb-action-btn"
+                  onClick={() => {
+                    setShowGuideModal(false);
+                    syncGoalFormFromState(appState, ledger.currentWeightKg);
+                    setSettingsTab("goal");
+                    setShowSettings(true);
+                  }}
+                >
+                  Open
+                </button>
+              </div>
+
+              <div className="cb-list-row">
+                <div className="cb-glyph-box">
+                  <IconNutrition size={16} />
+                </div>
+                <div className="cb-row-main">
+                  <div className="cb-row-title">2. Prepared Meals & Food API</div>
+                  <div className="cb-muted">
+                    Search USDA / OpenFoodFacts, batch-cook servings, or snap a photo.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="cb-action-btn"
+                  onClick={() => {
+                    setShowGuideModal(false);
+                    setActiveTab("today");
+                    setFoodComposerMode("search");
+                  }}
+                >
+                  Open
+                </button>
+              </div>
+
+              <div className="cb-list-row">
+                <div className="cb-glyph-box">
+                  <IconPlan size={16} />
+                </div>
+                <div className="cb-row-main">
+                  <div className="cb-row-title">3. Weekly Plan & Hevy Sync</div>
+                  <div className="cb-muted">
+                    Map lift weekdays and sync muscle-retaining sets to Hevy.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="cb-action-btn"
+                  onClick={() => {
+                    setShowGuideModal(false);
+                    setActiveTab("plan");
+                  }}
+                >
+                  Open
+                </button>
+              </div>
+
+              <div className="cb-list-row">
+                <div className="cb-glyph-box">
+                  <IconTrend size={16} />
+                </div>
+                <div className="cb-row-main">
+                  <div className="cb-row-title">4. Progress & Weigh-Ins</div>
+                  <div className="cb-muted">
+                    Track smoothed weight trend vs. plan and 7-day compliance.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="cb-action-btn"
+                  onClick={() => {
+                    setShowGuideModal(false);
+                    setActiveTab("progress");
+                  }}
+                >
+                  Open
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="cb-cta-block"
+              onClick={() => {
+                setShowGuideModal(false);
+                syncGoalFormFromState(appState, ledger.currentWeightKg);
+                setOnboardingStep(1);
+                setShowOnboardingModal(true);
+              }}
+            >
+              Re-open Setup Wizard
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* RE-OPENABLE 3-STEP GOAL ONBOARDING WIZARD MODAL                       */}
       {/* ===================================================================== */}
       {showOnboardingModal && (
         <div
@@ -6143,20 +7023,33 @@ export default function CutBulkApp() {
                   </div>
                 </div>
 
-                <div className="cb-row-between">
+                <div className="cb-row-between" style={{ flexWrap: "wrap" }}>
                   <span className="cb-muted">
-                    Ongoing weight also syncs automatically from Hevy.
+                    Ongoing weight syncs automatically from Hevy.
                   </span>
-                  <button
-                    type="button"
-                    className="cb-action-btn"
-                    onClick={() => {
-                      setShowSettings(false);
-                      setShowOnboardingModal(true);
-                    }}
-                  >
-                    Presets
-                  </button>
+                  <div style={{ display: "inline-flex", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="cb-action-btn"
+                      onClick={() => {
+                        setShowSettings(false);
+                        setShowGuideModal(true);
+                      }}
+                    >
+                      Quick Guide
+                    </button>
+                    <button
+                      type="button"
+                      className="cb-action-btn"
+                      onClick={() => {
+                        setShowSettings(false);
+                        setOnboardingStep(1);
+                        setShowOnboardingModal(true);
+                      }}
+                    >
+                      Wizard
+                    </button>
+                  </div>
                 </div>
 
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
@@ -6311,7 +7204,7 @@ export default function CutBulkApp() {
               </div>
             )}
 
-            {/* SETTINGS TAB 2: FOODS (Prepared Meals + Pantry Foods & Barcode Lookup) */}
+            {/* SETTINGS TAB 2: FOODS (Prepared Meals + Pantry API Stock / Barcode / Label Photo) */}
             {settingsTab === "foods" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                 {/* Sub-Section 1: Prepared Meals ("Meals We Prepare") */}
@@ -6341,11 +7234,9 @@ export default function CutBulkApp() {
                   {showSettingsPrepForm && renderPreparedMealBuilder(false)}
 
                   {appState.recipes.length === 0 ? (
-                    <div className="cb-muted">
-                      No prepared meals saved yet.
-                    </div>
+                    <div className="cb-muted">No prepared meals saved yet.</div>
                   ) : (
-                    <div className="cb-list" style={{ maxHeight: 165, overflowY: "auto" }}>
+                    <div className="cb-list" style={{ maxHeight: 155, overflowY: "auto" }}>
                       {appState.recipes.map((r) => {
                         const snap = recipeServingNutrients(r);
                         return (
@@ -6401,18 +7292,88 @@ export default function CutBulkApp() {
                   )}
                 </div>
 
-                {/* Sub-Section 2: Pantry Foods & Barcode Lookup */}
+                {/* Sub-Section 2: Pantry Foods (Generic Food API + Stock, Barcode, Label Photo) */}
                 <div style={{ borderTop: "1px solid var(--border-line)", paddingTop: 10 }}>
                   <div style={{ fontSize: "0.83rem", fontWeight: 700, marginBottom: 6 }}>
                     Pantry Foods ({appState.brands.length})
                   </div>
 
-                  {/* Compact Barcode Lookup Row */}
-                  <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+                  {/* Live Generic Food API Search to Stock Pantry */}
+                  <div style={{ marginBottom: 6 }}>
+                    <input
+                      type="text"
+                      className="cb-input"
+                      placeholder="Search USDA & OpenFoodFacts to stock pantry..."
+                      value={pantrySearchQuery}
+                      onChange={(e) => setPantrySearchQuery(e.target.value)}
+                    />
+                    {searchingPantryApi && (
+                      <div className="cb-muted" style={{ marginTop: 4 }}>
+                        Searching food inventory...
+                      </div>
+                    )}
+                    {pantrySearchQuery.trim().length >= 2 &&
+                      pantryApiResults.length > 0 && (
+                        <div
+                          style={{
+                            marginTop: 5,
+                            maxHeight: 135,
+                            overflowY: "auto",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 4,
+                          }}
+                        >
+                          {pantryApiResults.map((inv) => {
+                            const targetId = toOnlineBrandId(inv.id);
+                            const alreadyStocked = appState.brands.some(
+                              (b) => b.id === targetId
+                            );
+                            return (
+                              <div
+                                key={inv.id}
+                                className="cb-row-between"
+                                style={{
+                                  padding: "5px 8px",
+                                  borderRadius: 7,
+                                  background: "var(--bg-subtle)",
+                                  fontSize: "0.76rem",
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    minWidth: 0,
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap",
+                                  }}
+                                >
+                                  {inv.brandName ? `${inv.brandName} · ` : ""}
+                                  {inv.name} ({Math.round(inv.nutrientsPerServing.calories)} kcal)
+                                </span>
+                                <button
+                                  type="button"
+                                  className="cb-action-btn"
+                                  style={{ padding: "3px 8px", fontSize: "0.72rem", flexShrink: 0 }}
+                                  disabled={alreadyStocked}
+                                  onClick={() => handleStockApiItemInPantry(inv)}
+                                >
+                                  {alreadyStocked ? "✓ Stocked" : "+ Stock"}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                  </div>
+
+                  {/* Compact Barcode Lookup + Label Photo Upload Row */}
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
                     <input
                       type="text"
                       inputMode="numeric"
                       className="cb-input"
+                      style={{ flex: "1 1 130px" }}
                       placeholder="UPC / EAN barcode..."
                       value={barcodeInput}
                       onChange={(e) => setBarcodeInput(e.target.value)}
@@ -6425,6 +7386,26 @@ export default function CutBulkApp() {
                     >
                       <IconBarcode size={14} />
                       <span>{lookingUpBarcode ? "..." : "Lookup"}</span>
+                    </button>
+                    <input
+                      ref={labelPhotoInputRef}
+                      type="file"
+                      accept="image/*"
+                      style={{ display: "none" }}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void handleLabelPhotoSelected(f);
+                        e.target.value = "";
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="cb-action-btn"
+                      disabled={parsingLabelPhoto}
+                      onClick={() => labelPhotoInputRef.current?.click()}
+                    >
+                      <IconCamera size={13} />
+                      <span>{parsingLabelPhoto ? "..." : "Label Photo"}</span>
                     </button>
                   </div>
 
@@ -6500,7 +7481,7 @@ export default function CutBulkApp() {
                     <span>Add Pantry Food</span>
                   </button>
 
-                  <div className="cb-list" style={{ maxHeight: 150, overflowY: "auto" }}>
+                  <div className="cb-list" style={{ maxHeight: 145, overflowY: "auto" }}>
                     {appState.brands.map((b) => {
                       const kcal = Math.round(
                         (b.nutrientsPer100g.calories * b.servingGrams) / 100
@@ -6666,8 +7647,10 @@ export default function CutBulkApp() {
                         ...createCleanAppState({ todayDateKey: todayKey }),
                         utensils: [],
                       };
+                      clearOnboardingDraftStorage();
                       setAppState(fresh);
                       setSelectedDateOffset(0);
+                      setOnboardingStep(1);
                       syncGoalFormFromState(fresh);
                       void localStore.saveState(fresh);
                       setShowSettings(false);

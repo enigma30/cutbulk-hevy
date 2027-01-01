@@ -97,9 +97,28 @@ const PRODUCTION_WEB_ORIGIN = "https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app";
 const MOBILE_STATE_STORAGE_KEY = "cutbulk_hevy_mobile_clean_v5";
 const MOBILE_THEME_STORAGE_KEY = "cutbulk_hevy_mobile_theme_v5";
 const MOBILE_HEVY_AUTH_STORAGE_KEY = "cutbulk_hevy_mobile_token_v6";
+const MOBILE_OB_DRAFT_STORAGE_KEY = "cutbulk_hevy_mobile_ob_draft_v1";
 
 type EquipmentKind = "barbell" | "dumbbell" | "cable" | "machine" | "bodyweight";
 type StarterPantryOption = "empty" | PantryPackId;
+
+interface PersistedOnboardingDraft {
+  obStep: 1 | 2 | 3;
+  obPreset: "cut_10" | "bulk_5" | "maintain" | "custom";
+  obCurrentWeight: string;
+  obGoalWeight: string;
+  obMonths: string;
+  obAge: string;
+  obHeightCm: string;
+  obHeightFt: string;
+  obHeightIn: string;
+  obSex: BiologicalSex;
+  obActivityLevel: DailyActivityLevel;
+  obLiftWeekdays: WeekdayKey[];
+  obSessionCap: 45 | 60 | 75;
+  obStarterPantry: StarterPantryOption;
+  unit: WeightUnit;
+}
 
 interface PersistedHevyMobileAuth {
   hevyToken?: string;
@@ -166,8 +185,8 @@ const SEX_OPTIONS: Array<{ key: BiologicalSex; label: string }> = [
 const DAILY_ACTIVITY_OPTIONS: Array<{ key: DailyActivityLevel; label: string }> = [
   { key: "sedentary", label: "Desk" },
   { key: "lightly_active", label: "Light" },
-  { key: "moderately_active", label: "Mod" },
-  { key: "very_active", label: "Active" },
+  { key: "moderately_active", label: "Active" },
+  { key: "very_active", label: "Very Active" },
 ];
 
 const MEAL_SLOT_OPTIONS: Array<{ key: MealSlot; label: string }> = [
@@ -203,11 +222,31 @@ const INGREDIENT_UNIT_OPTIONS: Array<{ key: IngredientUnit; label: string }> = [
   { key: "scoop", label: "scoop" },
 ];
 
-const STARTER_PANTRY_OPTIONS: Array<{ key: StarterPantryOption; label: string }> = [
-  { key: "empty", label: "Empty" },
-  { key: "global_lifter", label: "Global Staples" },
-  { key: "mediterranean_kitchen", label: "Mediterranean" },
-  { key: "plant_lifter", label: "Plant-Based" },
+const STARTER_PANTRY_OPTIONS: Array<{
+  key: StarterPantryOption;
+  label: string;
+  subtitle: string;
+}> = [
+  {
+    key: "global_lifter",
+    label: "Global Staples",
+    subtitle: "Whey, Greek yogurt, oats, chicken & rice bowls, turkey chili",
+  },
+  {
+    key: "mediterranean_kitchen",
+    label: "Mediterranean",
+    subtitle: "Shakshuka, grilled chicken & herb rice, hummus, olive oil & feta",
+  },
+  {
+    key: "plant_lifter",
+    label: "Plant-Based",
+    subtitle: "Tofu scramble, lentil bowls, plant protein isolate, edamame & oats",
+  },
+  {
+    key: "empty",
+    label: "Start Empty",
+    subtitle: "Begin blank — search USDA & OpenFoodFacts or add your own meals",
+  },
 ];
 
 const WEEKDAY_SINGLE_LETTERS: Record<WeekdayKey, string> = {
@@ -1489,9 +1528,12 @@ function CutBulkMobileScreen() {
     Array<{ id: string; title: string }>
   >([]);
 
-  // Onboarding wizard (including Starter Pantry & Lift/Rest Live Plan Preview)
+  // Onboarding wizard (3-step guided setup + OAuth draft persistence)
   const [reopenOnboarding, setReopenOnboarding] = useState(false);
+  const [obStep, setObStep] = useState<1 | 2 | 3>(1);
   const [obPreset, setObPreset] = useState<"cut_10" | "bulk_5" | "maintain" | "custom">("cut_10");
+  const obPresetRef = useRef<"cut_10" | "bulk_5" | "maintain" | "custom">("cut_10");
+  obPresetRef.current = obPreset;
   const [obCurrentWeight, setObCurrentWeight] = useState("80");
   const [obGoalWeight, setObGoalWeight] = useState("70");
   const [obMonths, setObMonths] = useState("6");
@@ -1509,11 +1551,15 @@ function CutBulkMobileScreen() {
   ]);
   const [obSessionCap, setObSessionCap] = useState<45 | 60 | 75>(60);
   const [obStarterPantry, setObStarterPantry] = useState<StarterPantryOption>("global_lifter");
+  const [showQuickGuideModal, setShowQuickGuideModal] = useState(false);
 
-  // Today -> Meal Draft Composer, Live Generic Food API Search & Inline Meal Edit
+  // Today -> Meal Draft Composer, Live Generic Food API Search, Describe & Inline Meal Edit
   const [activeMealSlot, setActiveMealSlot] = useState<MealSlot>("lunch");
   const [mealTimeHm, setMealTimeHm] = useState<string>(() => currentTimeHm());
-  const [foodComposer, setFoodComposer] = useState<"none" | "search" | "custom">("none");
+  const [foodComposer, setFoodComposer] = useState<"none" | "search" | "describe" | "custom">(
+    "none"
+  );
+  const [describePhrase, setDescribePhrase] = useState("");
   const [mealDraftItems, setMealDraftItems] = useState<MealLogItem[]>([]);
   const [draftCorrectionText, setDraftCorrectionText] = useState("");
   const [foodQuery, setFoodQuery] = useState("");
@@ -1586,7 +1632,10 @@ function CutBulkMobileScreen() {
   const [stSex, setStSex] = useState<BiologicalSex>("male");
   const [stActivityLevel, setStActivityLevel] = useState<DailyActivityLevel>("lightly_active");
 
-  // Settings -> Foods -> Pantry Foods + Barcode Lookup
+  // Settings -> Foods -> Pantry Foods + Generic Food API Search + Barcode Lookup
+  const [pantryApiQuery, setPantryApiQuery] = useState("");
+  const [pantryRemoteHits, setPantryRemoteHits] = useState<GenericFoodInventoryItem[]>([]);
+  const [isSearchingPantryApi, setIsSearchingPantryApi] = useState(false);
   const [barcodeInput, setBarcodeInput] = useState("");
   const [isLookingUpBarcode, setIsLookingUpBarcode] = useState(false);
   const [newBrandName, setNewBrandName] = useState("");
@@ -1595,6 +1644,9 @@ function CutBulkMobileScreen() {
   const [newBrandProt, setNewBrandProt] = useState("");
   const [newBrandCarb, setNewBrandCarb] = useState("");
   const [newBrandFat, setNewBrandFat] = useState("");
+
+  // Progress -> Inline Weight Check-In Toggle
+  const [showProgressCheckIn, setShowProgressCheckIn] = useState(false);
 
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -1816,6 +1868,94 @@ function CutBulkMobileScreen() {
     };
   }, [prepIngQuery, showPreparedMealModal]);
 
+  // Debounced Live Generic Food Inventory Search (/api/food-search) for Settings -> Foods -> Pantry Foods
+  useEffect(() => {
+    const q = pantryApiQuery.trim();
+    if (!showSettingsModal || settingsTab !== "kitchen" || q.length < 2) {
+      setPantryRemoteHits([]);
+      setIsSearchingPantryApi(false);
+      return;
+    }
+
+    let cancelled = false;
+    const controller = new AbortController();
+    setIsSearchingPantryApi(true);
+
+    const timer = setTimeout(() => {
+      void fetch(
+        `${PRODUCTION_WEB_ORIGIN}/api/food-search?q=${encodeURIComponent(q)}&limit=12`,
+        { signal: controller.signal }
+      )
+        .then((res) => res.json())
+        .then((data: { ok?: boolean; items?: GenericFoodInventoryItem[] }) => {
+          if (cancelled) return;
+          if (data?.ok && Array.isArray(data.items)) {
+            setPantryRemoteHits(data.items);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) setIsSearchingPantryApi(false);
+        });
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [pantryApiQuery, showSettingsModal, settingsTab]);
+
+  const persistOnboardingDraftSnapshot = useCallback(
+    (unitOverride?: WeightUnit) => {
+      if (appState.phaseConfig.onboardingCompleted) return;
+      const draft: PersistedOnboardingDraft = {
+        obStep,
+        obPreset,
+        obCurrentWeight,
+        obGoalWeight,
+        obMonths,
+        obAge,
+        obHeightCm,
+        obHeightFt,
+        obHeightIn,
+        obSex,
+        obActivityLevel,
+        obLiftWeekdays,
+        obSessionCap,
+        obStarterPantry,
+        unit: unitOverride ?? appState.profile.weightUnit,
+      };
+      void Storage.setItemAsync(MOBILE_OB_DRAFT_STORAGE_KEY, JSON.stringify(draft)).catch(
+        () => {}
+      );
+    },
+    [
+      appState.phaseConfig.onboardingCompleted,
+      appState.profile.weightUnit,
+      obStep,
+      obPreset,
+      obCurrentWeight,
+      obGoalWeight,
+      obMonths,
+      obAge,
+      obHeightCm,
+      obHeightFt,
+      obHeightIn,
+      obSex,
+      obActivityLevel,
+      obLiftWeekdays,
+      obSessionCap,
+      obStarterPantry,
+    ]
+  );
+
+  // Persist Onboarding Draft on field edits while !onboardingCompleted
+  useEffect(() => {
+    if (!hydrated || appState.phaseConfig.onboardingCompleted) return;
+    persistOnboardingDraftSnapshot();
+  }, [hydrated, appState.phaseConfig.onboardingCompleted, persistOnboardingDraftSnapshot]);
+
   const handleSyncWithHevy = useCallback(
     async (opts?: { tokenOverride?: string; devApiKeyOverride?: string; silent?: boolean }) => {
       const token = opts?.tokenOverride ?? hevyToken;
@@ -1897,17 +2037,72 @@ function CutBulkMobileScreen() {
           const latestScaleKg =
             mergedScale.length > 0 ? mergedScale[mergedScale.length - 1]!.weightKg : undefined;
 
+          let nextGoalKg = prev.phaseConfig.goalWeightKg;
+          let nextStartKg = prev.phaseConfig.startWeightKg;
+
+          if (
+            !prev.phaseConfig.onboardingCompleted &&
+            typeof latestScaleKg === "number" &&
+            latestScaleKg > 20
+          ) {
+            const activeUnit =
+              data.userInfo?.weight_unit === "lbs" || data.userInfo?.weight_unit === "kg"
+                ? data.userInfo.weight_unit
+                : prev.profile.weightUnit;
+            const activePreset = obPresetRef.current;
+            nextStartKg = latestScaleKg;
+            const nextCurFormatted = formatWeightNumber(latestScaleKg, activeUnit);
+            let nextGoalFormatted: string | undefined;
+
+            if (activePreset === "cut_10") {
+              const targetKg =
+                activeUnit === "lbs"
+                  ? Math.max(42, lbsToKg(Math.round(kgToLbs(latestScaleKg)) - 22))
+                  : Math.max(42, latestScaleKg - 10);
+              nextGoalKg = targetKg;
+              nextGoalFormatted = formatWeightNumber(targetKg, activeUnit);
+            } else if (activePreset === "bulk_5") {
+              const targetKg =
+                activeUnit === "lbs"
+                  ? Math.min(240, lbsToKg(Math.round(kgToLbs(latestScaleKg)) + 11))
+                  : Math.min(240, latestScaleKg + 5);
+              nextGoalKg = targetKg;
+              nextGoalFormatted = formatWeightNumber(targetKg, activeUnit);
+            } else if (activePreset === "maintain") {
+              nextGoalKg = latestScaleKg;
+              nextGoalFormatted = formatWeightNumber(latestScaleKg, activeUnit);
+            }
+
+            queueMicrotask(() => {
+              setObCurrentWeight(nextCurFormatted);
+              setCheckInWeightInput(nextCurFormatted);
+              if (nextGoalFormatted !== undefined) {
+                setObGoalWeight(nextGoalFormatted);
+              }
+            });
+          }
+
           return {
             ...prev,
             profile: {
               ...prev.profile,
               hevyUsername: data.userInfo?.username || prev.profile.hevyUsername,
               hevyUserId: data.userInfo?.id || prev.profile.hevyUserId,
+              weightUnit:
+                !prev.phaseConfig.onboardingCompleted &&
+                (data.userInfo?.weight_unit === "lbs" || data.userInfo?.weight_unit === "kg")
+                  ? data.userInfo.weight_unit
+                  : prev.profile.weightUnit,
               isHevyPro:
                 typeof data.userInfo?.is_pro === "boolean"
                   ? data.userInfo.is_pro
                   : prev.profile.isHevyPro,
               baselineWeightKg: latestScaleKg ?? prev.profile.baselineWeightKg,
+            },
+            phaseConfig: {
+              ...prev.phaseConfig,
+              startWeightKg: nextStartKg,
+              goalWeightKg: nextGoalKg,
             },
             hevyWorkouts: mergedWorkouts,
             hevyRoutines: mergedRoutines,
@@ -1930,28 +2125,112 @@ function CutBulkMobileScreen() {
     [hevyToken, hevyDevApiKey]
   );
 
-  // Hydrate persisted SQLite KV state + Hevy token
+  // Hydrate persisted SQLite KV state + Hevy token + Onboarding draft
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const [rawState, rawTheme, rawAuth] = await Promise.all([
+        const [rawState, rawTheme, rawAuth, rawObDraft] = await Promise.all([
           Storage.getItemAsync(MOBILE_STATE_STORAGE_KEY),
           Storage.getItemAsync(MOBILE_THEME_STORAGE_KEY),
           Storage.getItemAsync(MOBILE_HEVY_AUTH_STORAGE_KEY),
+          Storage.getItemAsync(MOBILE_OB_DRAFT_STORAGE_KEY),
         ]);
         if (!active) return;
         if (rawTheme === "dark" || rawTheme === "light") {
           setTheme(rawTheme);
         }
+
+        let hydratedState = createDefaultMobileState(todayKey);
         if (rawState) {
           const parsed = JSON.parse(rawState) as Partial<CutBulkAppState>;
           if (parsed && typeof parsed === "object") {
-            const normalized = normalizeHydratedState(parsed, todayKey);
-            setAppState(normalized);
-            syncDraftFormsFromState(normalized);
+            hydratedState = normalizeHydratedState(parsed, todayKey);
           }
         }
+
+        let draftParsed: Partial<PersistedOnboardingDraft> | null = null;
+        if (!hydratedState.phaseConfig.onboardingCompleted && rawObDraft) {
+          try {
+            const candidate = JSON.parse(rawObDraft) as Partial<PersistedOnboardingDraft>;
+            if (candidate && typeof candidate === "object") {
+              draftParsed = candidate;
+              if (candidate.unit === "kg" || candidate.unit === "lbs") {
+                hydratedState = {
+                  ...hydratedState,
+                  profile: {
+                    ...hydratedState.profile,
+                    weightUnit: candidate.unit,
+                  },
+                };
+              }
+            }
+          } catch {
+            // Ignore malformed draft
+          }
+        }
+
+        setAppState(hydratedState);
+        syncDraftFormsFromState(hydratedState);
+
+        if (draftParsed) {
+          if (draftParsed.obStep === 1 || draftParsed.obStep === 2 || draftParsed.obStep === 3) {
+            setObStep(draftParsed.obStep);
+          }
+          if (
+            draftParsed.obPreset === "cut_10" ||
+            draftParsed.obPreset === "bulk_5" ||
+            draftParsed.obPreset === "maintain" ||
+            draftParsed.obPreset === "custom"
+          ) {
+            setObPreset(draftParsed.obPreset);
+          }
+          if (typeof draftParsed.obCurrentWeight === "string") {
+            setObCurrentWeight(draftParsed.obCurrentWeight);
+          }
+          if (typeof draftParsed.obGoalWeight === "string") {
+            setObGoalWeight(draftParsed.obGoalWeight);
+          }
+          if (typeof draftParsed.obMonths === "string") setObMonths(draftParsed.obMonths);
+          if (typeof draftParsed.obAge === "string") setObAge(draftParsed.obAge);
+          if (typeof draftParsed.obHeightCm === "string") setObHeightCm(draftParsed.obHeightCm);
+          if (typeof draftParsed.obHeightFt === "string") setObHeightFt(draftParsed.obHeightFt);
+          if (typeof draftParsed.obHeightIn === "string") setObHeightIn(draftParsed.obHeightIn);
+          if (
+            draftParsed.obSex === "male" ||
+            draftParsed.obSex === "female" ||
+            draftParsed.obSex === "unspecified"
+          ) {
+            setObSex(draftParsed.obSex);
+          }
+          if (
+            draftParsed.obActivityLevel === "sedentary" ||
+            draftParsed.obActivityLevel === "lightly_active" ||
+            draftParsed.obActivityLevel === "moderately_active" ||
+            draftParsed.obActivityLevel === "very_active"
+          ) {
+            setObActivityLevel(draftParsed.obActivityLevel);
+          }
+          if (Array.isArray(draftParsed.obLiftWeekdays) && draftParsed.obLiftWeekdays.length > 0) {
+            setObLiftWeekdays(draftParsed.obLiftWeekdays);
+          }
+          if (
+            draftParsed.obSessionCap === 45 ||
+            draftParsed.obSessionCap === 60 ||
+            draftParsed.obSessionCap === 75
+          ) {
+            setObSessionCap(draftParsed.obSessionCap);
+          }
+          if (
+            draftParsed.obStarterPantry === "empty" ||
+            draftParsed.obStarterPantry === "global_lifter" ||
+            draftParsed.obStarterPantry === "mediterranean_kitchen" ||
+            draftParsed.obStarterPantry === "plant_lifter"
+          ) {
+            setObStarterPantry(draftParsed.obStarterPantry);
+          }
+        }
+
         if (rawAuth) {
           const authParsed = JSON.parse(rawAuth) as PersistedHevyMobileAuth;
           if (authParsed.hevyToken) setHevyToken(authParsed.hevyToken);
@@ -2045,6 +2324,7 @@ function CutBulkMobileScreen() {
   }, [isHevyConnected, handleSyncWithHevy]);
 
   function openHevyOAuthFlow() {
+    persistOnboardingDraftSnapshot();
     const returnTo = encodeURIComponent("cutbulk://auth");
     void Linking.openURL(
       `${PRODUCTION_WEB_ORIGIN}/api/hevy/oauth/start?client=mobile&return_to=${returnTo}`
@@ -2242,6 +2522,10 @@ function CutBulkMobileScreen() {
         })
       : liftLedger;
 
+    const rawWeeklyDeltaKg = (goalKg - curKg) / Math.max(1, weeks);
+    const isPaceClamped =
+      rate.phaseType !== "recomp" && Math.abs(rawWeeklyDeltaKg - rate.weeklyDeltaKg) > 0.08;
+
     return {
       curKg,
       goalKg,
@@ -2250,6 +2534,7 @@ function CutBulkMobileScreen() {
       age,
       height,
       rate,
+      isPaceClamped,
       bmrKcal: Math.round(liftLedger.bmrKcal),
       liftDayKcal: Math.round(liftLedger.recommendedIntakeKcal),
       restDayKcal: Math.round(restLedger.recommendedIntakeKcal),
@@ -2426,6 +2711,8 @@ function CutBulkMobileScreen() {
         ].sort((a, b) => a.dateKey.localeCompare(b.dateKey)),
       };
     });
+    void Storage.removeItemAsync(MOBILE_OB_DRAFT_STORAGE_KEY).catch(() => {});
+    setObStep(1);
     setEditedWeekdayRows({});
     setReopenOnboarding(false);
     setCheckInWeightInput(formatWeightNumber(curKg, unit));
@@ -2863,6 +3150,29 @@ function CutBulkMobileScreen() {
     if (result.summary) flashNotice(result.summary);
   }
 
+  function handleBuildDraftFromDescription() {
+    const raw = describePhrase.trim();
+    if (!raw) return;
+    const parsed = analyzeMealOfflineSmart({
+      userHint: raw,
+      recipes: appState.recipes,
+      brands: appState.brands,
+    });
+    if (parsed.items.length > 0) {
+      setMealDraftItems(parsed.items);
+      setDescribePhrase("");
+      setFoodComposer("search");
+      flashNotice(
+        `Draft built (${parsed.items.length} item${parsed.items.length === 1 ? "" : "s"} · ${Math.round(parsed.totalNutrients.calories)} kcal)`
+      );
+      return;
+    }
+    setFoodQuery(raw);
+    setDescribePhrase("");
+    setFoodComposer("search");
+    flashNotice("Searching food catalog...");
+  }
+
   function handleAddCompanionToDraft(comp: CompanionSuggestion) {
     if (comp.sourceType === "recipe") {
       const r = appState.recipes.find((x) => x.id === comp.sourceId);
@@ -3101,6 +3411,26 @@ function CutBulkMobileScreen() {
     };
     setPrepIngredients((prev) => [...prev, ing]);
     setPrepIngQuery("");
+  }
+
+  function handleStepPreparedIngredientQty(ingId: string, direction: -1 | 1) {
+    setPrepIngredients((prev) =>
+      prev.map((ing) => {
+        if (ing.id !== ingId) return ing;
+        const isMassOrVol = ing.unit === "g" || ing.unit === "ml";
+        const delta = isMassOrVol ? 25 * direction : 0.5 * direction;
+        const minQty = isMassOrVol ? 5 : 0.25;
+        const nextQty = round2(Math.max(minQty, ing.quantity + delta));
+        const nextGrams = isMassOrVol
+          ? nextQty
+          : round1((ing.grams / Math.max(0.01, ing.quantity)) * nextQty);
+        return {
+          ...ing,
+          quantity: nextQty,
+          grams: Math.max(1, nextGrams),
+        };
+      })
+    );
   }
 
   const preparedMealLivePreview = useMemo(() => {
@@ -3618,17 +3948,21 @@ function CutBulkMobileScreen() {
       return newRoutineRows;
     }
     if (planViewMode === "saved" && activeSavedRoutine) {
-      return activeSavedRoutine.exercises.map((ex) => ({
-        templateId: ex.exercise_template_id,
-        title:
-          ex.title ??
-          mergedTemplatesById[ex.exercise_template_id]?.title ??
-          ex.exercise_template_id,
-        sets: Math.max(1, ex.sets.length),
-        repStart: ex.sets[0]?.rep_range?.start ?? 8,
-        repEnd: ex.sets[0]?.rep_range?.end ?? ex.sets[0]?.reps ?? 10,
-        restSeconds: ex.rest_seconds ?? 120,
-      }));
+      return activeSavedRoutine.exercises.map((ex) => {
+        const workingSets = ex.sets.filter((s) => s.type !== "warmup");
+        const refSet = workingSets[0] ?? ex.sets[0];
+        return {
+          templateId: ex.exercise_template_id,
+          title:
+            ex.title ??
+            mergedTemplatesById[ex.exercise_template_id]?.title ??
+            ex.exercise_template_id,
+          sets: Math.max(1, workingSets.length || ex.sets.length),
+          repStart: refSet?.rep_range?.start ?? refSet?.reps ?? 8,
+          repEnd: refSet?.rep_range?.end ?? refSet?.reps ?? 10,
+          restSeconds: ex.rest_seconds ?? 120,
+        };
+      });
     }
     if (!selectedPlanDay?.isLiftDay) {
       return [];
@@ -3666,20 +4000,46 @@ function CutBulkMobileScreen() {
           const updated = fn(displayedExercises);
           return {
             ...r,
-            exercises: updated.map((row, idx) => ({
-              index: idx,
-              title: row.title,
-              exercise_template_id: row.templateId,
-              rest_seconds: row.restSeconds || 120,
-              pinned_notes: r.exercises[idx]?.pinned_notes ?? [],
-              sets: Array.from({ length: row.sets }, (_, si) => ({
-                index: si,
-                type: "normal" as const,
-                weight_kg: null,
-                reps: row.repEnd,
-                rep_range: { start: row.repStart, end: row.repEnd },
-              })),
-            })),
+            exercises: updated.map((row, idx) => {
+              const prevEx =
+                r.exercises[idx]?.exercise_template_id === row.templateId
+                  ? r.exercises[idx]
+                  : r.exercises.find((e) => e.exercise_template_id === row.templateId);
+              const warmupSets = (prevEx?.sets ?? []).filter((s) => s.type === "warmup");
+              const prevWorking = (prevEx?.sets ?? []).filter((s) => s.type !== "warmup");
+              const fallbackWeightKg =
+                prevWorking.length > 0
+                  ? (prevWorking[prevWorking.length - 1]?.weight_kg ?? null)
+                  : null;
+              const workingSets = Array.from({ length: row.sets }, (_, si) => {
+                const existingSet = prevWorking[si];
+                return {
+                  type:
+                    existingSet?.type && existingSet.type !== "warmup"
+                      ? existingSet.type
+                      : ("normal" as const),
+                  weight_kg:
+                    existingSet !== undefined
+                      ? (existingSet.weight_kg ?? null)
+                      : fallbackWeightKg,
+                  reps: row.repEnd,
+                  rep_range: { start: row.repStart, end: row.repEnd },
+                };
+              });
+              const combinedSets = [...warmupSets, ...workingSets].map((s, sIdx) => ({
+                ...s,
+                index: sIdx,
+              }));
+              return {
+                index: idx,
+                title: row.title,
+                exercise_template_id: row.templateId,
+                superset_id: prevEx?.superset_id ?? null,
+                rest_seconds: row.restSeconds || 120,
+                pinned_notes: prevEx?.pinned_notes ?? [],
+                sets: combinedSets,
+              };
+            }),
           };
         }),
       }));
@@ -3770,67 +4130,110 @@ function CutBulkMobileScreen() {
     flashNotice("Saved local routine draft");
   }
 
-  async function handlePushRoutineToHevy(replaceRoutineId?: string) {
-    if (!displayedExercises.length || !isHevyConnected) return;
-    setIsPushingRoutine(true);
-    try {
-      const title = resolveCurrentRoutineTitle();
-      const existingRemoteId =
-        replaceRoutineId ??
-        (planViewMode === "new"
-          ? undefined
-          : planViewMode === "saved" &&
-              activeSavedRoutine &&
-              !activeSavedRoutine.id.startsWith("rt_")
-            ? activeSavedRoutine.id
-            : activeWeekRoutine.sourceHevyRoutineId &&
-                !activeWeekRoutine.sourceHevyRoutineId.startsWith("rt_")
-              ? activeWeekRoutine.sourceHevyRoutineId
-              : undefined);
-
-      const adaptationLabel =
-        planViewMode === "new" ? "Custom lifter routine" : activeWeekRoutine.adaptationTag;
-
-      const plan: RoutineConversionPlan = {
-        ...(existingRemoteId ? { sourceRoutineId: existingRemoteId } : {}),
-        title,
-        targetPhase: phase,
-        estimatedDurationMinutes: Math.max(20, liveMinutes),
-        exerciseDiffs: displayedExercises.map((ex) => ({
+  function buildRoutineConversionPlan(params: {
+    title: string;
+    exercises: SuggestedRoutineExerciseItem[];
+    adaptationLabel: string;
+    existingRemoteId?: string;
+    sourceSavedRoutine?: HevyRoutine;
+  }): RoutineConversionPlan {
+    const {
+      title,
+      exercises,
+      adaptationLabel,
+      existingRemoteId,
+      sourceSavedRoutine,
+    } = params;
+    const estMins = estimateRoutineDurationMinutes(exercises);
+    return {
+      ...(existingRemoteId ? { sourceRoutineId: existingRemoteId } : {}),
+      title,
+      targetPhase: phase,
+      estimatedDurationMinutes: Math.max(20, estMins),
+      exerciseDiffs: exercises.map((ex) => {
+        const prevEx = sourceSavedRoutine?.exercises.find(
+          (e) => e.exercise_template_id === ex.templateId
+        );
+        const warmupCount = (prevEx?.sets ?? []).filter((s) => s.type === "warmup").length;
+        return {
           exerciseTemplateId: ex.templateId,
           exerciseTitle: ex.title,
           primaryMuscle:
             mergedTemplatesById[ex.templateId]?.primary_muscle_group ?? "other",
           beforeWorkingSets: ex.sets,
           afterWorkingSets: ex.sets,
-          warmupSetsPreserved: 0,
+          warmupSetsPreserved: warmupCount,
           beforeRepRange: `${ex.repStart}-${ex.repEnd}`,
           afterRepRange: `${ex.repStart}-${ex.repEnd}`,
           restSeconds: ex.restSeconds || 120,
           coachingNote: ex.note || adaptationLabel,
           changeReason: adaptationLabel,
-        })),
-        hevyWritePayload: {
-          routine: {
-            title,
-            folder_id: null,
-            notes: null,
-            exercises: displayedExercises.map((ex) => ({
-              exercise_template_id: ex.templateId,
-              superset_id: null,
-              rest_seconds: ex.restSeconds || 120,
-              pinned_notes: ex.note ? [{ content: `[CutBulk AI] ${ex.note}` }] : [],
-              sets: Array.from({ length: ex.sets }, () => ({
-                type: "normal" as const,
-                weight_kg: null,
+        };
+      }),
+      hevyWritePayload: {
+        routine: {
+          title,
+          folder_id: null,
+          notes: null,
+          exercises: exercises.map((ex) => {
+            const prevEx = sourceSavedRoutine?.exercises.find(
+              (e) => e.exercise_template_id === ex.templateId
+            );
+            const warmups = (prevEx?.sets ?? [])
+              .filter((s) => s.type === "warmup")
+              .map((s) => ({
+                type: "warmup" as const,
+                weight_kg: s.weight_kg ?? null,
+                reps: s.reps ?? null,
+                rep_range:
+                  s.rep_range &&
+                  typeof s.rep_range.start === "number" &&
+                  typeof s.rep_range.end === "number"
+                    ? { start: s.rep_range.start, end: s.rep_range.end }
+                    : null,
+              }));
+            const prevWorking = (prevEx?.sets ?? []).filter((s) => s.type !== "warmup");
+            const fallbackWeightKg =
+              prevWorking.length > 0
+                ? (prevWorking[prevWorking.length - 1]?.weight_kg ?? null)
+                : null;
+            const workingSets = Array.from({ length: ex.sets }, (_, si) => {
+              const existingSet = prevWorking[si];
+              return {
+                type:
+                  existingSet?.type && existingSet.type !== "warmup"
+                    ? existingSet.type
+                    : ("normal" as const),
+                weight_kg:
+                  existingSet !== undefined
+                    ? (existingSet.weight_kg ?? null)
+                    : fallbackWeightKg,
                 reps: ex.repEnd,
                 rep_range: { start: ex.repStart, end: ex.repEnd },
-              })),
-            })),
-          },
+              };
+            });
+            return {
+              exercise_template_id: ex.templateId,
+              superset_id: prevEx?.superset_id ?? null,
+              rest_seconds: ex.restSeconds || 120,
+              pinned_notes: ex.note ? [{ content: `[CutBulk AI] ${ex.note}` }] : [],
+              sets: [...warmups, ...workingSets],
+            };
+          }),
         },
-      };
+      },
+    };
+  }
 
+  async function submitRoutinePlansToHevy(
+    plans: RoutineConversionPlan[],
+    replaceRoutineId?: string
+  ) {
+    if (plans.length === 0 || !isHevyConnected) return;
+    setIsPushingRoutine(true);
+    try {
+      const allHaveRemoteIds =
+        !replaceRoutineId && plans.every((p) => Boolean(p.sourceRoutineId));
       const res = await fetch(`${PRODUCTION_WEB_ORIGIN}/api/hevy/routines/apply`, {
         method: "POST",
         headers: {
@@ -3838,7 +4241,8 @@ function CutBulkMobileScreen() {
           ...(hevyToken ? { Authorization: `Bearer ${hevyToken}` } : {}),
         },
         body: JSON.stringify({
-          mode: existingRemoteId ? "update_in_place" : "create_folder",
+          mode:
+            replaceRoutineId || allHaveRemoteIds ? "update_in_place" : "create_folder",
           folderTitle: "[CutBulk AI]",
           reason:
             phase === "cut"
@@ -3848,7 +4252,7 @@ function CutBulkMobileScreen() {
                 : "ai_new_split",
           ...(replaceRoutineId ? { replaceRoutineId } : {}),
           ...(hevyDevApiKey ? { devApiKey: hevyDevApiKey } : {}),
-          plans: [plan],
+          plans,
         }),
       });
 
@@ -3872,25 +4276,121 @@ function CutBulkMobileScreen() {
       }
 
       setPendingReplaceRoutines([]);
-      if (Array.isArray(data.syncedRoutines) && data.syncedRoutines.length > 0) {
-        const synced = data.syncedRoutines[0]!;
+      const syncedList = Array.isArray(data.syncedRoutines) ? data.syncedRoutines : [];
+      if (syncedList.length > 0) {
+        const syncedIds = new Set(syncedList.map((sr) => sr.id));
         commitState((prev) => ({
           ...prev,
           hevyRoutines: [
-            synced,
-            ...prev.hevyRoutines.filter((r) => r.id !== synced.id),
+            ...syncedList,
+            ...prev.hevyRoutines.filter((r) => !syncedIds.has(r.id)),
           ],
         }));
         if (planViewMode === "new") {
           setPlanViewMode("week");
         }
       }
-      flashNotice("Synced routine to Hevy");
+      flashNotice(
+        plans.length > 1
+          ? `Synced ${plans.length} lift sessions to Hevy`
+          : "Synced routine to Hevy"
+      );
     } catch {
       flashNotice("Network error pushing routine");
     } finally {
       setIsPushingRoutine(false);
     }
+  }
+
+  async function handlePushRoutineToHevy(replaceRoutineId?: string) {
+    if (!displayedExercises.length || !isHevyConnected) return;
+    const title = resolveCurrentRoutineTitle();
+    const existingRemoteId =
+      replaceRoutineId ??
+      (planViewMode === "new"
+        ? undefined
+        : planViewMode === "saved" &&
+            activeSavedRoutine &&
+            !activeSavedRoutine.id.startsWith("rt_")
+          ? activeSavedRoutine.id
+          : activeWeekRoutine.sourceHevyRoutineId &&
+              !activeWeekRoutine.sourceHevyRoutineId.startsWith("rt_")
+            ? activeWeekRoutine.sourceHevyRoutineId
+            : undefined);
+
+    const sourceSavedRoutine =
+      existingRemoteId
+        ? appState.hevyRoutines.find((r) => r.id === existingRemoteId)
+        : planViewMode === "saved"
+          ? activeSavedRoutine
+          : undefined;
+
+    const adaptationLabel =
+      planViewMode === "new" ? "Custom lifter routine" : activeWeekRoutine.adaptationTag;
+
+    const plan = buildRoutineConversionPlan({
+      title,
+      exercises: displayedExercises,
+      adaptationLabel,
+      existingRemoteId,
+      sourceSavedRoutine,
+    });
+    await submitRoutinePlansToHevy([plan], replaceRoutineId);
+  }
+
+  async function handlePushAllWeekLiftDaysToHevy() {
+    if (!isHevyConnected) return;
+    const seenKeys = new Set<string>();
+    const plans: RoutineConversionPlan[] = [];
+
+    for (const day of weeklyPlanDays) {
+      if (!day.isLiftDay || !day.routine) continue;
+      const dayRoutine = day.routine;
+      const customRows = editedWeekdayRows[day.weekdayKey];
+      const rows = customRows ?? dayRoutine.exercises;
+      if (rows.length === 0) continue;
+
+      const remoteSourceId =
+        dayRoutine.sourceHevyRoutineId && !dayRoutine.sourceHevyRoutineId.startsWith("rt_")
+          ? dayRoutine.sourceHevyRoutineId
+          : undefined;
+
+      const dedupeKey = customRows
+        ? `edited:${day.weekdayKey}`
+        : remoteSourceId
+          ? `src:${remoteSourceId}`
+          : `title:${dayRoutine.sessionTitle.trim().toLowerCase()}`;
+
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+
+      const sourceSavedRoutine = remoteSourceId
+        ? appState.hevyRoutines.find((r) => r.id === remoteSourceId)
+        : undefined;
+
+      const title =
+        remoteSourceId && !customRows
+          ? dayRoutine.sessionTitle
+          : customRows
+            ? `${dayRoutine.sessionTitle} (${day.shortLabel})`
+            : dayRoutine.sessionTitle;
+
+      plans.push(
+        buildRoutineConversionPlan({
+          title,
+          exercises: rows,
+          adaptationLabel: dayRoutine.adaptationTag,
+          existingRemoteId: customRows ? undefined : remoteSourceId,
+          sourceSavedRoutine,
+        })
+      );
+    }
+
+    if (plans.length === 0) {
+      flashNotice("No lift-day exercises to sync");
+      return;
+    }
+    await submitRoutinePlansToHevy(plans);
   }
 
   function handleLogOfflineSessionBurn() {
@@ -3995,6 +4495,53 @@ function CutBulkMobileScreen() {
       trendCircles,
     };
   }, [progressView.chartPoints, unit]);
+
+  // Settings -> Foods -> Pantry Generic API Search + 1-Tap Stock + Manual Pantry Save
+  const pantryApiResults = useMemo(() => {
+    const q = pantryApiQuery.trim();
+    if (q.length < 2) return [];
+    const localHits = searchGenericFoodInventoryLocal(q, 8);
+    if (pantryRemoteHits.length === 0) return localHits.slice(0, 8);
+    const seen = new Set<string>();
+    const merged: GenericFoodInventoryItem[] = [];
+    for (const item of [...localHits, ...pantryRemoteHits]) {
+      const k = `${(item.brandName ?? "").toLowerCase()}::${item.name.toLowerCase()}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      merged.push(item);
+      if (merged.length >= 10) break;
+    }
+    return merged;
+  }, [pantryApiQuery, pantryRemoteHits]);
+
+  function resolvePantryStockBrandId(item: GenericFoodInventoryItem): string {
+    return item.foodRefId ? `pantry_ref_${item.foodRefId}` : resolveApiBrandId(item);
+  }
+
+  function handleStockGenericApiItemToPantry(item: GenericFoodInventoryItem) {
+    const brandId = resolvePantryStockBrandId(item);
+    if (appState.brands.some((b) => b.id === brandId)) {
+      flashNotice("Already in Pantry Foods");
+      return;
+    }
+    const brand: HouseholdBrand = {
+      id: brandId,
+      householdId: appState.profile.kitchenId,
+      brandName: item.brandName || item.sourceBadge,
+      productName: item.brandName ? `${item.brandName} ${item.name}` : item.name,
+      category: "other",
+      ...(item.barcode ? { barcode: item.barcode } : {}),
+      servingLabel: item.servingLabel,
+      servingGrams: Math.max(1, Math.round(item.servingGrams)),
+      nutrientsPer100g: item.nutrientsPer100g,
+      updatedAt: new Date().toISOString(),
+    };
+    commitState((prev) => ({
+      ...prev,
+      brands: [brand, ...prev.brands],
+    }));
+    flashNotice(`Stocked ${item.name}`);
+  }
 
   // Settings -> Foods -> Save Pantry Food
   function handleAddPantryFood() {
@@ -4112,9 +4659,16 @@ function CutBulkMobileScreen() {
   const showOnboardingScreen = !appState.phaseConfig.onboardingCompleted || reopenOnboarding;
 
   // ---------------------------------------------------------------------------
-  // FIRST-RUN GOAL JOURNEY ONBOARDING SCREEN
+  // GUIDED 3-STEP ONBOARDING WIZARD (`1 · Goal` -> `2 · Training` -> `3 · Foods`)
   // ---------------------------------------------------------------------------
   if (showOnboardingScreen) {
+    const obPaceSummaryText =
+      onboardingPreview.rate.phaseType === "recomp"
+        ? `Maintain ${formatWeight(onboardingPreview.curKg, unit, 1)} · Est. ${onboardingPreview.liftDayKcal} kcal lift / ${onboardingPreview.restDayKcal} kcal rest`
+        : onboardingPreview.isPaceClamped
+          ? `Safe pace cap: ${onboardingPreview.rate.weeklyDeltaKg > 0 ? "+" : ""}${formatWeight(onboardingPreview.rate.weeklyDeltaKg, unit, 2)}/wk (${onboardingPreview.rate.dailyDeltaKcal > 0 ? "+" : ""}${onboardingPreview.rate.dailyDeltaKcal} kcal/d) to protect lean mass`
+          : `Pace: ${onboardingPreview.rate.weeklyDeltaKg > 0 ? "+" : ""}${formatWeight(onboardingPreview.rate.weeklyDeltaKg, unit, 2)}/wk (${onboardingPreview.rate.dailyDeltaKcal > 0 ? "+" : ""}${onboardingPreview.rate.dailyDeltaKcal} kcal/d) · Est. BMR ${onboardingPreview.bmrKcal} kcal`;
+
     return (
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : "height"}
@@ -4200,6 +4754,66 @@ function CutBulkMobileScreen() {
           </View>
         </View>
 
+        {/* Tappable 3-Step Pill Bar (`1 · Goal` | `2 · Training` | `3 · Foods`) */}
+        <View
+          style={{
+            paddingHorizontal: 18,
+            paddingTop: 12,
+            paddingBottom: 4,
+            flexDirection: "row",
+            gap: 6,
+          }}
+        >
+          {(
+            [
+              [1, "1 · Goal"],
+              [2, "2 · Training"],
+              [3, "3 · Foods"],
+            ] as const
+          ).map(([stepNum, stepLabel]) => {
+            const active = obStep === stepNum;
+            const completed = obStep > stepNum;
+            return (
+              <Pressable
+                key={stepNum}
+                testID={`ob-step-${stepNum}`}
+                onPress={() => setObStep(stepNum)}
+                style={{
+                  flex: 1,
+                  paddingVertical: 7,
+                  borderRadius: 8,
+                  borderWidth: 1,
+                  borderColor: active
+                    ? palette.ink
+                    : completed
+                      ? palette.shoutoutBorder
+                      : palette.border,
+                  backgroundColor: active
+                    ? palette.ink
+                    : completed
+                      ? palette.shoutoutBg
+                      : palette.card,
+                  alignItems: "center",
+                }}
+              >
+                <Text
+                  style={{
+                    color: active
+                      ? palette.inkText
+                      : completed
+                        ? palette.shoutoutAccent
+                        : palette.sub,
+                    fontSize: 12,
+                    fontWeight: "700",
+                  }}
+                >
+                  {stepLabel}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
         <ScrollView
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
@@ -4208,382 +4822,348 @@ function CutBulkMobileScreen() {
             gap: 13,
           }}
         >
-          <View style={{ gap: 4 }}>
-            <Text style={{ color: palette.text, fontSize: 22, fontWeight: "700" }}>
-              Set your goal & timeline
-            </Text>
-            <Text style={{ color: palette.sub, fontSize: 13, lineHeight: 19 }}>
-              Daily calorie targets, protein, and weekly lifting sets calibrate directly to your schedule.
-            </Text>
-          </View>
+          {obStep === 1 ? (
+            <>
+              <View style={{ gap: 4 }}>
+                <Text style={{ color: palette.text, fontSize: 21, fontWeight: "700" }}>
+                  Set your goal & BMR
+                </Text>
+                <Text style={{ color: palette.sub, fontSize: 13, lineHeight: 18 }}>
+                  Pick a pace or enter exact targets. Connect Hevy to import your weight automatically.
+                </Text>
+              </View>
 
-          {/* Bordered Connect Hevy Card — Import Weight & Routines */}
-          <Pressable
-            onPress={openHevyOAuthFlow}
-            style={{
-              backgroundColor: palette.card,
-              borderRadius: 11,
-              padding: 13,
-              borderWidth: 1.5,
-              borderColor: palette.hevyLink,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 10,
-            }}
-          >
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ color: palette.hevyLink, fontSize: 13.5, fontWeight: "700" }}>
-                {isHevyConnected
-                  ? `Hevy Connected${appState.profile.hevyUsername ? ` (@${appState.profile.hevyUsername})` : ""}`
-                  : "Connect Hevy — Import Weight & Routines"}
-              </Text>
-              <Text style={{ color: palette.sub, fontSize: 11.5 }}>
-                {isHevyConnected
-                  ? "Workouts, routines, and weigh-ins sync automatically."
-                  : "Pull your current body weight, lifting routines, and workout burn."}
-              </Text>
-            </View>
-            <Text style={{ color: palette.hevyLink, fontSize: 15, fontWeight: "700" }}>→</Text>
-          </Pressable>
-
-          {/* 3 Goal Presets */}
-          <View style={{ gap: 8 }}>
-            {(
-              [
-                {
-                  id: "cut_10" as const,
-                  title:
-                    unit === "lbs"
-                      ? "Cut · Lose 22 lbs in 6 mo"
-                      : "Cut · Lose 10 kg in 6 mo",
-                  sub: "Steady deficit with muscle-retaining lifting volume",
-                },
-                {
-                  id: "bulk_5" as const,
-                  title:
-                    unit === "lbs"
-                      ? "Bulk · Gain 11 lbs in 5 mo"
-                      : "Bulk · Gain 5 kg in 5 mo",
-                  sub: "Measured lean surplus with progressive hypertrophy sets",
-                },
-                {
-                  id: "maintain" as const,
-                  title: "Maintain",
-                  sub: "Hold bodyweight while building strength & work capacity",
-                },
-              ]
-            ).map((preset) => {
-              const active = obPreset === preset.id;
-              return (
-                <Pressable
-                  key={preset.id}
-                  onPress={() => applyOnboardingPreset(preset.id)}
-                  style={{
-                    backgroundColor: palette.card,
-                    borderRadius: 11,
-                    padding: 12,
-                    borderWidth: 1.5,
-                    borderColor: active ? palette.ink : palette.border,
-                    gap: 2,
-                  }}
-                >
-                  <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>
-                    {preset.title}
+              {/* Bordered Connect Hevy Card — Import Weight & Routines */}
+              <Pressable
+                onPress={openHevyOAuthFlow}
+                style={{
+                  backgroundColor: palette.card,
+                  borderRadius: 11,
+                  padding: 13,
+                  borderWidth: 1.5,
+                  borderColor: palette.hevyLink,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                }}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={{ color: palette.hevyLink, fontSize: 13.5, fontWeight: "700" }}>
+                    {isHevyConnected
+                      ? `✓ Hevy Connected${appState.profile.hevyUsername ? ` (@${appState.profile.hevyUsername})` : ""}`
+                      : "Connect Hevy — Import Weight & Routines"}
                   </Text>
-                  <Text style={{ color: palette.muted, fontSize: 12 }}>{preset.sub}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          {/* Editable Goal, BMR, Lift Schedule & Starter Pantry */}
-          <View
-            style={{
-              backgroundColor: palette.card,
-              borderRadius: 12,
-              padding: 14,
-              borderWidth: 1,
-              borderColor: palette.border,
-              gap: 11,
-            }}
-          >
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
-                  Current ({unit})
-                </Text>
-                <TextInput
-                  value={obCurrentWeight}
-                  onChangeText={(t) => {
-                    setObPreset("custom");
-                    setObCurrentWeight(t);
-                  }}
-                  keyboardType="decimal-pad"
-                  placeholder={unit === "lbs" ? "176" : "80"}
-                  placeholderTextColor={palette.muted}
-                  style={{
-                    backgroundColor: palette.subtle,
-                    color: palette.text,
-                    borderRadius: 8,
-                    paddingHorizontal: 10,
-                    paddingVertical: 8,
-                    fontSize: 14,
-                    fontWeight: "600",
-                  }}
-                />
-              </View>
-
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
-                  Goal ({unit})
-                </Text>
-                <TextInput
-                  value={obGoalWeight}
-                  onChangeText={(t) => {
-                    setObPreset("custom");
-                    setObGoalWeight(t);
-                  }}
-                  keyboardType="decimal-pad"
-                  placeholder={unit === "lbs" ? "154" : "70"}
-                  placeholderTextColor={palette.muted}
-                  style={{
-                    backgroundColor: palette.subtle,
-                    color: palette.text,
-                    borderRadius: 8,
-                    paddingHorizontal: 10,
-                    paddingVertical: 8,
-                    fontSize: 14,
-                    fontWeight: "600",
-                  }}
-                />
-              </View>
-
-              <View style={{ width: 80, gap: 4 }}>
-                <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
-                  Months
-                </Text>
-                <TextInput
-                  value={obMonths}
-                  onChangeText={(t) => {
-                    setObPreset("custom");
-                    setObMonths(t);
-                  }}
-                  keyboardType="numeric"
-                  placeholder="6"
-                  placeholderTextColor={palette.muted}
-                  style={{
-                    backgroundColor: palette.subtle,
-                    color: palette.text,
-                    borderRadius: 8,
-                    paddingHorizontal: 10,
-                    paddingVertical: 8,
-                    fontSize: 14,
-                    fontWeight: "600",
-                  }}
-                />
-              </View>
-            </View>
-
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
-                  Age (yrs)
-                </Text>
-                <TextInput
-                  value={obAge}
-                  onChangeText={setObAge}
-                  keyboardType="numeric"
-                  placeholder="29"
-                  placeholderTextColor={palette.muted}
-                  style={{
-                    backgroundColor: palette.subtle,
-                    color: palette.text,
-                    borderRadius: 8,
-                    paddingHorizontal: 10,
-                    paddingVertical: 8,
-                    fontSize: 14,
-                    fontWeight: "600",
-                  }}
-                />
-              </View>
-
-              {unit === "lbs" ? (
-                <>
-                  <View style={{ flex: 1, gap: 4 }}>
-                    <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
-                      Height (ft)
-                    </Text>
-                    <TextInput
-                      value={obHeightFt}
-                      onChangeText={setObHeightFt}
-                      keyboardType="numeric"
-                      placeholder="5"
-                      placeholderTextColor={palette.muted}
-                      style={{
-                        backgroundColor: palette.subtle,
-                        color: palette.text,
-                        borderRadius: 8,
-                        paddingHorizontal: 10,
-                        paddingVertical: 8,
-                        fontSize: 14,
-                        fontWeight: "600",
-                      }}
-                    />
-                  </View>
-                  <View style={{ flex: 1, gap: 4 }}>
-                    <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
-                      Height (in)
-                    </Text>
-                    <TextInput
-                      value={obHeightIn}
-                      onChangeText={setObHeightIn}
-                      keyboardType="numeric"
-                      placeholder="9"
-                      placeholderTextColor={palette.muted}
-                      style={{
-                        backgroundColor: palette.subtle,
-                        color: palette.text,
-                        borderRadius: 8,
-                        paddingHorizontal: 10,
-                        paddingVertical: 8,
-                        fontSize: 14,
-                        fontWeight: "600",
-                      }}
-                    />
-                  </View>
-                </>
-              ) : (
-                <View style={{ flex: 1.4, gap: 4 }}>
-                  <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
-                    Height (cm)
+                  <Text style={{ color: palette.sub, fontSize: 11.5 }}>
+                    {isHevyConnected
+                      ? "Workouts, routines, and weigh-ins sync automatically."
+                      : "Pull your current body weight, lifting routines, and workout burn."}
                   </Text>
-                  <TextInput
-                    value={obHeightCm}
-                    onChangeText={setObHeightCm}
-                    keyboardType="numeric"
-                    placeholder="176"
-                    placeholderTextColor={palette.muted}
-                    style={{
-                      backgroundColor: palette.subtle,
-                      color: palette.text,
-                      borderRadius: 8,
-                      paddingHorizontal: 10,
-                      paddingVertical: 8,
-                      fontSize: 14,
-                      fontWeight: "600",
-                    }}
-                  />
                 </View>
-              )}
-            </View>
-
-            {/* Sex & Activity Chips */}
-            <View style={{ gap: 6 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600", width: 52 }}>
-                  Sex
+                <Text style={{ color: palette.hevyLink, fontSize: 15, fontWeight: "700" }}>
+                  →
                 </Text>
-                {SEX_OPTIONS.map((opt) => {
-                  const active = obSex === opt.key;
+              </Pressable>
+
+              {/* 3 Goal Presets */}
+              <View style={{ gap: 8 }}>
+                {(
+                  [
+                    {
+                      id: "cut_10" as const,
+                      title:
+                        unit === "lbs"
+                          ? "Cut · Lose 22 lbs in 6 mo"
+                          : "Cut · Lose 10 kg in 6 mo",
+                      sub: "Steady deficit with muscle-retaining lifting volume",
+                    },
+                    {
+                      id: "bulk_5" as const,
+                      title:
+                        unit === "lbs"
+                          ? "Bulk · Gain 11 lbs in 5 mo"
+                          : "Bulk · Gain 5 kg in 5 mo",
+                      sub: "Measured lean surplus with progressive hypertrophy sets",
+                    },
+                    {
+                      id: "maintain" as const,
+                      title: "Maintain",
+                      sub: "Hold bodyweight while building strength & work capacity",
+                    },
+                  ]
+                ).map((preset) => {
+                  const active = obPreset === preset.id;
                   return (
                     <Pressable
-                      key={opt.key}
-                      onPress={() => setObSex(opt.key)}
+                      key={preset.id}
+                      onPress={() => applyOnboardingPreset(preset.id)}
                       style={{
-                        flex: 1,
-                        paddingVertical: 6,
-                        borderRadius: 7,
-                        borderWidth: 1,
+                        backgroundColor: palette.card,
+                        borderRadius: 11,
+                        padding: 12,
+                        borderWidth: 1.5,
                         borderColor: active ? palette.ink : palette.border,
-                        backgroundColor: active ? palette.ink : palette.subtle,
-                        alignItems: "center",
+                        gap: 2,
                       }}
                     >
-                      <Text
-                        style={{
-                          color: active ? palette.inkText : palette.sub,
-                          fontSize: 12,
-                          fontWeight: "600",
-                        }}
-                      >
-                        {opt.label}
+                      <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>
+                        {preset.title}
                       </Text>
+                      <Text style={{ color: palette.muted, fontSize: 12 }}>{preset.sub}</Text>
                     </Pressable>
                   );
                 })}
               </View>
 
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600", width: 52 }}>
-                  Activity
-                </Text>
-                {DAILY_ACTIVITY_OPTIONS.map((opt) => {
-                  const active = obActivityLevel === opt.key;
-                  return (
-                    <Pressable
-                      key={opt.key}
-                      onPress={() => setObActivityLevel(opt.key)}
-                      style={{
-                        flex: 1,
-                        paddingVertical: 6,
-                        borderRadius: 7,
-                        borderWidth: 1,
-                        borderColor: active ? palette.ink : palette.border,
-                        backgroundColor: active ? palette.ink : palette.subtle,
-                        alignItems: "center",
+              {/* Editable Current, Goal, Months, Age, Height, Sex & Activity */}
+              <View
+                style={{
+                  backgroundColor: palette.card,
+                  borderRadius: 12,
+                  padding: 14,
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                  gap: 11,
+                }}
+              >
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                      Current ({unit})
+                    </Text>
+                    <TextInput
+                      value={obCurrentWeight}
+                      onChangeText={(t) => {
+                        setObPreset("custom");
+                        setObCurrentWeight(t);
                       }}
-                    >
-                      <Text
+                      keyboardType="decimal-pad"
+                      placeholder={unit === "lbs" ? "176" : "80"}
+                      placeholderTextColor={palette.muted}
+                      style={{
+                        backgroundColor: palette.subtle,
+                        color: palette.text,
+                        borderRadius: 8,
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        fontSize: 14,
+                        fontWeight: "600",
+                      }}
+                    />
+                  </View>
+
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                      Goal ({unit})
+                    </Text>
+                    <TextInput
+                      value={obGoalWeight}
+                      onChangeText={(t) => {
+                        setObPreset("custom");
+                        setObGoalWeight(t);
+                      }}
+                      keyboardType="decimal-pad"
+                      placeholder={unit === "lbs" ? "154" : "70"}
+                      placeholderTextColor={palette.muted}
+                      style={{
+                        backgroundColor: palette.subtle,
+                        color: palette.text,
+                        borderRadius: 8,
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        fontSize: 14,
+                        fontWeight: "600",
+                      }}
+                    />
+                  </View>
+
+                  <View style={{ width: 80, gap: 4 }}>
+                    <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                      Months
+                    </Text>
+                    <TextInput
+                      value={obMonths}
+                      onChangeText={(t) => {
+                        setObPreset("custom");
+                        setObMonths(t);
+                      }}
+                      keyboardType="numeric"
+                      placeholder="6"
+                      placeholderTextColor={palette.muted}
+                      style={{
+                        backgroundColor: palette.subtle,
+                        color: palette.text,
+                        borderRadius: 8,
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        fontSize: 14,
+                        fontWeight: "600",
+                      }}
+                    />
+                  </View>
+                </View>
+
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                      Age (yrs)
+                    </Text>
+                    <TextInput
+                      value={obAge}
+                      onChangeText={setObAge}
+                      keyboardType="numeric"
+                      placeholder="29"
+                      placeholderTextColor={palette.muted}
+                      style={{
+                        backgroundColor: palette.subtle,
+                        color: palette.text,
+                        borderRadius: 8,
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        fontSize: 14,
+                        fontWeight: "600",
+                      }}
+                    />
+                  </View>
+
+                  {unit === "lbs" ? (
+                    <>
+                      <View style={{ flex: 1, gap: 4 }}>
+                        <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                          Height (ft)
+                        </Text>
+                        <TextInput
+                          value={obHeightFt}
+                          onChangeText={setObHeightFt}
+                          keyboardType="numeric"
+                          placeholder="5"
+                          placeholderTextColor={palette.muted}
+                          style={{
+                            backgroundColor: palette.subtle,
+                            color: palette.text,
+                            borderRadius: 8,
+                            paddingHorizontal: 10,
+                            paddingVertical: 8,
+                            fontSize: 14,
+                            fontWeight: "600",
+                          }}
+                        />
+                      </View>
+                      <View style={{ flex: 1, gap: 4 }}>
+                        <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                          Height (in)
+                        </Text>
+                        <TextInput
+                          value={obHeightIn}
+                          onChangeText={setObHeightIn}
+                          keyboardType="numeric"
+                          placeholder="9"
+                          placeholderTextColor={palette.muted}
+                          style={{
+                            backgroundColor: palette.subtle,
+                            color: palette.text,
+                            borderRadius: 8,
+                            paddingHorizontal: 10,
+                            paddingVertical: 8,
+                            fontSize: 14,
+                            fontWeight: "600",
+                          }}
+                        />
+                      </View>
+                    </>
+                  ) : (
+                    <View style={{ flex: 1.4, gap: 4 }}>
+                      <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                        Height (cm)
+                      </Text>
+                      <TextInput
+                        value={obHeightCm}
+                        onChangeText={setObHeightCm}
+                        keyboardType="numeric"
+                        placeholder="176"
+                        placeholderTextColor={palette.muted}
                         style={{
-                          color: active ? palette.inkText : palette.sub,
-                          fontSize: 11.5,
+                          backgroundColor: palette.subtle,
+                          color: palette.text,
+                          borderRadius: 8,
+                          paddingHorizontal: 10,
+                          paddingVertical: 8,
+                          fontSize: 14,
                           fontWeight: "600",
                         }}
-                      >
-                        {opt.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+                      />
+                    </View>
+                  )}
+                </View>
 
-              {/* Lift Days (M T W T F S S) + 45m | 60m | 75m */}
-              <View style={{ gap: 6, paddingTop: 2 }}>
-                <View
-                  style={{
-                    flexDirection: "row",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                  }}
-                >
-                  <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
-                    Lift Days ({obLiftWeekdays.length}d/wk)
-                  </Text>
-                  <View style={{ flexDirection: "row", gap: 4 }}>
-                    {([45, 60, 75] as const).map((cap) => {
-                      const active = obSessionCap === cap;
+                <View style={{ gap: 6 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <Text
+                      style={{ color: palette.muted, fontSize: 11, fontWeight: "600", width: 52 }}
+                    >
+                      Sex
+                    </Text>
+                    {SEX_OPTIONS.map((opt) => {
+                      const active = obSex === opt.key;
                       return (
                         <Pressable
-                          key={cap}
-                          onPress={() => setObSessionCap(cap)}
+                          key={opt.key}
+                          onPress={() => setObSex(opt.key)}
                           style={{
-                            paddingHorizontal: 8,
-                            paddingVertical: 3,
-                            borderRadius: 6,
+                            flex: 1,
+                            paddingVertical: 6,
+                            borderRadius: 7,
                             borderWidth: 1,
                             borderColor: active ? palette.ink : palette.border,
                             backgroundColor: active ? palette.ink : palette.subtle,
+                            alignItems: "center",
                           }}
                         >
                           <Text
+                            style={{
+                              color: active ? palette.inkText : palette.sub,
+                              fontSize: 12,
+                              fontWeight: "600",
+                            }}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <Text
+                      style={{ color: palette.muted, fontSize: 11, fontWeight: "600", width: 52 }}
+                    >
+                      Activity
+                    </Text>
+                    {DAILY_ACTIVITY_OPTIONS.map((opt) => {
+                      const active = obActivityLevel === opt.key;
+                      return (
+                        <Pressable
+                          key={opt.key}
+                          onPress={() => setObActivityLevel(opt.key)}
+                          style={{
+                            flex: 1,
+                            paddingVertical: 6,
+                            borderRadius: 7,
+                            borderWidth: 1,
+                            borderColor: active ? palette.ink : palette.border,
+                            backgroundColor: active ? palette.ink : palette.subtle,
+                            alignItems: "center",
+                          }}
+                        >
+                          <Text
+                            numberOfLines={1}
                             style={{
                               color: active ? palette.inkText : palette.sub,
                               fontSize: 11,
                               fontWeight: "600",
                             }}
                           >
-                            {cap}m
+                            {opt.label}
                           </Text>
                         </Pressable>
                       );
@@ -4591,121 +5171,387 @@ function CutBulkMobileScreen() {
                   </View>
                 </View>
 
-                <View style={{ flexDirection: "row", gap: 5 }}>
-                  {WEEKDAY_KEYS.map((wk) => {
-                    const active = obLiftWeekdays.includes(wk);
-                    return (
-                      <Pressable
-                        key={wk}
-                        onPress={() => toggleOnboardingWeekday(wk)}
-                        style={{
-                          flex: 1,
-                          paddingVertical: 7,
-                          borderRadius: 7,
-                          borderWidth: 1,
-                          borderColor: active ? palette.ink : palette.border,
-                          backgroundColor: active ? palette.ink : palette.subtle,
-                          alignItems: "center",
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: active ? palette.inkText : palette.sub,
-                            fontSize: 11.5,
-                            fontWeight: "700",
-                          }}
-                        >
-                          {WEEKDAY_SINGLE_LETTERS[wk]}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
+                {/* Compact Pace Safety Summary */}
+                <View
+                  style={{
+                    backgroundColor: onboardingPreview.isPaceClamped
+                      ? palette.motivateBg
+                      : palette.tile,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: onboardingPreview.isPaceClamped
+                      ? palette.motivateBorder
+                      : palette.border,
+                    paddingHorizontal: 11,
+                    paddingVertical: 8,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: onboardingPreview.isPaceClamped
+                        ? palette.motivateAccent
+                        : palette.sub,
+                      fontSize: 11.5,
+                      fontWeight: "600",
+                      fontVariant: ["tabular-nums"],
+                    }}
+                  >
+                    {obPaceSummaryText}
+                  </Text>
                 </View>
               </View>
 
-              {/* Compact Starter Pantry Pill Row (Zero Utensils) */}
-              <View style={{ gap: 6, paddingTop: 2 }}>
-                <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
-                  Starter Pantry & Prepared Meals
-                </Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ gap: 6 }}
-                >
-                  {STARTER_PANTRY_OPTIONS.map((opt) => {
-                    const active = obStarterPantry === opt.key;
-                    return (
-                      <Pressable
-                        key={opt.key}
-                        onPress={() => setObStarterPantry(opt.key)}
-                        style={{
-                          paddingHorizontal: 10,
-                          paddingVertical: 6,
-                          borderRadius: 7,
-                          borderWidth: 1,
-                          borderColor: active ? palette.ink : palette.border,
-                          backgroundColor: active ? palette.ink : palette.subtle,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: active ? palette.inkText : palette.sub,
-                            fontSize: 11.5,
-                            fontWeight: "600",
-                          }}
-                        >
-                          {opt.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              </View>
-            </View>
-
-            {/* Live Calculated Plan Preview: Est. BMR · Lift Day · Rest Day · Protein */}
-            <View
-              style={{
-                backgroundColor: palette.tile,
-                borderRadius: 8,
-                borderWidth: 1,
-                borderColor: palette.border,
-                paddingHorizontal: 11,
-                paddingVertical: 9,
-              }}
-            >
-              <Text
-                selectable
+              <Pressable
+                testID="ob-next-step"
+                onPress={() => setObStep(2)}
                 style={{
-                  color: palette.text,
-                  fontSize: 11.5,
-                  fontWeight: "600",
-                  lineHeight: 17,
-                  fontVariant: ["tabular-nums"],
+                  backgroundColor: palette.ink,
+                  paddingVertical: 14,
+                  borderRadius: 10,
+                  alignItems: "center",
                 }}
               >
-                Est. BMR: {onboardingPreview.bmrKcal} kcal · Lift Day:{" "}
-                {onboardingPreview.liftDayKcal} kcal · Rest Day:{" "}
-                {onboardingPreview.restDayKcal} kcal · Protein: {onboardingPreview.proteinG}g
-              </Text>
-            </View>
-          </View>
+                <Text style={{ color: palette.inkText, fontSize: 15, fontWeight: "700" }}>
+                  Next: Training →
+                </Text>
+              </Pressable>
+            </>
+          ) : obStep === 2 ? (
+            <>
+              <View style={{ gap: 4 }}>
+                <Text style={{ color: palette.text, fontSize: 21, fontWeight: "700" }}>
+                  Weekly lifting schedule
+                </Text>
+                <Text style={{ color: palette.sub, fontSize: 13, lineHeight: 18 }}>
+                  Lift days pre-credit morning carbs & kcal so your daily target stays steady.
+                </Text>
+              </View>
 
-          <Pressable
-            testID="ob-start-plan"
-            onPress={handleCompleteOnboarding}
-            style={{
-              backgroundColor: palette.ink,
-              paddingVertical: 14,
-              borderRadius: 10,
-              alignItems: "center",
-            }}
-          >
-            <Text style={{ color: palette.inkText, fontSize: 15, fontWeight: "700" }}>
-              Start Plan
-            </Text>
-          </Pressable>
+              <View
+                style={{
+                  backgroundColor: palette.card,
+                  borderRadius: 12,
+                  padding: 14,
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                  gap: 13,
+                }}
+              >
+                <View style={{ gap: 8 }}>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                    }}
+                  >
+                    <Text style={{ color: palette.text, fontSize: 13, fontWeight: "700" }}>
+                      Lift Days ({obLiftWeekdays.length}d/wk)
+                    </Text>
+                    <View style={{ flexDirection: "row", gap: 5 }}>
+                      {([45, 60, 75] as const).map((cap) => {
+                        const active = obSessionCap === cap;
+                        return (
+                          <Pressable
+                            key={cap}
+                            onPress={() => setObSessionCap(cap)}
+                            style={{
+                              paddingHorizontal: 10,
+                              paddingVertical: 4,
+                              borderRadius: 6,
+                              borderWidth: 1,
+                              borderColor: active ? palette.ink : palette.border,
+                              backgroundColor: active ? palette.ink : palette.subtle,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: active ? palette.inkText : palette.sub,
+                                fontSize: 11.5,
+                                fontWeight: "600",
+                              }}
+                            >
+                              {cap}m
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  <View style={{ flexDirection: "row", gap: 5 }}>
+                    {WEEKDAY_KEYS.map((wk) => {
+                      const active = obLiftWeekdays.includes(wk);
+                      return (
+                        <Pressable
+                          key={wk}
+                          onPress={() => toggleOnboardingWeekday(wk)}
+                          style={{
+                            flex: 1,
+                            paddingVertical: 9,
+                            borderRadius: 8,
+                            borderWidth: 1,
+                            borderColor: active ? palette.ink : palette.border,
+                            backgroundColor: active ? palette.ink : palette.subtle,
+                            alignItems: "center",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: active ? palette.inkText : palette.sub,
+                              fontSize: 12,
+                              fontWeight: "700",
+                            }}
+                          >
+                            {WEEKDAY_SINGLE_LETTERS[wk]}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                {/* Live Calculated Plan Preview: Est. BMR · Lift Day · Rest Day · Protein */}
+                <View
+                  style={{
+                    backgroundColor: palette.tile,
+                    borderRadius: 9,
+                    borderWidth: 1,
+                    borderColor: palette.border,
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    gap: 4,
+                  }}
+                >
+                  <Text style={{ color: palette.muted, fontSize: 10.5, fontWeight: "700" }}>
+                    CALCULATED DAILY TARGETS
+                  </Text>
+                  <Text
+                    selectable
+                    style={{
+                      color: palette.text,
+                      fontSize: 12.5,
+                      fontWeight: "700",
+                      lineHeight: 18,
+                      fontVariant: ["tabular-nums"],
+                    }}
+                  >
+                    Est. BMR: {onboardingPreview.bmrKcal} kcal · Lift Day:{" "}
+                    {onboardingPreview.liftDayKcal} kcal · Rest Day:{" "}
+                    {onboardingPreview.restDayKcal} kcal · Protein:{" "}
+                    {onboardingPreview.proteinG}g
+                  </Text>
+                </View>
+
+                {/* 1-Line Hevy Status */}
+                <Pressable
+                  onPress={() => {
+                    if (!isHevyConnected) openHevyOAuthFlow();
+                  }}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    backgroundColor: isHevyConnected ? palette.shoutoutBg : palette.subtle,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: isHevyConnected ? palette.shoutoutBorder : palette.border,
+                    paddingHorizontal: 11,
+                    paddingVertical: 9,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: isHevyConnected ? palette.shoutoutAccent : palette.sub,
+                      fontSize: 12,
+                      fontWeight: "600",
+                      flex: 1,
+                    }}
+                  >
+                    {isHevyConnected
+                      ? `✓ Connected${appState.profile.hevyUsername ? ` (@${appState.profile.hevyUsername})` : ""}`
+                      : "Connect Hevy anytime, or build routines in Plan"}
+                  </Text>
+                  {!isHevyConnected && (
+                    <Text style={{ color: palette.hevyLink, fontSize: 12, fontWeight: "700" }}>
+                      Connect →
+                    </Text>
+                  )}
+                </Pressable>
+              </View>
+
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <Pressable
+                  onPress={() => setObStep(1)}
+                  style={{
+                    paddingHorizontal: 16,
+                    paddingVertical: 14,
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: palette.border,
+                    backgroundColor: palette.card,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text style={{ color: palette.sub, fontSize: 14, fontWeight: "600" }}>
+                    ← Back
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  testID="ob-next-step"
+                  onPress={() => setObStep(3)}
+                  style={{
+                    flex: 1,
+                    backgroundColor: palette.ink,
+                    paddingVertical: 14,
+                    borderRadius: 10,
+                    alignItems: "center",
+                  }}
+                >
+                  <Text style={{ color: palette.inkText, fontSize: 15, fontWeight: "700" }}>
+                    Next: Foods →
+                  </Text>
+                </Pressable>
+              </View>
+            </>
+          ) : (
+            <>
+              <View style={{ gap: 4 }}>
+                <Text style={{ color: palette.text, fontSize: 21, fontWeight: "700" }}>
+                  Starter pantry & meals
+                </Text>
+                <Text style={{ color: palette.sub, fontSize: 13, lineHeight: 18 }}>
+                  Seed common staples and home-prepared meals, or start empty and stock your own.
+                </Text>
+              </View>
+
+              {/* 4 Selectable Starter Pantry Cards (Zero Utensils) */}
+              <View style={{ gap: 8 }}>
+                {STARTER_PANTRY_OPTIONS.map((opt) => {
+                  const active = obStarterPantry === opt.key;
+                  return (
+                    <Pressable
+                      key={opt.key}
+                      onPress={() => setObStarterPantry(opt.key)}
+                      style={{
+                        backgroundColor: palette.card,
+                        borderRadius: 11,
+                        padding: 12,
+                        borderWidth: 1.5,
+                        borderColor: active ? palette.ink : palette.border,
+                        gap: 3,
+                      }}
+                    >
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                        }}
+                      >
+                        <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>
+                          {opt.label}
+                        </Text>
+                        <Text
+                          style={{
+                            color: active ? palette.text : palette.muted,
+                            fontSize: 12,
+                            fontWeight: "700",
+                          }}
+                        >
+                          {active ? "✓ Selected" : "Select"}
+                        </Text>
+                      </View>
+                      <Text style={{ color: palette.muted, fontSize: 12, lineHeight: 17 }}>
+                        {opt.subtitle}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {/* Compact 3-Item "How logging works" Row */}
+              <View
+                style={{
+                  backgroundColor: palette.card,
+                  borderRadius: 11,
+                  padding: 12,
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                  gap: 6,
+                }}
+              >
+                <Text style={{ color: palette.muted, fontSize: 10.5, fontWeight: "700" }}>
+                  HOW LOGGING WORKS
+                </Text>
+                <View style={{ flexDirection: "row", gap: 6 }}>
+                  {[
+                    ["USDA & OpenFoodFacts API", "Live search + barcodes"],
+                    ["Prepared Meals", "Batch cook in servings"],
+                    ["Quick Describe", "Type 1 line -> draft"],
+                  ].map(([title, sub]) => (
+                    <View
+                      key={title}
+                      style={{
+                        flex: 1,
+                        backgroundColor: palette.tile,
+                        borderRadius: 8,
+                        borderWidth: 1,
+                        borderColor: palette.border,
+                        padding: 8,
+                        gap: 2,
+                      }}
+                    >
+                      <Text style={{ color: palette.text, fontSize: 11, fontWeight: "700" }}>
+                        {title}
+                      </Text>
+                      <Text style={{ color: palette.muted, fontSize: 10, lineHeight: 14 }}>
+                        {sub}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <Pressable
+                  onPress={() => setObStep(2)}
+                  style={{
+                    paddingHorizontal: 16,
+                    paddingVertical: 14,
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: palette.border,
+                    backgroundColor: palette.card,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text style={{ color: palette.sub, fontSize: 14, fontWeight: "600" }}>
+                    ← Back
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  testID="ob-start-plan"
+                  onPress={handleCompleteOnboarding}
+                  style={{
+                    flex: 1,
+                    backgroundColor: palette.ink,
+                    paddingVertical: 14,
+                    borderRadius: 10,
+                    alignItems: "center",
+                  }}
+                >
+                  <Text style={{ color: palette.inkText, fontSize: 15, fontWeight: "700" }}>
+                    Start Plan
+                  </Text>
+                </Pressable>
+              </View>
+            </>
+          )}
         </ScrollView>
       </KeyboardAvoidingView>
     );
@@ -4751,6 +5597,55 @@ function CutBulkMobileScreen() {
         : palette.sub;
 
   const plannedPreCreditKcal = Math.round(ledger.plannedLiftPreCreditKcal ?? 0);
+
+  const setupChecklistRows = [
+    {
+      id: "goal",
+      title: "Goal & BMR calibrated",
+      done: Boolean(appState.phaseConfig.onboardingCompleted),
+      actionLabel: "Edit",
+      onAction: () => {
+        syncDraftFormsFromState(appState);
+        setSettingsTab("goal");
+        setShowSettingsModal(true);
+      },
+    },
+    {
+      id: "hevy_or_plan",
+      title: "Connect Hevy or review Weekly Plan",
+      done: isHevyConnected || appState.hevyRoutines.length > 0,
+      actionLabel: isHevyConnected ? "Plan →" : "Connect",
+      secondaryLabel: !isHevyConnected ? "Plan →" : undefined,
+      onAction: () => {
+        if (isHevyConnected) {
+          setActiveTab("plan");
+        } else {
+          openHevyOAuthFlow();
+        }
+      },
+      onSecondaryAction: () => setActiveTab("plan"),
+    },
+    {
+      id: "pantry",
+      title: "Stock a Prepared Meal or Pantry Food",
+      done: appState.recipes.length > 0 || appState.brands.length > 0,
+      actionLabel: "+ Prepared",
+      onAction: () => openNewPreparedMealModal(),
+    },
+    {
+      id: "first_meal",
+      title: "Log your first meal",
+      done: appState.mealLogs.length > 0,
+      actionLabel: "+ Food",
+      onAction: () => {
+        setMealTimeHm(currentTimeHm());
+        setFoodComposer("search");
+      },
+    },
+  ];
+  const completedSetupCount = setupChecklistRows.filter((r) => r.done).length;
+  const showSetupChecklistCard =
+    !appState.phaseConfig.setupChecklistDismissed && completedSetupCount < 4;
 
   return (
     <KeyboardAvoidingView
@@ -4822,27 +5717,48 @@ function CutBulkMobileScreen() {
           </Pressable>
         </View>
 
-        <Pressable
-          testID="btn-settings"
-          accessibilityLabel="Settings"
-          hitSlop={6}
-          onPress={() => {
-            syncDraftFormsFromState(appState);
-            setShowSettingsModal(true);
-          }}
-          style={{
-            width: 34,
-            height: 34,
-            borderRadius: 8,
-            backgroundColor: palette.card,
-            borderWidth: 1,
-            borderColor: palette.border,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <IconGearNative color={palette.sub} size={16} />
-        </Pressable>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Pressable
+            testID="btn-quick-guide"
+            accessibilityLabel="Quick Guide"
+            hitSlop={6}
+            onPress={() => setShowQuickGuideModal(true)}
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 8,
+              backgroundColor: palette.card,
+              borderWidth: 1,
+              borderColor: palette.border,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Text style={{ color: palette.sub, fontSize: 14, fontWeight: "700" }}>?</Text>
+          </Pressable>
+
+          <Pressable
+            testID="btn-settings"
+            accessibilityLabel="Settings"
+            hitSlop={6}
+            onPress={() => {
+              syncDraftFormsFromState(appState);
+              setShowSettingsModal(true);
+            }}
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 8,
+              backgroundColor: palette.card,
+              borderWidth: 1,
+              borderColor: palette.border,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <IconGearNative color={palette.sub} size={16} />
+          </Pressable>
+        </View>
       </View>
 
       {notice && (
@@ -4885,6 +5801,161 @@ function CutBulkMobileScreen() {
       >
         {activeTab === "today" ? (
           <>
+            {/* Day-1 Getting Started (X/4) Setup Checklist */}
+            {showSetupChecklistCard && (
+              <View
+                style={{
+                  backgroundColor: palette.card,
+                  borderRadius: 12,
+                  padding: 13,
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                  gap: 8,
+                }}
+              >
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <Text style={{ color: palette.text, fontSize: 13.5, fontWeight: "700" }}>
+                    Getting Started · {completedSetupCount}/4
+                  </Text>
+                  <Pressable
+                    hitSlop={6}
+                    onPress={() =>
+                      commitState((prev) => ({
+                        ...prev,
+                        phaseConfig: {
+                          ...prev.phaseConfig,
+                          setupChecklistDismissed: true,
+                        },
+                      }))
+                    }
+                    style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: 7,
+                      backgroundColor: palette.subtle,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Text style={{ color: palette.sub, fontSize: 11.5 }}>✕</Text>
+                  </Pressable>
+                </View>
+
+                {setupChecklistRows.map((row, rIdx) => (
+                  <View
+                    key={row.id}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      paddingTop: rIdx === 0 ? 2 : 7,
+                      borderTopWidth: rIdx === 0 ? 0 : 1,
+                      borderTopColor: palette.border,
+                      gap: 8,
+                    }}
+                  >
+                    <Pressable
+                      onPress={row.onAction}
+                      style={{
+                        flex: 1,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 8,
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 20,
+                          height: 20,
+                          borderRadius: 6,
+                          borderWidth: 1,
+                          borderColor: row.done ? palette.shoutoutBorder : palette.border,
+                          backgroundColor: row.done ? palette.shoutoutBg : palette.subtle,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: row.done ? palette.shoutoutAccent : palette.muted,
+                            fontSize: 11,
+                            fontWeight: "800",
+                          }}
+                        >
+                          {row.done ? "✓" : rIdx + 1}
+                        </Text>
+                      </View>
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          flex: 1,
+                          color: row.done ? palette.sub : palette.text,
+                          fontSize: 12.5,
+                          fontWeight: row.done ? "500" : "600",
+                        }}
+                      >
+                        {row.title}
+                      </Text>
+                    </Pressable>
+
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                      <Pressable
+                        hitSlop={4}
+                        onPress={row.onAction}
+                        style={{
+                          paddingHorizontal: 9,
+                          paddingVertical: 4,
+                          borderRadius: 6,
+                          borderWidth: 1,
+                          borderColor: row.done ? palette.border : palette.ink,
+                          backgroundColor: row.done ? palette.subtle : palette.card,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: row.done ? palette.sub : palette.text,
+                            fontSize: 11,
+                            fontWeight: "700",
+                          }}
+                        >
+                          {row.actionLabel}
+                        </Text>
+                      </Pressable>
+
+                      {row.secondaryLabel && row.onSecondaryAction && (
+                        <Pressable
+                          hitSlop={4}
+                          onPress={row.onSecondaryAction}
+                          style={{
+                            paddingHorizontal: 8,
+                            paddingVertical: 4,
+                            borderRadius: 6,
+                            backgroundColor: palette.subtle,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: palette.sub,
+                              fontSize: 11,
+                              fontWeight: "600",
+                            }}
+                          >
+                            {row.secondaryLabel}
+                          </Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  </View>
+                ))}
+              </View>
+            )}
+
             {/* 1. Shoutout / Motivation Strip */}
             <View
               style={{
@@ -5185,6 +6256,7 @@ function CutBulkMobileScreen() {
               <View
                 style={{
                   flexDirection: "row",
+                  flexWrap: "wrap",
                   alignItems: "center",
                   justifyContent: "space-between",
                   gap: 6,
@@ -5193,7 +6265,7 @@ function CutBulkMobileScreen() {
                 <Text style={{ color: palette.text, fontSize: 15, fontWeight: "700" }}>
                   Meals
                 </Text>
-                <View style={{ flexDirection: "row", gap: 6 }}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
                   <Pressable
                     testID="btn-add-food"
                     hitSlop={6}
@@ -5207,19 +6279,48 @@ function CutBulkMobileScreen() {
                       borderWidth: 1,
                       borderColor: foodComposer === "search" ? palette.ink : palette.border,
                       backgroundColor: foodComposer === "search" ? palette.ink : palette.card,
-                      paddingHorizontal: 10,
-                      paddingVertical: 6,
+                      paddingHorizontal: 9,
+                      paddingVertical: 5.5,
                       borderRadius: 7,
                     }}
                   >
                     <Text
                       style={{
                         color: foodComposer === "search" ? palette.inkText : palette.text,
-                        fontSize: 12,
+                        fontSize: 11.5,
                         fontWeight: "600",
                       }}
                     >
                       + Food
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    testID="btn-describe-meal"
+                    hitSlop={6}
+                    onPress={() => {
+                      if (foodComposer !== "describe") {
+                        setMealTimeHm(currentTimeHm());
+                      }
+                      setFoodComposer((m) => (m === "describe" ? "none" : "describe"));
+                    }}
+                    style={{
+                      borderWidth: 1,
+                      borderColor: foodComposer === "describe" ? palette.ink : palette.border,
+                      backgroundColor: foodComposer === "describe" ? palette.ink : palette.card,
+                      paddingHorizontal: 8,
+                      paddingVertical: 5.5,
+                      borderRadius: 7,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: foodComposer === "describe" ? palette.inkText : palette.text,
+                        fontSize: 11.5,
+                        fontWeight: "600",
+                      }}
+                    >
+                      Describe
                     </Text>
                   </Pressable>
 
@@ -5231,12 +6332,12 @@ function CutBulkMobileScreen() {
                       borderWidth: 1,
                       borderColor: palette.border,
                       backgroundColor: palette.card,
-                      paddingHorizontal: 9,
-                      paddingVertical: 6,
+                      paddingHorizontal: 8,
+                      paddingVertical: 5.5,
                       borderRadius: 7,
                     }}
                   >
-                    <Text style={{ color: palette.text, fontSize: 12, fontWeight: "600" }}>
+                    <Text style={{ color: palette.text, fontSize: 11.5, fontWeight: "600" }}>
                       + Prepared
                     </Text>
                   </Pressable>
@@ -5251,15 +6352,15 @@ function CutBulkMobileScreen() {
                       borderWidth: 1,
                       borderColor: foodComposer === "custom" ? palette.ink : palette.border,
                       backgroundColor: foodComposer === "custom" ? palette.ink : palette.card,
-                      paddingHorizontal: 9,
-                      paddingVertical: 6,
+                      paddingHorizontal: 8,
+                      paddingVertical: 5.5,
                       borderRadius: 7,
                     }}
                   >
                     <Text
                       style={{
                         color: foodComposer === "custom" ? palette.inkText : palette.text,
-                        fontSize: 12,
+                        fontSize: 11.5,
                         fontWeight: "600",
                       }}
                     >
@@ -5440,6 +6541,54 @@ function CutBulkMobileScreen() {
                     </Pressable>
                   ))}
                 </ScrollView>
+              )}
+
+              {/* 1-Line Smart Phrase Describe Bar -> Builds Editable Meal Draft */}
+              {foodComposer === "describe" && (
+                <View
+                  style={{
+                    backgroundColor: palette.subtle,
+                    borderRadius: 9,
+                    padding: 10,
+                    gap: 7,
+                  }}
+                >
+                  <Text style={{ color: palette.sub, fontSize: 11.5, fontWeight: "600" }}>
+                    Describe items to build an editable meal draft
+                  </Text>
+                  <View style={{ flexDirection: "row", gap: 6 }}>
+                    <TextInput
+                      value={describePhrase}
+                      onChangeText={setDescribePhrase}
+                      onSubmitEditing={handleBuildDraftFromDescription}
+                      returnKeyType="done"
+                      placeholder="e.g. 2 eggs + 150g greek yogurt + 1 banana"
+                      placeholderTextColor={palette.muted}
+                      style={{
+                        flex: 1,
+                        backgroundColor: palette.card,
+                        color: palette.text,
+                        borderRadius: 7,
+                        paddingHorizontal: 10,
+                        paddingVertical: 7,
+                        fontSize: 12.5,
+                      }}
+                    />
+                    <Pressable
+                      onPress={handleBuildDraftFromDescription}
+                      style={{
+                        backgroundColor: palette.ink,
+                        paddingHorizontal: 12,
+                        justifyContent: "center",
+                        borderRadius: 7,
+                      }}
+                    >
+                      <Text style={{ color: palette.inkText, fontSize: 12, fontWeight: "700" }}>
+                        Build Draft
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
               )}
 
               {/* Meal Draft Composer + Live Generic Food Inventory Search */}
@@ -7695,70 +8844,92 @@ function CutBulkMobileScreen() {
                 )}
 
                 {isHevyConnected ? (
-                  <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
-                    <Pressable
-                      testID="btn-save-routine"
-                      disabled={displayedExercises.length === 0 || isPushingRoutine}
-                      onPress={() => void handlePushRoutineToHevy()}
-                      style={{
-                        flex: 1,
-                        backgroundColor: palette.hevyLink,
-                        paddingVertical: 12,
-                        borderRadius: 9,
-                        alignItems: "center",
-                        opacity:
-                          displayedExercises.length === 0 || isPushingRoutine ? 0.45 : 1,
-                      }}
-                    >
-                      <Text style={{ color: "#FFFFFF", fontSize: 14, fontWeight: "700" }}>
-                        {isPushingRoutine ? "Syncing..." : "Sync Routine to Hevy"}
-                      </Text>
-                    </Pressable>
-
-                    {planViewMode === "saved" &&
-                    activeSavedRoutine &&
-                    activeSavedRoutine.id.startsWith("rt_") ? (
+                  <View style={{ gap: 8, marginTop: 4 }}>
+                    <View style={{ flexDirection: "row", gap: 8 }}>
                       <Pressable
-                        onPress={() => {
-                          commitState((prev) => {
-                            const remaining = prev.hevyRoutines.filter(
-                              (r) => r.id !== activeSavedRoutine.id
-                            );
-                            if (remaining.length === 0) setPlanViewMode("week");
-                            return { ...prev, hevyRoutines: remaining };
-                          });
-                          setSavedRoutineIdx(0);
-                          flashNotice("Draft removed");
-                        }}
+                        testID="btn-save-routine"
+                        disabled={displayedExercises.length === 0 || isPushingRoutine}
+                        onPress={() => void handlePushRoutineToHevy()}
                         style={{
-                          borderWidth: 1,
-                          borderColor: palette.border,
-                          backgroundColor: palette.subtle,
-                          paddingHorizontal: 14,
-                          justifyContent: "center",
+                          flex: 1,
+                          backgroundColor: palette.hevyLink,
+                          paddingVertical: 12,
                           borderRadius: 9,
+                          alignItems: "center",
+                          opacity:
+                            displayedExercises.length === 0 || isPushingRoutine ? 0.45 : 1,
                         }}
                       >
-                        <Text style={{ color: palette.protein, fontSize: 13, fontWeight: "600" }}>
-                          Delete
+                        <Text style={{ color: "#FFFFFF", fontSize: 14, fontWeight: "700" }}>
+                          {isPushingRoutine ? "Syncing..." : "Sync Routine to Hevy"}
                         </Text>
                       </Pressable>
-                    ) : (
+
+                      {planViewMode === "saved" &&
+                      activeSavedRoutine &&
+                      activeSavedRoutine.id.startsWith("rt_") ? (
+                        <Pressable
+                          onPress={() => {
+                            commitState((prev) => {
+                              const remaining = prev.hevyRoutines.filter(
+                                (r) => r.id !== activeSavedRoutine.id
+                              );
+                              if (remaining.length === 0) setPlanViewMode("week");
+                              return { ...prev, hevyRoutines: remaining };
+                            });
+                            setSavedRoutineIdx(0);
+                            flashNotice("Draft removed");
+                          }}
+                          style={{
+                            borderWidth: 1,
+                            borderColor: palette.border,
+                            backgroundColor: palette.subtle,
+                            paddingHorizontal: 14,
+                            justifyContent: "center",
+                            borderRadius: 9,
+                          }}
+                        >
+                          <Text style={{ color: palette.protein, fontSize: 13, fontWeight: "600" }}>
+                            Delete
+                          </Text>
+                        </Pressable>
+                      ) : (
+                        <Pressable
+                          disabled={displayedExercises.length === 0}
+                          onPress={handleSaveLocalRoutineDraft}
+                          style={{
+                            borderWidth: 1,
+                            borderColor: palette.border,
+                            backgroundColor: palette.subtle,
+                            paddingHorizontal: 13,
+                            justifyContent: "center",
+                            borderRadius: 9,
+                            opacity: displayedExercises.length === 0 ? 0.45 : 1,
+                          }}
+                        >
+                          <Text style={{ color: palette.text, fontSize: 12.5, fontWeight: "600" }}>
+                            Save Draft
+                          </Text>
+                        </Pressable>
+                      )}
+                    </View>
+
+                    {planViewMode === "week" && resolvedLiftWeekdays.length > 1 && (
                       <Pressable
-                        disabled={displayedExercises.length === 0}
-                        onPress={handleSaveLocalRoutineDraft}
+                        disabled={isPushingRoutine}
+                        onPress={() => void handlePushAllWeekLiftDaysToHevy()}
                         style={{
                           borderWidth: 1,
-                          borderColor: palette.border,
-                          backgroundColor: palette.subtle,
-                          paddingHorizontal: 13,
-                          justifyContent: "center",
-                          borderRadius: 9,
-                          opacity: displayedExercises.length === 0 ? 0.45 : 1,
+                          borderColor: palette.hevyLink,
+                          backgroundColor: palette.card,
+                          paddingVertical: 9,
+                          borderRadius: 8,
+                          alignItems: "center",
+                          opacity: isPushingRoutine ? 0.5 : 1,
                         }}
                       >
-                        <Text style={{ color: palette.text, fontSize: 12.5, fontWeight: "600" }}>
-                          Save Draft
+                        <Text style={{ color: palette.hevyLink, fontSize: 12.5, fontWeight: "700" }}>
+                          Sync All {resolvedLiftWeekdays.length} Lift Days
                         </Text>
                       </Pressable>
                     )}
@@ -8053,18 +9224,98 @@ function CutBulkMobileScreen() {
                 </View>
               </View>
 
-              <Pressable
-                onPress={() => {
-                  syncDraftFormsFromState(appState);
-                  setSettingsTab("goal");
-                  setShowSettingsModal(true);
-                }}
-                style={{ alignSelf: "flex-start", paddingVertical: 2 }}
-              >
-                <Text style={{ color: palette.sub, fontSize: 12, fontWeight: "600" }}>
-                  Weight syncs from Hevy · Check in →
+              {appState.scaleEntries.length < 2 && (
+                <Text style={{ color: palette.muted, fontSize: 11.5, lineHeight: 16 }}>
+                  Log weight in Hevy or check in 2–3×/wk to plot your smoothed trend.
                 </Text>
-              </Pressable>
+              )}
+
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <Pressable
+                  onPress={() => {
+                    syncDraftFormsFromState(appState);
+                    setSettingsTab("goal");
+                    setShowSettingsModal(true);
+                  }}
+                  style={{ paddingVertical: 2 }}
+                >
+                  <Text style={{ color: palette.sub, fontSize: 12, fontWeight: "600" }}>
+                    Weight syncs from Hevy · Goal →
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => {
+                    if (!showProgressCheckIn) {
+                      setCheckInWeightInput(formatWeightNumber(ledger.currentWeightKg, unit));
+                    }
+                    setShowProgressCheckIn((v) => !v);
+                  }}
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: 7,
+                    borderWidth: 1,
+                    borderColor: showProgressCheckIn ? palette.ink : palette.border,
+                    backgroundColor: showProgressCheckIn ? palette.ink : palette.subtle,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: showProgressCheckIn ? palette.inkText : palette.text,
+                      fontSize: 12,
+                      fontWeight: "700",
+                    }}
+                  >
+                    Check in
+                  </Text>
+                </Pressable>
+              </View>
+
+              {showProgressCheckIn && (
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <TextInput
+                    value={checkInWeightInput}
+                    onChangeText={setCheckInWeightInput}
+                    keyboardType="decimal-pad"
+                    placeholder={`${formatWeightNumber(ledger.currentWeightKg, unit)} ${unit}`}
+                    placeholderTextColor={palette.muted}
+                    style={{
+                      flex: 1,
+                      backgroundColor: palette.subtle,
+                      color: palette.text,
+                      borderRadius: 8,
+                      paddingHorizontal: 10,
+                      paddingVertical: 8,
+                      fontSize: 13.5,
+                      fontWeight: "600",
+                    }}
+                  />
+                  <Pressable
+                    onPress={() => {
+                      handleWeightCheckIn();
+                      setShowProgressCheckIn(false);
+                    }}
+                    style={{
+                      backgroundColor: palette.ink,
+                      paddingHorizontal: 16,
+                      justifyContent: "center",
+                      borderRadius: 8,
+                    }}
+                  >
+                    <Text style={{ color: palette.inkText, fontSize: 13, fontWeight: "700" }}>
+                      Save
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
             </View>
 
             <View
@@ -8527,22 +9778,56 @@ function CutBulkMobileScreen() {
                             {ing.quantity} {ing.unit} ({Math.round(ing.grams)}g) · {ingKcal} kcal
                           </Text>
                         </View>
-                        <Pressable
-                          hitSlop={6}
-                          onPress={() =>
-                            setPrepIngredients((prev) => prev.filter((x) => x.id !== ing.id))
-                          }
-                          style={{
-                            width: 34,
-                            height: 34,
-                            borderRadius: 7,
-                            backgroundColor: palette.subtle,
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <Text style={{ color: palette.sub, fontSize: 12 }}>✕</Text>
-                        </Pressable>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                          <Pressable
+                            hitSlop={6}
+                            onPress={() => handleStepPreparedIngredientQty(ing.id, -1)}
+                            style={{
+                              width: 32,
+                              height: 32,
+                              borderRadius: 7,
+                              backgroundColor: palette.subtle,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <Text style={{ color: palette.sub, fontSize: 14, fontWeight: "700" }}>
+                              −
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            hitSlop={6}
+                            onPress={() => handleStepPreparedIngredientQty(ing.id, 1)}
+                            style={{
+                              width: 32,
+                              height: 32,
+                              borderRadius: 7,
+                              backgroundColor: palette.subtle,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <Text style={{ color: palette.sub, fontSize: 14, fontWeight: "700" }}>
+                              +
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            hitSlop={6}
+                            onPress={() =>
+                              setPrepIngredients((prev) => prev.filter((x) => x.id !== ing.id))
+                            }
+                            style={{
+                              width: 32,
+                              height: 32,
+                              borderRadius: 7,
+                              backgroundColor: palette.subtle,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <Text style={{ color: palette.sub, fontSize: 12 }}>✕</Text>
+                          </Pressable>
+                        </View>
                       </View>
                     );
                   })}
@@ -8581,6 +9866,165 @@ function CutBulkMobileScreen() {
                   </Text>
                 </Pressable>
               </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Quick Guide Modal ("How CutBulk Works" — 4 Compact Setup Cards) */}
+      <Modal
+        visible={showQuickGuideModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowQuickGuideModal(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(10,10,12,0.48)",
+            justifyContent: "flex-end",
+          }}
+        >
+          <View
+            style={{
+              maxHeight: "88%",
+              backgroundColor: palette.card,
+              borderTopLeftRadius: 18,
+              borderTopRightRadius: 18,
+              paddingTop: 16,
+              paddingHorizontal: 18,
+              paddingBottom: 20 + bottomSafePadding,
+              gap: 12,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <Text style={{ color: palette.text, fontSize: 16, fontWeight: "700" }}>
+                How CutBulk Works
+              </Text>
+              <Pressable
+                hitSlop={6}
+                onPress={() => setShowQuickGuideModal(false)}
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 8,
+                  backgroundColor: palette.subtle,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text style={{ color: palette.sub, fontSize: 13 }}>✕</Text>
+              </Pressable>
+            </View>
+
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ gap: 10, paddingBottom: 12 }}
+            >
+              {[
+                {
+                  title: "1. Goal & Adaptive Burn",
+                  body: "Daily kcal & macros adjust to your BMR, planned lift days, synced Hevy workouts, and extra cardio.",
+                  onOpen: () => {
+                    setShowQuickGuideModal(false);
+                    syncDraftFormsFromState(appState);
+                    setSettingsTab("goal");
+                    setShowSettingsModal(true);
+                  },
+                },
+                {
+                  title: "2. Prepared Meals & Food API",
+                  body: "Search USDA & OpenFoodFacts, batch-cook home meals in servings, scan barcodes, or describe meals in 1 line.",
+                  onOpen: () => {
+                    setShowQuickGuideModal(false);
+                    setSettingsTab("kitchen");
+                    setShowSettingsModal(true);
+                  },
+                },
+                {
+                  title: "3. Weekly Plan & Hevy Sync",
+                  body: "Map lift weekdays (45m/60m/75m), calibrate set volume to your deficit or surplus, and sync routines to Hevy.",
+                  onOpen: () => {
+                    setShowQuickGuideModal(false);
+                    setActiveTab("plan");
+                  },
+                },
+                {
+                  title: "4. Progress & Weigh-Ins",
+                  body: "Track your smoothed trend weight against your target plan line and review 7-day calorie consistency.",
+                  onOpen: () => {
+                    setShowQuickGuideModal(false);
+                    setActiveTab("progress");
+                  },
+                },
+              ].map((card) => (
+                <View
+                  key={card.title}
+                  style={{
+                    backgroundColor: palette.tile,
+                    borderRadius: 11,
+                    borderWidth: 1,
+                    borderColor: palette.border,
+                    padding: 12,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 10,
+                  }}
+                >
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <Text style={{ color: palette.text, fontSize: 13.5, fontWeight: "700" }}>
+                      {card.title}
+                    </Text>
+                    <Text style={{ color: palette.sub, fontSize: 12, lineHeight: 17 }}>
+                      {card.body}
+                    </Text>
+                  </View>
+
+                  <Pressable
+                    onPress={card.onOpen}
+                    style={{
+                      backgroundColor: palette.card,
+                      borderWidth: 1,
+                      borderColor: palette.ink,
+                      paddingHorizontal: 11,
+                      paddingVertical: 6,
+                      borderRadius: 7,
+                    }}
+                  >
+                    <Text style={{ color: palette.text, fontSize: 11.5, fontWeight: "700" }}>
+                      Open
+                    </Text>
+                  </Pressable>
+                </View>
+              ))}
+
+              <Pressable
+                onPress={() => {
+                  syncDraftFormsFromState(appState);
+                  setShowQuickGuideModal(false);
+                  setObStep(1);
+                  setReopenOnboarding(true);
+                }}
+                style={{
+                  backgroundColor: palette.ink,
+                  paddingVertical: 12,
+                  borderRadius: 9,
+                  alignItems: "center",
+                  marginTop: 2,
+                }}
+              >
+                <Text style={{ color: palette.inkText, fontSize: 13.5, fontWeight: "700" }}>
+                  Run Onboarding Wizard
+                </Text>
+              </Pressable>
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
@@ -9067,23 +10511,54 @@ function CutBulkMobileScreen() {
                     </View>
                   </View>
 
-                  <Pressable
-                    onPress={() => {
-                      syncDraftFormsFromState(appState);
-                      setShowSettingsModal(false);
-                      setReopenOnboarding(true);
-                    }}
+                  <View
                     style={{
                       borderTopWidth: 1,
                       borderTopColor: palette.border,
                       paddingTop: 10,
-                      alignItems: "center",
+                      gap: 8,
                     }}
                   >
-                    <Text style={{ color: palette.sub, fontSize: 12.5, fontWeight: "600" }}>
-                      Open Full Goal Setup Wizard
-                    </Text>
-                  </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        setShowSettingsModal(false);
+                        setShowQuickGuideModal(true);
+                      }}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        backgroundColor: palette.subtle,
+                        borderRadius: 8,
+                        paddingHorizontal: 12,
+                        paddingVertical: 9,
+                      }}
+                    >
+                      <Text style={{ color: palette.text, fontSize: 12.5, fontWeight: "600" }}>
+                        Quick Guide & Setup
+                      </Text>
+                      <Text style={{ color: palette.sub, fontSize: 12, fontWeight: "700" }}>
+                        Open →
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => {
+                        syncDraftFormsFromState(appState);
+                        setShowSettingsModal(false);
+                        setObStep(1);
+                        setReopenOnboarding(true);
+                      }}
+                      style={{
+                        paddingVertical: 4,
+                        alignItems: "center",
+                      }}
+                    >
+                      <Text style={{ color: palette.sub, fontSize: 12.5, fontWeight: "600" }}>
+                        Open Full Goal Setup Wizard
+                      </Text>
+                    </Pressable>
+                  </View>
                 </>
               ) : settingsTab === "kitchen" ? (
                 <>
@@ -9238,11 +10713,100 @@ function CutBulkMobileScreen() {
                     )}
                   </View>
 
-                  {/* Sub-Section 2: Pantry Foods + Barcode Lookup */}
+                  {/* Sub-Section 2: Pantry Foods + Generic Food API Search + Barcode Lookup */}
                   <View style={{ gap: 8, paddingTop: 6 }}>
                     <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>
                       Pantry Foods
                     </Text>
+
+                    {/* Generic Food API Search to Stock Pantry */}
+                    <View
+                      style={{
+                        backgroundColor: palette.subtle,
+                        borderRadius: 9,
+                        padding: 10,
+                        gap: 7,
+                      }}
+                    >
+                      <TextInput
+                        value={pantryApiQuery}
+                        onChangeText={setPantryApiQuery}
+                        placeholder="Search USDA & OpenFoodFacts to stock pantry..."
+                        placeholderTextColor={palette.muted}
+                        style={{
+                          backgroundColor: palette.card,
+                          color: palette.text,
+                          borderRadius: 7,
+                          paddingHorizontal: 10,
+                          paddingVertical: 7,
+                          fontSize: 12.5,
+                        }}
+                      />
+                      {isSearchingPantryApi && (
+                        <Text style={{ color: palette.muted, fontSize: 11 }}>
+                          Searching USDA & OpenFoodFacts...
+                        </Text>
+                      )}
+                      {pantryApiResults.slice(0, 6).map((hit) => {
+                        const stocked = appState.brands.some(
+                          (b) => b.id === resolvePantryStockBrandId(hit)
+                        );
+                        return (
+                          <View
+                            key={hit.id}
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              paddingVertical: 4,
+                              gap: 8,
+                            }}
+                          >
+                            <View style={{ flex: 1 }}>
+                              <Text
+                                numberOfLines={1}
+                                style={{ color: palette.text, fontSize: 12.5, fontWeight: "600" }}
+                              >
+                                {hit.brandName ? `${hit.brandName} · ${hit.name}` : hit.name}
+                              </Text>
+                              <Text
+                                style={{
+                                  color: palette.muted,
+                                  fontSize: 11,
+                                  fontVariant: ["tabular-nums"],
+                                }}
+                              >
+                                {hit.sourceBadge} · {hit.servingLabel} ·{" "}
+                                {Math.round(hit.nutrientsPerServing.calories)} kcal ·{" "}
+                                {Math.round(hit.nutrientsPerServing.proteinG)}g P
+                              </Text>
+                            </View>
+                            <Pressable
+                              disabled={stocked}
+                              onPress={() => handleStockGenericApiItemToPantry(hit)}
+                              style={{
+                                backgroundColor: stocked ? palette.card : palette.ink,
+                                borderWidth: 1,
+                                borderColor: stocked ? palette.border : palette.ink,
+                                paddingHorizontal: 10,
+                                paddingVertical: 5,
+                                borderRadius: 6,
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: stocked ? palette.sub : palette.inkText,
+                                  fontSize: 11.5,
+                                  fontWeight: "700",
+                                }}
+                              >
+                                {stocked ? "✓ Stocked" : "+ Stock"}
+                              </Text>
+                            </Pressable>
+                          </View>
+                        );
+                      })}
+                    </View>
 
                     <View
                       style={{
@@ -9676,10 +11240,14 @@ function CutBulkMobileScreen() {
                         setExtraHevyTemplates([]);
                         setExerciseHistoryById({});
                         setSelectedDateOffset(0);
+                        setObStep(1);
                         void Storage.setItemAsync(
                           MOBILE_STATE_STORAGE_KEY,
                           JSON.stringify(fresh)
                         ).catch(() => {});
+                        void Storage.removeItemAsync(MOBILE_OB_DRAFT_STORAGE_KEY).catch(
+                          () => {}
+                        );
                         persistHevyAuthSnapshot({});
                         setShowSettingsModal(false);
                         flashNotice("Cleared local data");

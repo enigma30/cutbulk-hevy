@@ -46,7 +46,8 @@ This repository is structured so **any autonomous AI coding agent or human engin
 | [`FEATURES.md`](./FEATURES.md) | **Product & Science Spec:** `F-01` .. `F-12` user stories, Helms/Israetel/MacroFactor rules, edge cases, and acceptance criteria. |
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | **System Design & Math:** Package DAG, Zod schemas, deterministic EWMA/TDEE/Cut Shield equations, `CalorieTracker` sanitization map, and `cb_*` storage. |
 | [`docs/HEVY_API_CONTRACT.md`](./docs/HEVY_API_CONTRACT.md) | **Official Hevy API Spec:** Verbatim OpenAPI 3.0 endpoints, OAuth scopes & 1h refresh, `Hevy-Signature` webhooks, rate limits, and 6 API pitfalls. |
-| [`docs/UX_AND_PRODUCT_SPEC.md`](./docs/UX_AND_PRODUCT_SPEC.md) | **4-Tab Lifter UX:** `Phase Hub`, `Routine AI`, `Fuel Log`, `Pantry & Sync` wireframes, telemetry tokens, and 30-Day Sample Athlete Demo flows. |
+| [`docs/ONBOARDING_AND_CUJ_GUIDE.md`](./docs/ONBOARDING_AND_CUJ_GUIDE.md) | **Onboarding & CUJ Playbook:** Step-by-step 3-step onboarding wizard, Day-1 setup checklist, Generic Food API & Prepared Meals setup, Hevy routine sync, and daily tracking CUJs (`CUJ-01`..`CUJ-08`). |
+| [`docs/UX_AND_PRODUCT_SPEC.md`](./docs/UX_AND_PRODUCT_SPEC.md) | **Product UX Spec:** Minimal `Today` \| `Plan` \| `Progress` + `⚙️` Settings design tokens, editorial light/graphite surfaces, and layout specs. |
 | [`docs/IMPLEMENTATION_PLAN.md`](./docs/IMPLEMENTATION_PLAN.md) | **Execution Blueprint:** File-by-file phased implementation guide (Phases 1–8, Dec 22–30, 2026). |
 
 ---

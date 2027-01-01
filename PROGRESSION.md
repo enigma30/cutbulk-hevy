@@ -13,7 +13,7 @@
 | **Phase 6** | 4-Tab Athletic Telemetry PWA & 30-Day Interactive Sample Athlete Demo | `CB-032`..`CB-036` | **DONE** | `100%` |
 | **Phase 7** | Opt-In `800x800` Workout Card, Responsive QA & Production Build | `CB-037`..`CB-039` | **DONE** | `100%` |
 | **Phase 8** | Expo Mobile Companion (`SDK 58`, `API 36`) & Isolated Cloud Run Deploy | `CB-040`..`CB-041` | **LIVE** | `95%` *(Portal URL paste `CB-042` remaining)* |
-| **Phase 9** | Focused 1-CUJ 3-Tab Minimal UX (`Today` \| `Plan` \| `Progress`), Generic Food API & Prepared Meals | `CB-043`, `CB-049`..`CB-051` | **DONE** | `100%` |
+| **Phase 9** | Focused 1-CUJ 3-Tab Minimal UX, Guided 3-Step Onboarding, Generic Food API & Prepared Meals | `CB-043`, `CB-049`..`CB-052` | **DONE** | `100%` |
 
 ---
 
@@ -29,7 +29,7 @@
 | `@cutbulk/hevy-client` | **PASS** | **PASS** (`12` tests) | Workspace TS | **PASS** (`76` Hevy templates) |
 | `@cutbulk/ai-vision` | **PASS** | **PASS** (`5` tests) | Workspace TS | **PASS** (`USDA FDC + OpenFoodFacts`) |
 | `@cutbulk/web` (`apps/web` PWA) | **PASS** | **PASS** (`3` unit + live HTTPS E2E) | **PASS** (`22/22` Next.js 15 routes) | **PASS** |
-| `@cutbulk/mobile` (`apps/mobile` Expo) | **PASS** | `20/20` Expo Doctor + iOS & Android Simulators E2E | **PASS** (`SDK 58.1.5`, `targetSdkVersion 36`, `versionCode 7`) | **PASS** |
+| `@cutbulk/mobile` (`apps/mobile` Expo) | **PASS** | `20/20` Expo Doctor + iOS & Android Simulators E2E | **PASS** (`SDK 58.1.5`, `targetSdkVersion 36`, `versionCode 8`) | **PASS** |
 
 ---
 
@@ -81,3 +81,7 @@
 ### `2026-12-26` — Session 9: 3-Tab Minimal Shell (`Today` | `Plan` | `Progress`), Generic Food Inventory API, Prepared Meals & Utensil-Free v1 (`CB-051`)
 - Shipped the minimal 3-tab shell (`Today` | `Plan` | `Progress` + top-right `⚙️` Settings) across Web PWA (`apps/web`) and Native Mobile (`apps/mobile`, `versionCode: 7`): stable morning lift-day pre-credit targets, 7-day `Mon..Sun` weekday `Plan` strip with user Hevy routines first + `+ New` manual routine builder, read-only `Trend vs. Plan` SVG weight chart + 7-day compliance strip + explicit target adjustment cards, auto-focus Hevy sync, editable session kcal overrides, cardio-overlap notice, and end-of-day `"Logged everything?"` partial-day TDEE protection (`incompleteLogDateKeys`).
 - Added live **Generic Food Inventory Search** (`GET /api/food-search` + `packages/ai-vision/src/foodInventoryApi.ts` merging USDA FoodData Central, OpenFoodFacts, and 42 local USDA staples + `POST /api/lookup-barcode`), **Prepared Meal Builder** (*"Meals We Prepare"* via `buildCalibratedRecipe` with ingredient `nutrientsPer100g` snapshots, per-serving macro preview, and 1-tap `"Prepared Today"` pins), free-form meal draft edits (`applyFreeFormCorrectionToDraft`), companion suggestions, and starter pantry onboarding while removing all v1 custom utensil/bowl UI (`62/62` tests passing).
+
+### `2026-12-31` — Session 10: Guided 3-Step Onboarding Wizard, Day-1 Setup Checklist, `?` Quick Guide & CUJ Playbook (`CB-052`)
+- Authored `docs/ONBOARDING_AND_CUJ_GUIDE.md` (`CUJ-01`..`CUJ-08`) and shipped the 3-step guided Onboarding Wizard (`1 · Goal` → `2 · Training` → `3 · Foods`) across `apps/web` and `apps/mobile` (`versionCode: 8`) with OAuth draft persistence (`cutbulk_hevy_onboarding_draft_v1`), preset-safe Hevy weight import, and Web `Daily Activity` baseline parity.
+- Added the dismissible Day-1 **`Getting Started · X/4`** setup checklist card on `Today`, top-header **`?` Quick Guide** modal sheet (`How CutBulk Works` + `Re-open Setup Wizard`), Pantry live `/api/food-search` **`+ Stock`** + Web Label Photo OCR (`/api/parse-label`), inline **`−` / `+`** ingredient steppers in the Prepared Meal Builder, Mobile **`Describe`** multi-item phrase drafter, **`Sync All N Lift Days`** + local warmup/`weight_kg` preservation in `Plan`, and inline weight check-in on `Progress`.

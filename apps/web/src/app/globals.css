@@ -210,15 +210,40 @@ body {
   cursor: pointer;
 }
 
-/* Segmented Tab Bar (Settings Modal & Intensity Selector) */
+/* Segmented Tab Bar (Settings Modal, Onboarding Steps & Activity Selector) */
 .cb-seg-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   background: var(--bg-subtle);
   border: 1px solid var(--border-line);
   border-radius: 9px;
   padding: 3px;
   gap: 3px;
+}
+
+.cb-seg-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-line);
+  border-radius: 9px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.cb-checklist-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-line);
+  font-size: 0.79rem;
+}
+
+.cb-checklist-row:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
 }
 
 .cb-seg-btn {
