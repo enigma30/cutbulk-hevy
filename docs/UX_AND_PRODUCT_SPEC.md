@@ -1,167 +1,76 @@
-# UX & Product Specification — CutBulk AI (Smart Cut & Bulk Routine Coach for Hevy)
+# UX & Product Specification — CutBulk AI
 
-## 1. Product Positioning & Companion Architecture
+## 1. Product Positioning & Companion Boundary
 
-### 1.1 Core Value Proposition
-The core mission of **CutBulk AI** (`cutbulk-hevy`) is **AI that creates and maintains a lifter's coupled Cut or Bulk routine across both Hevy workouts and daily nutrition**:
-1. **Training Side (Hevy Routines):** Creates or converts Hevy routines for **Cut (Strength Preservation / Minimum Effective Volume)** vs. **Lean Bulk (Hypertrophy Volume Allocation)**, and continuously maintains set volume as real workout recovery data arrives via Hevy webhooks.
-2. **Nutrition Side (Scale-Calibrated Fuel Routine):** Maintains true TDEE from Hevy's 7-day smoothed bodyweight trend, shifts recovery carbs onto heavy Hevy lift days, and makes hitting daily protein/calorie targets take `<10 seconds` per meal.
+**One-Line Promise:** *Pick a goal once. Every day CutBulk tells you what to eat, logs food in seconds, and keeps your Hevy training calibrated for a cut or bulk.*
 
-### 1.2 Complementary Companion Boundary (Non-Competing With Hevy)
-
-| Dimension | **Official Hevy App** *(In-Gym Execution)* | **CutBulk AI** *(Metabolic Phase & Routine Coach)* |
+| Dimension | **Official Hevy App** *(In-Gym Execution)* | **CutBulk AI** *(Metabolic Goal & Nutrition Companion)* |
 |---|---|---|
-| **Core Role** | Live gym set checkoffs, rest timers, plate calculator, PR celebrations, and social workout feed. | Creates & converts Hevy routines for Cut MEV vs. Lean Bulk MAV, guards strength via Cut Shield, and calibrates daily TDEE & lift-day carbs. |
-| **Primary Loop** | Real-time set logging on the gym floor (`workouts`, `body_measurements`). | Between-session physiological coaching (`GET/POST/PUT /v1/routines`, `GET /v1/exercise_history/{id}`, `GET/POST/PUT /v1/body_measurements`, `webhooks`). |
+| **Core Role** | Live gym set checkoffs, rest timers, plate calculator, PR history, and workout feed. | Calibrates daily calorie & protein targets from BMR + activity + Hevy lift burn, logs food via USDA/OpenFoodFacts & batch Prepared Meals, and adapts weekly Hevy routine sets for Cut vs. Lean Bulk. |
+| **Data Ownership** | Source of truth for completed `workouts`, `routines`, `exercise_templates`, and `body_measurements`. | Isolated `cb_*` cloud state with per-record cross-device merge (`mergeCutBulkStates`), 1-Tap Undo routine snapshots (`cb_routine_snapshots`), and portable JSON / transfer-code backups. |
 
 ---
 
-## 2. Primary User Personas & Jobs-to-Be-Done
+## 2. Information Architecture: 3-Tab Minimal Shell + `?` + `⚙️`
 
-1. **The Cutting Lifter ("Protect My Bench & Squat"):**
-   - Wants to drop `0.5–0.75%` bodyweight/week for 8–12 weeks without watching their Hevy e1RM plummet.
-   - Needs their 4-set bulk routine converted into a crisp 2–3 set heavy-tension Cut routine in Hevy, automatic carb bumps on heavy Leg/Back days, and an early-warning *Cut Shield* before overtraining costs muscle.
-2. **The Lean Bulker ("Grow Muscle, Not Waistline"):**
-   - Wants a controlled `+0.2–0.35%` bodyweight/week surplus where extra recovery capacity is systematically channeled into `+1–2` extra hypertrophy sets on priority muscles in Hevy.
-3. **The First-Time Evaluating Lifter ("Show Me How It Works in 15 Seconds"):**
-   - Opens the live URL on mobile or desktop. Needs **both** a 1-click **30-Day Interactive Sample Athlete Demo** (with live Cut Shield / Leg-Day Webhook / Routine Diff simulation) **and** a 1-tap **Connect with Hevy (OAuth)** flow to sync their real Hevy account safely (non-destructive folder creation + routine snapshot undo).
-
----
-
-## 3. End-to-End User Journeys
-
-```mermaid
-flowchart TD
-    Landing["Landing Header: Connect Hevy OAuth OR Try 30-Day Sample Demo"]
-    PhaseSetup["1. Pick Phase Goal: Cut (-0.6% BW/wk) | Lean Bulk (+0.25% BW/wk) | Recomp"]
-    RoutineChoice["2. Routine AI Setup: Convert Existing Hevy Routines OR Generate New Phase Split"]
-    SyncHevy["Creates '[CutBulk AI Cut]' Folder in Hevy (Original Routines Preserved)"]
-    DailyLoop["3. Daily Loop: Log Meals in <10s + Log/Sync Morning Scale Weight"]
-    Webhook["4. Complete Workout in Hevy App -> Instant Webhook Fired"]
-    Autopilot["5. Autopilot Engine Runs: Lift-Day Carb Shift + e1RM / Set Drop-Off Check"]
-    Action["6. 1-Tap Action: Apply Cut Shield (-1 Junk Set in Hevy + Safe Deficit Bump) or Bulk +1 Set"]
-
-    Landing --> PhaseSetup --> RoutineChoice --> SyncHevy --> DailyLoop --> Webhook --> Autopilot --> Action
-```
+- **Top Header:**
+  - Brand mark (`CB CutBulk`)
+  - **Goal Pill:** Shows `80 → 70 kg · 6m` while calibrating (`< 3` weigh-ins or `< 7` days), transitioning to `77.5 → 70 kg · 25%` once smoothed trend velocity is established, and `70 kg · Goal Reached` on completion.
+  - **`?` Quick Guide:** Concise 4-card setup & workflow sheet (`How CutBulk Works`) with 1-tap `Open` actions and `Re-open Setup Wizard`.
+  - **`⚙️` Settings:** Full-height sticky-header sheet with 4 sections (`Goal` · `Foods` · `Hevy` · `Data`), matte card surface on both Web and iOS/Android, and green status indicator when Hevy is connected.
+- **Floating 3-Tab Bottom Dock (`320px`-safe):** **`Today`** | **`Plan`** | **`Progress`**.
 
 ---
 
-## 4. Information Architecture: Streamlined 4-Tab Lifter Shell
+## 3. Screen-by-Screen UX Specification
 
-Unlike general family food trackers, every pixel of the UI is built around the **Lifter's Active Cut/Bulk Phase**.
+### 3.1 Guided 3-Step Onboarding (`1 · Goal` → `2 · Training` → `3 · Foods`)
+1. **`1 · Goal`:** `KG` / `LBS` toggle (`Ft` / `In` height in `LBS`), optional **Connect Hevy** card (persisting draft state across OAuth redirects and recalculating preset target weight from imported Hevy bodyweight), 3 presets (`Cut`, `Lean Bulk`, `Maintain`), `Current`, `Goal`, `Months`, `Age`, `Height`, `Sex`, `Daily Activity` (`Desk`, `Light`, `Active`, `Very Active`), and muscle-safe weekly pace summary.
+2. **`2 · Training`:** `Lift Days (M T W T F S S)` + `Session Cap (45m / 60m / 75m)` + live `2×2` preview (`Est. BMR`, `Target Protein`, `Lift Day Target`, `Rest Day Target`) matching `Today` to the exact calorie.
+3. **`3 · Foods`:** Utensil-free starter inventory cards (`Global Staples`, `Mediterranean`, `Plant-Based`, `Empty` — all seeded with `cookedToday: false` so zero fake pins appear on Day 1) -> **`Start Plan`**.
 
-### Global Top Bar (Persistent Across All 4 Tabs)
-- **Brand Mark + Active Phase Pill:** `CutBulk AI · 8-Wk Cut (Wk 4) · Target -0.50 kg/wk`
-- **Connection Pill:**
-  - Disconnected: Primary CTA **`Connect Hevy (OAuth)`** + Secondary CTA **`30-Day Sample Demo`**
-  - Demo Mode: Interactive bar **`Sample Athlete Demo Active`** with 4 instant scenario buttons:
-    1. `Trigger Cut Shield Alert` (simulates fast weight drop + Bench/Row rep drop-off)
-    2. `Simulate Heavy Leg Webhook` (simulates fresh Hevy Squat/RDL session -> `+280 kcal` carb shift)
-    3. `Switch to Lean Bulk Wk 6` (simulates booming recovery -> `+1` hypertrophy set unlock)
-  - Connected: Green badge **`Hevy Connected · Webhook Live`** + manual `Sync Now` icon.
+### 3.2 Tab 1 — `Today` & Single `"+ Log"` Sheet
+1. **Hero Energy Card (Self-Reconciling):**
+   - Primary figure: **`1,933 kcal left`** (or **`120 kcal over`**) alongside `204 / 2,137 eaten` and `‹ Today ›` date stepper.
+   - Single tappable equation line: `Target 2,137 = Burn 2,560 (Base 2,288 + Lift 272 planned) − Cut 423`. Tapping opens **"How this is calculated"** (`Est. BMR`, `Non-workout NEAT`, `Planned vs. Synced Hevy Lift Burn`, `Extra Cardio`, `Goal Delta`).
+   - Three macro progress tiles (`Protein`, `Carbs`, `Fat`).
+   - Non-redundant **Coach Line**: rendered only when `coachInsight.showOnToday` is true (earned shoutouts or course-correction nudges).
+2. **Collapsible 1-Line `Setup X/4` Bar:**
+   - Compact bar (`Setup 1/4 · Next: ...`) expanding to 4 real-action milestones (`Goal & BMR`, `Hevy or Weekly Plan`, `User-Created/Pinned Meal or Stocked Pantry Food`, `First Logged Meal`). Disappears at `4/4` or when dismissed (`✕`).
+3. **Deduplicated Quick-Log Chips & Slot-Grouped Meals:**
+   - Date-scoped **`Prepared Today`** pins (`cookedToday && cookedTodayDate === activeDateKey`, expiring automatically tomorrow) take priority and never duplicate in **`★ Favorites & Recents`** or **`↻ Repeat Yesterday`**.
+   - Each meal slot header (`Breakfast`, `Pre-Lift`, `Lunch`, `Post-Lift`, `Dinner`, `Snack`) includes a subtle `+ Add` action; end-of-day **`Logged everything?`** (`✓ Yes` / `Not all`) protects adaptive TDEE from partial logs.
+4. **Sticky `"+ Log"` Primary Action -> Full-Height 4-Tab Logging Sheet:**
+   - **`Search`:** Auto-focused live `/api/food-search` (local USDA + USDA FoodData Central + OpenFoodFacts) with **two-line result rows** (Line 1: full food name; Line 2: `source · serving · kcal · P` + `★`) and bottom `Quick Add` fallback.
+   - **`Prepared`:** Saved batch recipes + **`+ New Prepared Meal`** builder with explicit field labels (`Meal Name`, `Cooking Method`, `Servings`, `Ingredient Search`, `Qty`, `Unit`), inline `−` / `+` ingredient gram steppers, live per-serving preview, and clear disabled-button guidance.
+   - **`Photo / Scan`:** Meal photo vision (`/api/analyze-meal` + `$0` offline smart fallback), plus camera barcode scanning (`expo-camera` on iOS/Android) and smart multi-item text description.
+   - **`Quick kcal`:** Labeled manual macro entry with Atwater `4P + 4C + 9F` auto-calorie estimation.
+5. **Activity & Burn Sheet:**
+   - Dedicated sheet with `Cancel`, Compendium net-MET / speed-aware distance burn, inline kcal override (`✎`), duplicate Hevy-cardio warning, and bottom toast with **5-second `Undo`** on deletes.
 
----
+### 3.3 Tab 2 — `Plan`
+- **`Mon..Sun` 7-Day Strip:** Displays scheduled Lift Days (`●`), Rest Days (`–`), completed Hevy workouts (`✓`), and per-day calorie targets.
+- **Plain-Language Sessions & Hevy Link:** Shows `"Upper A · Push & Pull"`, `"Cut · Keep strength · 12 sets · ~41m"`, and `"Sends to Hevy as: <Routine Title>"`. Offline `Log Burn` uses the same `estimatePlannedLiftBurnKcal` formula as `Today`.
+- **Rest Day Card:** Shows rest-day `kcal`, `protein (g)`, and `8k–10k steps & recovery` guidance.
+- **Safe Hevy Sync:** Preserves warmups, programmed weights, supersets, and user `pinned_notes`, backs up pre-mutation JSON in `cb_routine_snapshots`, supports `Sync All N Lift Days`, and offers a replacement picker on Free Hevy accounts (`4`-routine limit).
 
-### Tab 1: `Phase Hub` *(Default Landing — Daily Autopilot & Cut Shield)*
+### 3.4 Tab 3 — `Progress`
+- **Calibration Honesty:** Shows **`Calibrating · Day N/7`** until `>= 3` weigh-ins span `>= 7` days (never premature `"On pace"` on Day 1).
+- **Weight Trend vs. Plan Chart:** Clean left y-axis labels, dashed planned trajectory vs. solid 7-day EWMA trend, weekly rate comparison (`Actual −0.40 kg/wk vs −0.38 planned`), and plain **`Check in weight`** inline input (`upsertBodyWeightSafe` to Hevy).
+- **7-Day Compliance Strip:** Counts every day with logged food (`✓` on target, `○` partial, `●` over, `–` unlogged) with legend and tap-to-inspect navigation.
 
-1. **Hero Row — Coupled Dual Gauges (2-Column Desktop / Stacked Mobile):**
-   - **Card A — Today's Net Fuel Target Ring:**
-     - Center readout: **`1,840 / 2,380 kcal`** (`540 kcal left`)
-     - Transparent formula strip underneath:
-       `Base Cut: 2,100 kcal` + `Hevy Pull Day Carb Shift: +280 kcal (+70g Carbs)` = **`2,380 kcal Net`**
-     - Badge: *`True TDEE: 2,600 kcal (7-day Hevy scale trend · Zero smartwatch double-count)`*
-     - Macro Progress Bars:
-       - **Protein (Cut Floor Locked):** `152 / 175 g` (`2.2 g/kg` muscle-retention floor)
-       - **Carbs (Training Fuel):** `195 / 275 g` (`+70 g` shifted from rest days)
-       - **Fats (Hormone Floor):** `54 / 62 g`
-   - **Card B — Phase Routine Health ("Cut Shield" / "Bulk Governor"):**
-     - **Healthy State (Green):**
-       - `Strength Retention: 99.6% e1RM across 4 compound lifts`
-       - `Weekly Volume: 11.5 sets/muscle (Optimal Cut MEV band: 10–13)`
-       - `Intra-Session Fatigue: 11% rep drop Set 1 -> Set 3 (Healthy)`
-     - **Alert State (Amber/Red — Cut Shield Triggered):**
-       - Headline: **`Cut Shield Alert: Bench & Barbell Row Strength Dipping (-4.2% e1RM)`**
-       - Evidence Pill: *`Scale dropping at -1.05% BW/wk (too fast) + Set 1->4 reps fell 10 -> 6`*
-       - Side-by-Side Remedy Preview:
-         - **Hevy Routine Trim:** `Upper A: Remove Set 4 on Barbell Row & Incline Press (keep heavy Top Sets 1–2)`
-         - **Fuel Floor Bump:** `Raise daily target +180 kcal (+20g P, +25g C) to Safe Deficit Ceiling`
-       - Actions: Primary **`1-Tap Protect Strength (Sync to Hevy)`** · Secondary **`Preview Routine Diff`** (always creates an instant backup snapshot for 1-tap restore).
-
-2. **Middle Row — 14/30-Day Scale Trend vs. Adaptive TDEE Chart (Custom Crisp SVG):**
-   - Dual series: Raw daily weigh-ins (faint dots) + **7-day EWMA Smoothed Trend** (bold line) + weekly rate badge (`-0.48 kg/wk · Target -0.50 kg/wk`).
-   - Inline Quick Weigh-In input: `[ 78.4 ] kg` -> **`Log & Sync to Hevy`** (`PUT /v1/body_measurements/{date}`).
-
-3. **Bottom Row — Recent Hevy Workouts & Note-to-Nutrition Insights:**
-   - Displays the latest synced Hevy workouts with tonnage, set count, muscle split tag (`Legs / High Glycogen`, `Upper Push`, `Pull`), and carb-shift applied.
-   - **Note-to-Nutrition Callout (P2 Polish):** If workout notes contain fatigue/cramp keywords (*"felt flat"*, *"low energy"*, *"calf cramp"*, *"dizzy"*), highlights 36-hour nutrient gaps from `nutrition-engine` (e.g., *"36h Carbs 34% below target & Sodium 1,180 mg vs 2,300 mg target — add electrolytes + 45g pre-lift carbs"*).
-   - **Opt-In Share Card Button (P1 Viral):** **`Preview & Post 800x800 Fuel Card to Hevy Workout`** (`POST /v1/workouts/{id}/images` raw `image/png`, strictly opt-in, checks `<3` existing media items).
+### 3.5 Full-Height `⚙️ Settings` (`Goal` · `Foods` · `Hevy` · `Data`)
+- Sticky header (`Settings` + `✕`) across 4 sections:
+  - **`Goal`:** Current weight check-in, timeline/BMR editor, `KG`/`LBS`, Light/Dark theme, Quick Guide.
+  - **`Foods`:** Prepared Meals CRUD + Pantry Foods CRUD (live `/api/food-search` `+ Stock`, UPC/EAN barcode lookup/camera, Web Label Photo OCR, labeled `Serving (g)` manual form; search state clears on close).
+  - **`Hevy`:** Connect/Sync/Disconnect (`Connected @user · synced HH:MM`) + 1-Tap Undo routine backups.
+  - **`Data`:** Export JSON Backup, Copy/Import Transfer Code (non-Hevy cross-device portability), `/privacy` & `/terms`, and two-step **`Confirm Reset`** local data erase.
 
 ---
 
-### Tab 2: `Routine AI` *(Create, Convert & Maintain Hevy Cut/Bulk Routines)*
+## 4. Visual Tokens ("Clean Editorial Matte — Paper & Graphite")
 
-This tab directly fulfills the primary user goal: **AI help to create and maintain your Hevy workout routine for cutting or bulking.**
-
-1. **Sub-Mode A — `Convert My Hevy Routines` (For Existing Hevy Users):**
-   - Lists user's existing Hevy routines pulled via `GET /v1/routines` with automatic volume & fatigue audit:
-     - Shows current weekly sets per muscle group (Chest, Back, Quads, Hamstrings/Glutes, Shoulders, Arms) against **Phase Optimal Bands** (*Cut MEV-MAV: 8–13 sets/wk* vs. *Lean Bulk MAV: 12–18 sets/wk*).
-   - **1-Tap AI Phase Conversion (`Adapt for My Cut` / `Adapt for My Lean Bulk`):**
-     - Generates an interactive **Before -> After Routine Diff Card** for every exercise:
-       - *Cut Conversion:* Keeps top heavy compound sets (`6–8` reps), trims excess late sets (`4 sets -> 3 sets` on compounds, `4 -> 2` on redundant isolations), sets adequate rest timers (`150–180s` on heavy compounds to preserve load), and writes clear Hevy exercise notes (*"CutBulk AI Cut: Maintain top-set weight; stop at 1–2 RIR"*).
-       - *Bulk Conversion:* Adds `+1` progressive set on user-selected priority muscles, shifts accessory rep ranges into `8–12 / 10–15` hypertrophy zones, and writes target progression notes.
-   - **Safe Sync Modes (Free-Account 4-Routine Cap Aware):**
-     - Checks `GET /v1/user/info` (`is_pro` + `weight_unit`). If `is_pro === true` (or total routines `<= 4`), offers **`Save as New Hevy Folder "[CutBulk AI Cut]"`** (`POST /v1/routine_folders` + `POST /v1/routines`).
-     - For Free Hevy accounts with `> 4` projected routines (where `POST /v1/routines` would return `403`), automatically defaults to **`Update Existing Routines in Place (with 1-Tap Undo Snapshot)`** (`PUT /v1/routines/{id}` + `cb_routine_snapshots`).
-
-2. **Sub-Mode B — `Build New Phase Routine` (AI Routine Architect from Scratch):**
-   - Clean 4-pill configurator:
-     1. **Phase:** `Cut (Strength Retention)` · `Lean Bulk (Hypertrophy)` · `Recomp`
-     2. **Schedule:** `3 Days (Full Body)` · `4 Days (Upper / Lower)` · `5 Days (UL + PPL)` · `6 Days (PPL)`
-     3. **Session Duration Cap:** `45 min` · `60 min` · `75 min`
-     4. **Priority Muscles (Pick up to 2):** `Chest` · `Back/Lats` · `Shoulders` · `Arms` · `Quads` · `Glutes/Hams`
-   - Optional free-text preference box (*"Prefer dumbbell press over flat barbell; knee-friendly quad work"*).
-   - **Deterministic Catalog Grounding:** AI selects strictly from the verified Hevy `exercise_templates` catalog (`exercise_template_id` verified prior to render), previews weekly set-per-muscle heatmap + estimated session duration, and pushes the full folder to Hevy in **1 click (`Sync Folder to Hevy`)**!
-
-3. **Sub-Mode C — `Maintenance History & Undo Snapshots`:**
-   - Chronological audit log of every Routine AI creation and Cut Shield / Bulk Governor adjustment, each with a **Before/After Set Diff** and **`1-Tap Restore in Hevy`**.
-
----
-
-### Tab 3: `Fuel Log` *(10-Second Lifter Meal Routine)*
-
-Streamlined from `CalorieTracker` to remove friction for daily lifting adherence:
-1. **1-Tap Lifter Combos & Phase Staples Strip (Top):**
-   - Instant 1-tap cards with inline gram/scoop stepper:
-     - *Post-Lift Shake (`1.5 scoops Whey + 250ml Fairlife/Skim Milk` — `48g P · 240 kcal`)*
-     - *High-Carb Lift Bowl (`180g Chicken/Tofu + 220g Cooked Jasmine/Basmati Rice` — `52g P · 64g C`)*
-     - *Cut Greek Yogurt Bowl (`250g 0% Greek Yogurt + Berries + 15g Whey` — `37g P · 215 kcal`)*
-     - *Oats & Egg Whites Pre-Lift* / *Grilled Chicken Shawarma, Herb Rice & Chopped Salad* / *Shakshuka & Whole-Wheat Pita*
-2. **"Close My Macros" AI Pantry Solver:**
-   - Shows remaining daily macros (e.g., *`410 kcal · 44g P · 38g C left`*) and suggests 2 exact combinations from the user's active Pantry items that hit within `±5g` protein and `±40 kcal` in 1 tap.
-3. **AI Bowl Photo Vision & Label OCR (Collapsible / Modal):**
-   - Snap a meal photo or nutrition label -> Gemini 2.5 Flash-Lite (or BYOK / \$0 Offline Smart Estimator) identifies items -> deterministic `@cutbulk/nutrition-engine` computes exact 13-nutrient profile (macros + sodium, potassium, iron, fiber, calcium, B12).
-
----
-
-### Tab 4: `Pantry & Sync` *(Staples Packs, Hevy OAuth/Webhooks & Privacy)*
-
-1. **1-Click Lifter Pantry Packs:**
-   - Toggleable preset packs: **American & Global Gym Staples**, **Mediterranean & Israeli Kitchen**, **Plant-Based Global Staples**, plus custom dishes/foods (Add/Edit/Delete), calibrated bowls/shakers, and barcode brands.
-2. **Hevy Integration & Developer Sandbox Panel:**
-   - **OAuth Connection Card:** Connect/Disconnect Hevy OAuth (`https://hevy.com/oauth/authorize`), displays token status, connected Hevy username, and last webhook timestamp.
-   - **Personal Hevy API Key Fallback:** Collapsible developer input so users/testers with a personal `api-key` can also test immediately in local/dev environments.
-   - **Opt-In Workout Feed Card Settings:** Toggle off by default; preview exact `800x800` dark-mode PNG graphic (*"Session Tonnage · Recovery Carb Target · Cut Shield: 99.6% Strength Retained"*) before enabling auto-upload or manual 1-tap upload.
-   - **Compliance, Privacy & 1-Click Purge Card:** Links to live `/privacy` and `/terms` pages, discloses on-demand Gemini AI processing (Hevy Developer Terms Clause 5), and provides a 1-click **`Disconnect Hevy & Purge Synced Hevy Data`** button alongside isolated `cb_*` cloud sync and private on-device BYOK AI controls.
-
----
-
-## 5. Visual Design System ("Clean Athletic Utility — Paper & Graphite")
-
-- **Aesthetic Direction:** High-contrast, distraction-free athletic utility inspired by **MacroFactor** and **Hevy** (neutral paper white `#F5F6F8` / `#FFFFFF` and matte graphite `#121316` / `#1B1D22`, crisp `1px` borders, zero neon teal glows, zero gradients).
-- **Color Tokens:**
-  - Light Paper Canvas `#F5F6F8`, Card `#FFFFFF`, Border `#E2E5EC` (plus Matte Graphite `#121316` / `#1B1D22` dark mode toggle).
-  - **Hevy Royal Blue:** `#1C7ED6` / `#1864AB` (primary actions, Hevy sync, expenditure trend)
-  - **Macro Bars:** Protein Terracotta `#C94A38`, Carbs Ochre `#D4842A`, Fat Slate `#5C6B7D`
-  - **Status Accents:** Forest Green `#2E7D32` (on track), Rust Amber `#B45309` (fatigue watch), Crimson `#C92A2A` (muscle-loss risk)
-- **Typography:** Tabular numerals (`font-variant-numeric: tabular-nums`) on all kg, e1RM, set counts, and kcal rings so metrics align cleanly and scan in `<1 second`.
-- **Responsive Mobile-First Layout:** Sticky bottom tab bar on mobile (`<768px`) for thumb-friendly gym/kitchen use; clean top-nav + 12-column bento grid on desktop for multi-chart phase planning.
+- **Light Paper:** Canvas `#F6F5F2`, Card `#FFFFFF`, Subtle `#EFECE6`, Ink `#18181B`, Border `#E4E2DC`.
+- **Matte Graphite Dark:** Canvas `#111214`, Card `#181A1E`, Subtle `#22252A`, Ink `#F4F4F5`, Border `#2B2E35`.
+- **Functional Accents (Zero Neon / Zero AI Gradients):** Protein Terracotta `#C94A38`, Carbs Ochre `#D4842A`, Fat Slate `#5C6B7D`, Hevy Link Blue `#1C7ED6`, Forest Green `#2E7D32`.
+- **Bottom Toast & Safe Area:** All toasts (including `5s Undo`) anchor above the bottom dock (`bottom: 72px + safe-area-inset-bottom`) so top navigation is never obscured.

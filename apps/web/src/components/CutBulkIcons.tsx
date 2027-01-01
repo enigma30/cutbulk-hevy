@@ -256,6 +256,31 @@ export function IconHelp({ size = 16 }: { size?: number }) {
   );
 }
 
+export function IconChevron({
+  size = 14,
+  up = false,
+}: {
+  size?: number;
+  up?: boolean;
+}) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      style={up ? { transform: "rotate(180deg)" } : undefined}
+    >
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
 export function IconNutrition({ size = 19 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

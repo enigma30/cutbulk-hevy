@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   AppState,
   KeyboardAvoidingView,
   Linking,
@@ -8,14 +9,32 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
+  Share,
   StatusBar,
   Text,
   TextInput,
   View,
 } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Circle, Line, Path, Polyline, Rect } from "react-native-svg";
+import Svg, { Circle, Line, Path, Polyline, Rect, Text as SvgText } from "react-native-svg";
 import Storage from "expo-sqlite/kv-store";
+import {
+  analyzeMealOfflineSmart,
+  applyFreeFormCorrectionToDraft,
+  calculateGenericInventoryItemServing,
+  mapFoodRefToInventoryItem,
+  type GenericFoodInventoryItem,
+  type MealAnalysisInput,
+  type ParsedBrandDraft,
+} from "@cutbulk/ai-vision";
+import {
+  buildQuickFoodShortcuts,
+  getCompanionSuggestions,
+  getYesterdayRepeatCandidates,
+  updateHabitsFromMeal,
+  type CompanionSuggestion,
+  type RecentFoodShortcut,
+} from "@cutbulk/habit-engine";
 import {
   CURATED_HEVY_EXERCISE_CATALOG,
   CURATED_HEVY_TEMPLATES_BY_ID,
@@ -32,6 +51,8 @@ import {
   findFoodReferenceById,
   FOOD_REFERENCE_DB,
   getPantryPackBundle,
+  hasUserStockedFoodOrMeal,
+  isRecipePreparedOnDate,
   resolveIngredientGrams,
   searchFoodReferences,
   validateOrEstimateAtwaterCalories,
@@ -45,6 +66,7 @@ import {
   computeGoalRateFromTimeline,
   computeJourneyProgressView,
   estimateExtraActivityBurn,
+  estimatePlannedLiftBurnKcal,
   estimateRoutineDurationMinutes,
   evaluateJourneyCoachInsight,
   feetInchesToCm,
@@ -56,6 +78,7 @@ import {
   type SuggestedRoutineExerciseItem,
 } from "@cutbulk/phase-engine";
 import {
+  CUTBULK_NAMESPACE,
   daysBetweenDateKeys,
   formatWeight,
   kgToLbs,
@@ -72,7 +95,6 @@ import {
   type DailyActivityLevel,
   type ExtraActivityLog,
   type ExtraActivityType,
-  type FoodReferenceItem,
   type HevyExerciseHistoryEntry,
   type HevyExerciseTemplate,
   type HevyRoutine,
@@ -83,15 +105,29 @@ import {
   type MealLog,
   type MealLogItem,
   type MealSlot,
-  type NutrientProfile,
   type PantryPackId,
   type RecipeIngredient,
   type RoutineConversionPlan,
   type ScaleEntry,
-  type UserDishHabit,
   type WeekdayKey,
   type WeightUnit,
 } from "@cutbulk/shared";
+import {
+  appendDeletedRecordId,
+  mergeCutBulkStates,
+  stripPhotosForCloudSync,
+} from "@cutbulk/storage";
+import {
+  BarcodeScannerModal,
+  BottomToastBanner,
+  buildReconcilingHeroEquation,
+  captureAndAnalyzeMealPhoto,
+  decodeTransferCode,
+  encodeTransferCode,
+  EnergyBreakdownModal,
+  formatKcalWithCommas,
+  lookupBarcodeFromApi,
+} from "./mobileCameraAndTransfer";
 
 const PRODUCTION_WEB_ORIGIN = "https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app";
 const MOBILE_STATE_STORAGE_KEY = "cutbulk_hevy_mobile_clean_v5";
@@ -127,40 +163,6 @@ interface PersistedHevyMobileAuth {
   exerciseHistoryById?: Record<string, HevyExerciseHistoryEntry[]>;
 }
 
-interface GenericFoodInventoryItem {
-  id: string;
-  name: string;
-  brandName?: string;
-  source: "usda_local" | "usda_fdc" | "open_food_facts";
-  sourceBadge: "USDA" | "OpenFoodFacts";
-  servingLabel: string;
-  servingGrams: number;
-  defaultUnit: "serving" | "g" | "scoop" | "cup" | "piece";
-  barcode?: string;
-  foodRefId?: string;
-  nutrientsPer100g: NutrientProfile;
-  nutrientsPerServing: NutrientProfile;
-}
-
-interface ParsedBrandDraft {
-  brandName: string;
-  productName: string;
-  servingLabel: string;
-  servingGrams: number;
-  barcode?: string;
-  nutrientsPer100g: NutrientProfile;
-}
-
-interface CompanionSuggestion {
-  sourceType: "recipe" | "brand";
-  sourceId: string;
-  dishName: string;
-  suggestedQty: number;
-  unit: MealLogItem["unit"];
-  reason: string;
-  score: number;
-}
-
 const ACTIVITY_OPTIONS: Array<{ type: ExtraActivityType; label: string }> = [
   { type: "run", label: "Run" },
   { type: "walk", label: "Walk" },
@@ -191,19 +193,14 @@ const DAILY_ACTIVITY_OPTIONS: Array<{ key: DailyActivityLevel; label: string }> 
 
 const MEAL_SLOT_OPTIONS: Array<{ key: MealSlot; label: string }> = [
   { key: "breakfast", label: "Breakfast" },
+  { key: "pre_workout", label: "Pre-Lift" },
   { key: "lunch", label: "Lunch" },
+  { key: "post_workout", label: "Post-Lift" },
   { key: "dinner", label: "Dinner" },
   { key: "snack", label: "Snack" },
 ];
 
-const ALL_DISPLAY_SLOTS: Array<{ key: MealSlot; label: string }> = [
-  { key: "breakfast", label: "Breakfast" },
-  { key: "pre_workout", label: "Pre-Workout" },
-  { key: "post_workout", label: "Post-Workout" },
-  { key: "lunch", label: "Lunch" },
-  { key: "dinner", label: "Dinner" },
-  { key: "snack", label: "Snack" },
-];
+const ALL_DISPLAY_SLOTS: Array<{ key: MealSlot; label: string }> = MEAL_SLOT_OPTIONS;
 
 const COOKING_METHOD_OPTIONS: Array<{ key: CookingMethod; label: string }> = [
   { key: "grill", label: "Grill" },
@@ -260,50 +257,8 @@ const WEEKDAY_SINGLE_LETTERS: Record<WeekdayKey, string> = {
 };
 
 // ---------------------------------------------------------------------------
-// Generic Food Inventory Local Fallback & Serving Math
+// Generic Food Inventory Local Fallback & Shared Key Helpers
 // ---------------------------------------------------------------------------
-
-function mapFoodRefToInventoryItem(ref: FoodReferenceItem): GenericFoodInventoryItem {
-  let defaultUnit: GenericFoodInventoryItem["defaultUnit"] = "serving";
-  let servingGrams = 100;
-  let servingLabel = "100g";
-
-  if (ref.unitWeightsG.scoop) {
-    defaultUnit = "scoop";
-    servingGrams = ref.unitWeightsG.scoop;
-    servingLabel = `1 scoop (${servingGrams}g)`;
-  } else if (ref.unitWeightsG.piece) {
-    defaultUnit = "piece";
-    servingGrams = ref.unitWeightsG.piece;
-    servingLabel = `1 piece (${servingGrams}g)`;
-  } else if (ref.unitWeightsG.cup) {
-    defaultUnit = "cup";
-    servingGrams = ref.unitWeightsG.cup;
-    servingLabel = `1 cup (${servingGrams}g)`;
-  } else if (ref.unitWeightsG.medium) {
-    defaultUnit = "piece";
-    servingGrams = ref.unitWeightsG.medium;
-    servingLabel = `1 medium (${servingGrams}g)`;
-  }
-
-  const nutrientsPerServing =
-    defaultUnit === "serving"
-      ? scaleNutrients(ref.nutrientsPer100g, servingGrams / 100)
-      : calculateReferenceServing({ foodRef: ref, quantity: 1, unit: defaultUnit });
-
-  return {
-    id: `ref:${ref.id}`,
-    name: ref.name,
-    source: "usda_local",
-    sourceBadge: "USDA",
-    servingLabel,
-    servingGrams,
-    defaultUnit,
-    foodRefId: ref.id,
-    nutrientsPer100g: ref.nutrientsPer100g,
-    nutrientsPerServing,
-  };
-}
 
 function searchGenericFoodInventoryLocal(query: string, limit = 12): GenericFoodInventoryItem[] {
   const clean = query.replace(/\s+/g, " ").trim();
@@ -313,838 +268,21 @@ function searchGenericFoodInventoryLocal(query: string, limit = 12): GenericFood
   return searchFoodReferences(clean).slice(0, limit).map(mapFoodRefToInventoryItem);
 }
 
-function calculateGenericInventoryItemServing(
-  item: GenericFoodInventoryItem,
-  quantity: number,
-  unit: MealLogItem["unit"]
-): NutrientProfile {
-  const safeQty = Math.max(0.05, Number.isFinite(quantity) ? quantity : 1);
-  if (item.foodRefId) {
-    const localRef = FOOD_REFERENCE_DB.find((f) => f.id === item.foodRefId);
-    if (localRef) {
-      return calculateReferenceServing({ foodRef: localRef, quantity: safeQty, unit });
-    }
-  }
-  let grams = safeQty * item.servingGrams;
-  if (unit === "g" || unit === "ml") {
-    grams = safeQty;
-  } else if (unit === "cup") {
-    grams = item.defaultUnit === "cup" ? safeQty * item.servingGrams : safeQty * 180;
-  } else if (unit === "scoop") {
-    grams = item.defaultUnit === "scoop" ? safeQty * item.servingGrams : safeQty * 30;
-  }
-  return scaleNutrients(item.nutrientsPer100g, grams / 100);
-}
-
-// ---------------------------------------------------------------------------
-// Deterministic Habit, Companion Suggestions & Quick Food Shortcuts Engine
-// ---------------------------------------------------------------------------
-
-interface RecentFoodShortcut {
-  key: string;
-  sourceType: MealLogItem["sourceType"];
-  sourceId: string;
-  name: string;
-  lastItem: MealLogItem;
-  calories: number;
-  proteinG: number;
-  carbsG: number;
-  fatG: number;
-  isFavorite: boolean;
-  frequency: number;
-  lastLoggedAt: string;
-}
-
 function makeFoodKey(sourceType: MealLogItem["sourceType"], sourceId: string): string {
   return `${sourceType}:${sourceId}`;
 }
 
-function updateHabitsFromMeal(
-  existingHabits: UserDishHabit[],
-  meal: MealLog
-): UserDishHabit[] {
-  const EMA_ALPHA = 0.35;
-  const habitMap = new Map<string, UserDishHabit>();
-  for (const h of existingHabits) {
-    habitMap.set(`${h.userId}|${h.mealSlot}|${makeFoodKey(h.sourceType, h.sourceId)}`, {
-      ...h,
-      coOccurrences: { ...h.coOccurrences },
-    });
-  }
-  const now = new Date().toISOString();
-
-  for (const item of meal.items) {
-    const key = `${meal.userId}|${meal.mealSlot}|${makeFoodKey(item.sourceType, item.sourceId)}`;
-    const prev = habitMap.get(key);
-    const nextCoOccurrences: Record<string, number> = { ...(prev?.coOccurrences ?? {}) };
-    for (const companion of meal.items) {
-      if (companion.sourceId === item.sourceId && companion.sourceType === item.sourceType) {
-        continue;
-      }
-      const cKey = makeFoodKey(companion.sourceType, companion.sourceId);
-      nextCoOccurrences[cKey] = (nextCoOccurrences[cKey] ?? 0) + 1;
-    }
-
-    const cleanUnit: MealLogItem["unit"] =
-      item.unit === "utensil" ? "serving" : item.unit;
-
-    if (prev) {
-      habitMap.set(key, {
-        ...prev,
-        dishName: item.name,
-        emaQty: round2(prev.emaQty * (1 - EMA_ALPHA) + item.confirmedQty * EMA_ALPHA),
-        preferredUnit: cleanUnit,
-        preferredUtensilId: undefined,
-        sampleCount: prev.sampleCount + 1,
-        coOccurrences: nextCoOccurrences,
-        updatedAt: now,
-      });
-    } else {
-      habitMap.set(key, {
-        userId: meal.userId,
-        sourceType: item.sourceType,
-        sourceId: item.sourceId,
-        dishName: item.name,
-        mealSlot: meal.mealSlot,
-        emaQty: round2(item.confirmedQty),
-        preferredUnit: cleanUnit,
-        sampleCount: 1,
-        visionBiasFactor: 1.0,
-        coOccurrences: nextCoOccurrences,
-        updatedAt: now,
-      });
-    }
-  }
-  return Array.from(habitMap.values());
+function formatSyncTimeHm(iso?: string): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-function getCompanionSuggestions(params: {
-  userId: string;
-  mealSlot: MealSlot;
-  currentItems: Array<{ sourceType: MealLogItem["sourceType"]; sourceId: string }>;
-  habits: UserDishHabit[];
-  recipes: HouseholdRecipe[];
-  brands: HouseholdBrand[];
-  limit?: number;
-}): CompanionSuggestion[] {
-  const { userId, mealSlot, currentItems, habits, recipes, brands, limit = 3 } = params;
-  const presentKeys = new Set(currentItems.map((i) => makeFoodKey(i.sourceType, i.sourceId)));
-  const scoreMap = new Map<string, { score: number; anchorDish: string }>();
-
-  for (const item of currentItems) {
-    const habit = habits.find(
-      (h) =>
-        h.userId === userId &&
-        h.mealSlot === mealSlot &&
-        h.sourceType === item.sourceType &&
-        h.sourceId === item.sourceId
-    );
-    if (!habit) continue;
-
-    for (const [coKey, count] of Object.entries(habit.coOccurrences)) {
-      if (presentKeys.has(coKey)) continue;
-      const existing = scoreMap.get(coKey);
-      const addedScore = count / Math.max(habit.sampleCount, 1);
-      if (!existing || existing.score < addedScore) {
-        scoreMap.set(coKey, {
-          score: (existing?.score ?? 0) + addedScore,
-          anchorDish: habit.dishName,
-        });
-      }
-    }
-  }
-
-  const suggestions: CompanionSuggestion[] = [];
-  for (const [coKey, info] of scoreMap.entries()) {
-    const [sourceType, sourceId] = coKey.split(":") as ["recipe" | "brand", string];
-    const targetHabit = habits.find(
-      (h) =>
-        h.userId === userId &&
-        h.mealSlot === mealSlot &&
-        h.sourceType === sourceType &&
-        h.sourceId === sourceId
-    );
-    const prefUnit: MealLogItem["unit"] =
-      targetHabit?.preferredUnit && targetHabit.preferredUnit !== "utensil"
-        ? targetHabit.preferredUnit
-        : "serving";
-
-    if (sourceType === "recipe") {
-      const recipe = recipes.find((r) => r.id === sourceId);
-      if (!recipe) continue;
-      suggestions.push({
-        sourceType: "recipe",
-        sourceId: recipe.id,
-        dishName: recipe.name,
-        suggestedQty: targetHabit?.emaQty ?? 1,
-        unit: prefUnit,
-        reason: `Often paired with ${info.anchorDish}`,
-        score: info.score + (recipe.cookedToday ? 0.5 : 0),
-      });
-    } else if (sourceType === "brand") {
-      const brand = brands.find((b) => b.id === sourceId);
-      if (!brand) continue;
-      suggestions.push({
-        sourceType: "brand",
-        sourceId: brand.id,
-        dishName: brand.productName,
-        suggestedQty: targetHabit?.emaQty ?? 1,
-        unit: prefUnit,
-        reason: `Often paired with ${info.anchorDish}`,
-        score: info.score,
-      });
-    }
-  }
-
-  return suggestions.sort((a, b) => b.score - a.score).slice(0, limit);
-}
-
-function buildQuickFoodShortcuts(params: {
-  mealLogs: MealLog[];
-  habits?: UserDishHabit[];
-  favoriteFoodKeys?: string[];
-  recipes?: HouseholdRecipe[];
-  brands?: HouseholdBrand[];
-  mealSlot?: MealSlot;
-  limit?: number;
-}): RecentFoodShortcut[] {
-  const {
-    mealLogs,
-    habits = [],
-    favoriteFoodKeys = [],
-    recipes = [],
-    brands = [],
-    mealSlot,
-    limit = 10,
-  } = params;
-  const favSet = new Set(favoriteFoodKeys);
-  const byKey = new Map<string, RecentFoodShortcut>();
-  const sortedMeals = [...mealLogs].sort((a, b) => b.loggedAt.localeCompare(a.loggedAt));
-
-  for (const meal of sortedMeals) {
-    for (const item of meal.items) {
-      const key = makeFoodKey(item.sourceType, item.sourceId);
-      const existing = byKey.get(key);
-      const slotBonus = mealSlot && meal.mealSlot === mealSlot ? 1.5 : 1;
-      if (!existing) {
-        const habitCount = habits
-          .filter((h) => h.sourceType === item.sourceType && h.sourceId === item.sourceId)
-          .reduce((s, h) => s + h.sampleCount, 0);
-        const sanitizedItem: MealLogItem = {
-          ...item,
-          utensilId: undefined,
-          unit: item.unit === "utensil" ? "serving" : item.unit,
-        };
-        byKey.set(key, {
-          key,
-          sourceType: item.sourceType,
-          sourceId: item.sourceId,
-          name: item.name.replace(/\s*\([^)]*\)\s*$/, ""),
-          lastItem: sanitizedItem,
-          calories: Math.round(item.nutrientsSnapshot.calories),
-          proteinG: Math.round(item.nutrientsSnapshot.proteinG),
-          carbsG: Math.round(item.nutrientsSnapshot.carbsG),
-          fatG: Math.round(item.nutrientsSnapshot.fatG),
-          isFavorite: favSet.has(key),
-          frequency: Math.max(1, habitCount) * slotBonus,
-          lastLoggedAt: meal.loggedAt,
-        });
-      } else {
-        existing.frequency += slotBonus;
-      }
-    }
-  }
-
-  for (const favKey of favoriteFoodKeys) {
-    if (byKey.has(favKey)) continue;
-    const [srcType, srcId] = favKey.split(":") as [MealLogItem["sourceType"], string];
-    if (srcType === "recipe") {
-      const r = recipes.find((x) => x.id === srcId);
-      if (!r) continue;
-      const snap = calculateRecipeServing({ recipe: r, quantity: 1, unit: "serving" });
-      const item: MealLogItem = {
-        id: `fav_${r.id}`,
-        sourceType: "recipe",
-        sourceId: r.id,
-        name: `${r.name} (1 serving)`,
-        unit: "serving",
-        confirmedQty: 1,
-        modifierApplied: false,
-        confidence: "high",
-        alternatives: [],
-        userEdited: false,
-        nutrientsSnapshot: snap,
-      };
-      byKey.set(favKey, {
-        key: favKey,
-        sourceType: "recipe",
-        sourceId: r.id,
-        name: r.name,
-        lastItem: item,
-        calories: Math.round(snap.calories),
-        proteinG: Math.round(snap.proteinG),
-        carbsG: Math.round(snap.carbsG),
-        fatG: Math.round(snap.fatG),
-        isFavorite: true,
-        frequency: 1,
-        lastLoggedAt: r.updatedAt,
-      });
-    } else if (srcType === "brand") {
-      const b = brands.find((x) => x.id === srcId);
-      if (!b) continue;
-      const snap = calculateBrandServing({ brand: b, quantity: 1, unit: "serving" });
-      const item: MealLogItem = {
-        id: `fav_${b.id}`,
-        sourceType: "brand",
-        sourceId: b.id,
-        name: `${b.productName} (${b.servingLabel})`,
-        unit: "serving",
-        confirmedQty: 1,
-        modifierApplied: false,
-        confidence: "high",
-        alternatives: [],
-        userEdited: false,
-        nutrientsSnapshot: snap,
-      };
-      byKey.set(favKey, {
-        key: favKey,
-        sourceType: "brand",
-        sourceId: b.id,
-        name: b.productName,
-        lastItem: item,
-        calories: Math.round(snap.calories),
-        proteinG: Math.round(snap.proteinG),
-        carbsG: Math.round(snap.carbsG),
-        fatG: Math.round(snap.fatG),
-        isFavorite: true,
-        frequency: 1,
-        lastLoggedAt: b.updatedAt,
-      });
-    } else if (srcType === "reference") {
-      const ref = findFoodReferenceById(srcId);
-      if (!ref) continue;
-      const inv = mapFoodRefToInventoryItem(ref);
-      const item: MealLogItem = {
-        id: `fav_${ref.id}`,
-        sourceType: "reference",
-        sourceId: ref.id,
-        name: `${ref.name} (${inv.servingLabel})`,
-        unit: inv.defaultUnit,
-        confirmedQty: inv.defaultUnit === "g" ? inv.servingGrams : 1,
-        modifierApplied: false,
-        confidence: "high",
-        alternatives: [],
-        userEdited: false,
-        nutrientsSnapshot: inv.nutrientsPerServing,
-      };
-      byKey.set(favKey, {
-        key: favKey,
-        sourceType: "reference",
-        sourceId: ref.id,
-        name: ref.name,
-        lastItem: item,
-        calories: Math.round(inv.nutrientsPerServing.calories),
-        proteinG: Math.round(inv.nutrientsPerServing.proteinG),
-        carbsG: Math.round(inv.nutrientsPerServing.carbsG),
-        fatG: Math.round(inv.nutrientsPerServing.fatG),
-        isFavorite: true,
-        frequency: 1,
-        lastLoggedAt: "",
-      });
-    }
-  }
-
-  return Array.from(byKey.values())
-    .sort((a, b) => {
-      if (a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
-      if (Math.abs(b.frequency - a.frequency) >= 1.2) return b.frequency - a.frequency;
-      return b.lastLoggedAt.localeCompare(a.lastLoggedAt);
-    })
-    .slice(0, limit);
-}
-
-function getYesterdayRepeatCandidates(params: {
-  mealLogs: MealLog[];
-  activeDateKey: string;
-  yesterdayDateKey: string;
-  mealSlot?: MealSlot;
-}): MealLog[] {
-  const { mealLogs, activeDateKey, yesterdayDateKey, mealSlot } = params;
-  const activeSignatures = new Set(
-    mealLogs
-      .filter((m) => m.dateKey === activeDateKey)
-      .map(
-        (m) =>
-          `${m.mealSlot}|${m.items
-            .map((i) => `${i.sourceType}:${i.sourceId}:${Math.round(i.nutrientsSnapshot.calories)}`)
-            .join(",")}`
-      )
-  );
-  return mealLogs.filter((m) => {
-    if (m.dateKey !== yesterdayDateKey) return false;
-    if (mealSlot && m.mealSlot !== mealSlot) return false;
-    const sig = `${m.mealSlot}|${m.items
-      .map((i) => `${i.sourceType}:${i.sourceId}:${Math.round(i.nutrientsSnapshot.calories)}`)
-      .join(",")}`;
-    return !activeSignatures.has(sig);
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Deterministic $0 On-Device Smart Meal Text Parser & Free-Form Draft Editor
-// ---------------------------------------------------------------------------
-
-const LIFTER_SYNONYMS: Record<string, string[]> = {
-  whey: ["whey", "isolate", "shake", "scoop", "scoops", "protein"],
-  chicken: ["chicken", "breast", "grilled chicken", "shawarma"],
-  turkey: ["turkey", "ground turkey", "chili"],
-  beef: ["beef", "steak", "sirloin", "mince", "burger"],
-  salmon: ["salmon", "tuna", "fish"],
-  eggs: ["egg", "eggs", "whites", "scramble", "omelette", "shakshuka", "poached"],
-  yogurt: ["yogurt", "yoghurt", "greek", "skyr", "labneh", "feta", "cottage"],
-  tofu: ["tofu", "tempeh", "edamame", "soy"],
-  legumes: ["hummus", "chickpea", "chickpeas", "lentil", "lentils", "tahini", "beans"],
-  oats: ["oats", "oatmeal", "proats", "porridge"],
-  rice: ["rice", "jasmine", "herb rice", "brown rice", "quinoa", "pasta"],
-  bread: ["bread", "sourdough", "toast", "pita", "tortilla", "wrap"],
-  fruit: ["banana", "berries", "blueberries"],
-};
-
-const PREP_STOP_WORDS = new Set([
-  "cooked",
-  "raw",
-  "fresh",
-  "ripe",
-  "boiled",
-  "steamed",
-  "grilled",
-  "baked",
-  "plain",
-]);
-
-const COMBO_RECIPE_HINTS =
-  /\b(bowl|shake|combo|plate|skillet|stew|chili|shakshuka|shawarma|sandwich|wrap|proats)\b/i;
-
-function tokenizeFoodHint(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s./-]/g, " ")
-    .split(/\s+/)
-    .filter(Boolean);
-}
-
-function parseSegmentQtyAndUnit(segment: string): {
-  qty?: number;
-  unit?: MealLogItem["unit"];
-} {
-  const gramMatch = segment.match(/(\d+(?:\.\d+)?)\s*(?:g|gm|grams?)\b/i);
-  if (gramMatch) return { qty: Number(gramMatch[1]), unit: "g" };
-
-  const mlMatch = segment.match(/(\d+(?:\.\d+)?)\s*(?:ml)\b/i);
-  if (mlMatch) return { qty: Number(mlMatch[1]), unit: "ml" };
-
-  const scoopMatch = segment.match(/(\d+(?:\.\d+)?)\s*(?:scoops?)\b/i);
-  if (scoopMatch) return { qty: Number(scoopMatch[1]), unit: "scoop" };
-
-  const cupMatch = segment.match(/(\d+(?:\.\d+)?)\s*(?:cups?)\b/i);
-  if (cupMatch) return { qty: Number(cupMatch[1]), unit: "cup" };
-
-  const servingMatch = segment.match(/(\d+(?:\.\d+)?)\s*(?:servings?)\b/i);
-  if (servingMatch) return { qty: Number(servingMatch[1]), unit: "serving" };
-
-  const pieceMatch = segment.match(/(\d+(?:\.\d+)?)\s*(?:pieces?|slices?|eggs?|pitas?|wraps?|fillets?)\b/i);
-  if (pieceMatch) return { qty: Number(pieceMatch[1]), unit: "piece" };
-
-  const countMatch = segment.match(/\b(\d+(?:\.\d+)?)\s*(?:x\b)?/i);
-  if (countMatch) {
-    const n = Number(countMatch[1]);
-    if (Number.isFinite(n) && n > 0 && n <= 16) {
-      return { qty: n };
-    }
-  }
-  return {};
-}
-
-function stripQtyUnitAndPrep(segment: string): string {
-  return segment
-    .replace(
-      /\b\d+(?:\.\d+)?\s*(?:g|gm|grams?|ml|scoops?|cups?|pieces?|slices?|servings?|bowls?|x)\b/gi,
-      " "
-    )
-    .replace(/\b\d+(?:\.\d+)?\b/g, " ")
-    .split(/\s+/)
-    .map((w) => w.trim())
-    .filter((w) => w.length > 0 && !PREP_STOP_WORDS.has(w.toLowerCase()))
-    .join(" ")
-    .trim();
-}
-
-function scoreFoodNameMatch(
-  segment: string,
-  candidateName: string,
-  boost = 0,
-  isMultiIngredientRecipe = false
-): number {
-  const segLower = segment.toLowerCase();
-  const candLower = candidateName.toLowerCase();
-  let score = 0;
-
-  if (segLower.includes(candLower)) score += 18;
-  const candTokens = tokenizeFoodHint(candLower).filter(
-    (t) => t.length >= 3 && !PREP_STOP_WORDS.has(t)
-  );
-  const segTokens = new Set(tokenizeFoodHint(segLower));
-
-  let matchedCandTokens = 0;
-  for (const tok of candTokens) {
-    if (segTokens.has(tok)) {
-      matchedCandTokens += 1;
-      score += 4;
-    }
-  }
-
-  if (
-    isMultiIngredientRecipe &&
-    !segLower.includes(candLower) &&
-    candTokens.length >= 3 &&
-    matchedCandTokens < Math.min(2, Math.ceil(candTokens.length * 0.5))
-  ) {
-    return 0;
-  }
-
-  for (const group of Object.values(LIFTER_SYNONYMS)) {
-    const inSeg = group.some((w) => segTokens.has(w) || segLower.includes(w));
-    const inCand = group.some((w) => candLower.includes(w));
-    if (inSeg && inCand) score += 5;
-  }
-
-  return score > 0 ? score + boost : 0;
-}
-
-function analyzeMealOfflineSmart(input: {
-  userHint: string;
-  recipes: HouseholdRecipe[];
-  brands: HouseholdBrand[];
-}): { items: MealLogItem[]; totalNutrients: NutrientProfile } {
-  const rawHint = input.userHint.trim();
-  const segments = rawHint
-    ? rawHint
-        .split(/[,+&;\n]+|\band\b|\bwith\b/i)
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : [];
-
-  const items: MealLogItem[] = [];
-  const usedKeys = new Set<string>();
-
-  for (const seg of segments) {
-    const { qty, unit } = parseSegmentQtyAndUnit(seg);
-
-    let bestRecipe: { r: HouseholdRecipe; score: number } | undefined;
-    for (const r of input.recipes) {
-      const s = scoreFoodNameMatch(
-        seg,
-        r.name,
-        r.cookedToday ? 2 : 0,
-        r.ingredients.length >= 2
-      );
-      if (s > 0 && (!bestRecipe || s > bestRecipe.score)) {
-        bestRecipe = { r, score: s };
-      }
-    }
-
-    let bestBrand: { b: HouseholdBrand; score: number } | undefined;
-    for (const b of input.brands) {
-      const s = scoreFoodNameMatch(seg, `${b.brandName} ${b.productName}`);
-      if (s > 0 && (!bestBrand || s > bestBrand.score)) {
-        bestBrand = { b, score: s };
-      }
-    }
-
-    const coreQuery = stripQtyUnitAndPrep(seg);
-    const matchingRefs = coreQuery ? searchFoodReferences(coreQuery) : [];
-    const wantsComboRecipe = COMBO_RECIPE_HINTS.test(seg);
-
-    if (
-      matchingRefs.length > 0 &&
-      !wantsComboRecipe &&
-      (unit === "g" || (!bestBrand && (!bestRecipe || bestRecipe.r.ingredients.length >= 2)))
-    ) {
-      const ref = matchingRefs[0]!;
-      const key = `reference:${ref.id}`;
-      if (usedKeys.has(key)) continue;
-      usedKeys.add(key);
-      const effUnit: MealLogItem["unit"] =
-        unit ??
-        (ref.unitWeightsG.scoop ? "scoop" : ref.unitWeightsG.piece ? "piece" : "cup");
-      const q = round2(qty ?? (effUnit === "g" ? 100 : 1));
-      items.push({
-        id: `offline_${Date.now()}_${items.length}`,
-        sourceType: "reference",
-        sourceId: ref.id,
-        name: ref.name,
-        unit: effUnit,
-        aiEstimatedQty: q,
-        confirmedQty: q,
-        modifierApplied: false,
-        confidence: "high",
-        alternatives: [],
-        userEdited: false,
-        nutrientsSnapshot: calculateReferenceServing({
-          foodRef: ref,
-          quantity: q,
-          unit: effUnit,
-        }),
-      });
-      continue;
-    }
-
-    if (bestBrand && (!bestRecipe || bestBrand.score > bestRecipe.score)) {
-      const b = bestBrand.b;
-      const key = `brand:${b.id}`;
-      if (usedKeys.has(key)) continue;
-      usedKeys.add(key);
-      const effUnit: MealLogItem["unit"] =
-        unit === "g" || unit === "ml" ? unit : "serving";
-      const effQty = round2(qty ?? 1);
-      items.push({
-        id: `offline_${Date.now()}_${items.length}`,
-        sourceType: "brand",
-        sourceId: b.id,
-        name: b.productName,
-        unit: effUnit,
-        aiEstimatedQty: effQty,
-        confirmedQty: effQty,
-        modifierApplied: false,
-        confidence: "high",
-        alternatives: [],
-        userEdited: false,
-        nutrientsSnapshot: calculateBrandServing({
-          brand: b,
-          quantity: effQty,
-          unit: effUnit,
-        }),
-      });
-      continue;
-    }
-
-    if (bestRecipe && bestRecipe.score >= 5) {
-      const r = bestRecipe.r;
-      const key = `recipe:${r.id}`;
-      if (usedKeys.has(key)) continue;
-      usedKeys.add(key);
-      const effUnit: MealLogItem["unit"] = unit === "g" ? "g" : "serving";
-      const effQty = round2(qty ?? 1);
-      items.push({
-        id: `offline_${Date.now()}_${items.length}`,
-        sourceType: "recipe",
-        sourceId: r.id,
-        name: r.name,
-        unit: effUnit,
-        aiEstimatedQty: effQty,
-        confirmedQty: effQty,
-        modifierApplied: false,
-        confidence: "medium",
-        alternatives: [],
-        userEdited: false,
-        nutrientsSnapshot: calculateRecipeServing({
-          recipe: r,
-          quantity: effQty,
-          unit: effUnit,
-        }),
-      });
-      continue;
-    }
-
-    let bestRef = matchingRefs[0];
-    if (!bestRef) {
-      let bestRefScore = 0;
-      for (const f of FOOD_REFERENCE_DB) {
-        const s = scoreFoodNameMatch(seg, `${f.name} ${f.aliases.join(" ")}`);
-        if (s > bestRefScore) {
-          bestRefScore = s;
-          bestRef = f;
-        }
-      }
-    }
-    if (bestRef) {
-      const key = `reference:${bestRef.id}`;
-      if (usedKeys.has(key)) continue;
-      usedKeys.add(key);
-      const effUnit: MealLogItem["unit"] =
-        unit ??
-        (bestRef.unitWeightsG.scoop
-          ? "scoop"
-          : bestRef.unitWeightsG.piece
-            ? "piece"
-            : "cup");
-      const effQty = round2(qty ?? 1);
-      items.push({
-        id: `offline_${Date.now()}_${items.length}`,
-        sourceType: "reference",
-        sourceId: bestRef.id,
-        name: bestRef.name,
-        unit: effUnit,
-        aiEstimatedQty: effQty,
-        confirmedQty: effQty,
-        modifierApplied: false,
-        confidence: "medium",
-        alternatives: [],
-        userEdited: false,
-        nutrientsSnapshot: calculateReferenceServing({
-          foodRef: bestRef,
-          quantity: effQty,
-          unit: effUnit,
-        }),
-      });
-    }
-  }
-
-  return {
-    items,
-    totalNutrients: aggregateMealNutrients(items),
-  };
-}
-
-function applyFreeFormCorrectionToDraft(
-  currentItems: MealLogItem[],
-  correctionText: string,
-  context: { recipes: HouseholdRecipe[]; brands: HouseholdBrand[] }
-): { items: MealLogItem[]; totalNutrients: NutrientProfile; summary: string } {
-  const text = correctionText.trim();
-  if (!text) {
-    return {
-      items: currentItems,
-      totalNutrients: aggregateMealNutrients(currentItems),
-      summary: "",
-    };
-  }
-
-  if (currentItems.length === 0) {
-    const fresh = analyzeMealOfflineSmart({
-      userHint: text,
-      recipes: context.recipes,
-      brands: context.brands,
-    });
-    return {
-      items: fresh.items,
-      totalNutrients: fresh.totalNutrients,
-      summary:
-        fresh.items.length > 0
-          ? `Added ${fresh.items.length} item${fresh.items.length === 1 ? "" : "s"}`
-          : "No matching food found",
-    };
-  }
-
-  const segments = text
-    .split(/[,+&;\n]+|\band\b/i)
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  let updated = currentItems.map((i) => ({ ...i }));
-  const notes: string[] = [];
-
-  for (const seg of segments) {
-    const isRemoval = /^\s*(?:no|remove|delete|drop|without)\b/i.test(seg);
-    const cleanedSeg = seg
-      .replace(/^\s*(?:no|remove|delete|drop|without|add|plus)\b\s*/i, "")
-      .trim();
-    const { qty, unit } = parseSegmentQtyAndUnit(cleanedSeg);
-
-    let matchedDraftIdx = -1;
-    let bestDraftScore = 0;
-    updated.forEach((it, idx) => {
-      const s = scoreFoodNameMatch(cleanedSeg, it.name);
-      if (s > bestDraftScore) {
-        bestDraftScore = s;
-        matchedDraftIdx = idx;
-      }
-    });
-
-    if (isRemoval) {
-      if (matchedDraftIdx >= 0) {
-        const removed = updated[matchedDraftIdx]!;
-        updated = updated.filter((_, idx) => idx !== matchedDraftIdx);
-        notes.push(`Removed ${removed.name}`);
-      }
-      continue;
-    }
-
-    const isExplicitAdd = /^\s*(?:add|plus)\b/i.test(seg);
-    if (!isExplicitAdd && (matchedDraftIdx >= 0 || (updated.length === 1 && qty !== undefined))) {
-      const targetIdx = matchedDraftIdx >= 0 ? matchedDraftIdx : 0;
-      const item = { ...updated[targetIdx]! };
-      const prevQty = Math.max(0.01, item.confirmedQty);
-      const prevUnit = item.unit;
-      const nextUnit = unit ?? item.unit;
-      const nextQty = round2(qty ?? item.confirmedQty);
-
-      item.unit = nextUnit;
-      item.confirmedQty = nextQty;
-      item.userEdited = true;
-
-      if (item.sourceType === "recipe") {
-        const recipe = context.recipes.find((r) => r.id === item.sourceId);
-        if (recipe) {
-          item.nutrientsSnapshot = calculateRecipeServing({
-            recipe,
-            quantity: nextQty,
-            unit: nextUnit,
-          });
-        }
-      } else if (item.sourceType === "brand") {
-        const brand = context.brands.find((b) => b.id === item.sourceId);
-        if (brand) {
-          item.nutrientsSnapshot = calculateBrandServing({
-            brand,
-            quantity: nextQty,
-            unit: nextUnit,
-          });
-        } else if (nextUnit === prevUnit) {
-          item.nutrientsSnapshot = scaleNutrients(item.nutrientsSnapshot, nextQty / prevQty);
-        }
-      } else {
-        const ref = findFoodReferenceById(item.sourceId);
-        if (ref) {
-          item.nutrientsSnapshot = calculateReferenceServing({
-            foodRef: ref,
-            quantity: nextQty,
-            unit: nextUnit,
-          });
-        } else if (nextUnit === prevUnit) {
-          item.nutrientsSnapshot = scaleNutrients(item.nutrientsSnapshot, nextQty / prevQty);
-        }
-      }
-
-      updated[targetIdx] = item;
-      notes.push(`Updated ${item.name}`);
-      continue;
-    }
-
-    const parsedNew = analyzeMealOfflineSmart({
-      userHint: cleanedSeg,
-      recipes: context.recipes,
-      brands: context.brands,
-    });
-    for (const newItem of parsedNew.items) {
-      const existingIdx = updated.findIndex(
-        (it) => it.sourceType === newItem.sourceType && it.sourceId === newItem.sourceId
-      );
-      if (existingIdx >= 0) {
-        updated[existingIdx] = { ...newItem, id: updated[existingIdx]!.id, userEdited: true };
-        notes.push(`Updated ${newItem.name}`);
-      } else {
-        updated.push({ ...newItem, userEdited: true });
-        notes.push(`Added ${newItem.name}`);
-      }
-    }
-  }
-
-  return {
-    items: updated,
-    totalNutrients: aggregateMealNutrients(updated),
-    summary: notes.length > 0 ? notes.join(" · ") : "No matching item found",
-  };
+function formatSignedWeeklyRate(weeklyKg: number, unit: WeightUnit): string {
+  const raw = unit === "lbs" ? kgToLbs(weeklyKg) : weeklyKg;
+  const clean = Object.is(raw, -0) ? 0 : round2(raw);
+  return `${clean > 0 ? "+" : ""}${clean.toFixed(2)} ${unit}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1493,6 +631,9 @@ function normalizeHydratedState(raw: Partial<CutBulkAppState>, todayKey: string)
     hevyRoutines: Array.isArray(raw.hevyRoutines) ? raw.hevyRoutines : [],
     hevyWorkouts: Array.isArray(raw.hevyWorkouts) ? raw.hevyWorkouts : [],
     routineSnapshots: Array.isArray(raw.routineSnapshots) ? raw.routineSnapshots : [],
+    lastHevySyncAt: typeof raw.lastHevySyncAt === "string" ? raw.lastHevySyncAt : undefined,
+    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : undefined,
+    deletedRecordIds: Array.isArray(raw.deletedRecordIds) ? raw.deletedRecordIds : [],
   };
 }
 
@@ -1553,12 +694,20 @@ function CutBulkMobileScreen() {
   const [obStarterPantry, setObStarterPantry] = useState<StarterPantryOption>("global_lifter");
   const [showQuickGuideModal, setShowQuickGuideModal] = useState(false);
 
-  // Today -> Meal Draft Composer, Live Generic Food API Search, Describe & Inline Meal Edit
+  // Today -> Full-Screen 4-Tab Logging Modal (`Search` · `Prepared` · `Photo / Scan` · `Quick kcal`)
   const [activeMealSlot, setActiveMealSlot] = useState<MealSlot>("lunch");
   const [mealTimeHm, setMealTimeHm] = useState<string>(() => currentTimeHm());
-  const [foodComposer, setFoodComposer] = useState<"none" | "search" | "describe" | "custom">(
-    "none"
+  const [showLogModal, setShowLogModal] = useState(false);
+  const [logModalTab, setLogModalTab] = useState<"search" | "prepared" | "photo" | "quick">(
+    "search"
   );
+  const [photoHintDraft, setPhotoHintDraft] = useState("");
+  const [isAnalyzingMealPhoto, setIsAnalyzingMealPhoto] = useState(false);
+  const [photoAnalysisNote, setPhotoAnalysisNote] = useState<string | null>(null);
+  const [barcodeScanTarget, setBarcodeScanTarget] = useState<"log" | "pantry" | null>(null);
+  const [showEnergyMathModal, setShowEnergyMathModal] = useState(false);
+  const [setupChecklistExpanded, setSetupChecklistExpanded] = useState(false);
+
   const [describePhrase, setDescribePhrase] = useState("");
   const [mealDraftItems, setMealDraftItems] = useState<MealLogItem[]>([]);
   const [draftCorrectionText, setDraftCorrectionText] = useState("");
@@ -1618,9 +767,12 @@ function CutBulkMobileScreen() {
   const [showAddExercise, setShowAddExercise] = useState(false);
   const [exerciseSearch, setExerciseSearch] = useState("");
 
-  // Settings Modal (Goal | Foods | Hevy)
+  // Settings Modal (Goal | Foods | Hevy | Data)
   const [showSettingsModal, setShowSettingsModal] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"goal" | "kitchen" | "hevy">("goal");
+  const [settingsTab, setSettingsTab] = useState<"goal" | "kitchen" | "hevy" | "data">("goal");
+  const [generatedTransferCode, setGeneratedTransferCode] = useState("");
+  const [importTransferCodeInput, setImportTransferCodeInput] = useState("");
+  const [confirmResetLocalData, setConfirmResetLocalData] = useState(false);
   const [checkInWeightInput, setCheckInWeightInput] = useState("");
   const [stStartWeight, setStStartWeight] = useState("80");
   const [stGoalWeight, setStGoalWeight] = useState("70");
@@ -1648,7 +800,14 @@ function CutBulkMobileScreen() {
   // Progress -> Inline Weight Check-In Toggle
   const [showProgressCheckIn, setShowProgressCheckIn] = useState(false);
 
-  const [notice, setNotice] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; onUndo?: () => void } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const hevyTokenRef = useRef<string>("");
+  hevyTokenRef.current = hevyToken;
+  const cloudPushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingCloudStateRef = useRef<CutBulkAppState | null>(null);
+  const pendingCloudTokenRef = useRef<string>("");
 
   const isDark = theme === "dark";
   const palette = {
@@ -1703,12 +862,26 @@ function CutBulkMobileScreen() {
     return combined;
   }, [extraHevyTemplates]);
 
-  function flashNotice(text: string) {
-    setNotice(text);
-    setTimeout(() => {
-      setNotice((cur) => (cur === text ? null : cur));
-    }, 2400);
-  }
+  const flashNotice = useCallback(
+    (text: string, opts?: { durationMs?: number; onUndo?: () => void }) => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+      setToast({ text, onUndo: opts?.onUndo });
+      const duration = opts?.onUndo ? 5000 : (opts?.durationMs ?? 2600);
+      toastTimerRef.current = setTimeout(() => {
+        setToast((cur) => (cur?.text === text ? null : cur));
+      }, duration);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (cloudPushTimerRef.current) clearTimeout(cloudPushTimerRef.current);
+    };
+  }, []);
 
   function persistHevyAuthSnapshot(next: PersistedHevyMobileAuth) {
     void Storage.setItemAsync(MOBILE_HEVY_AUTH_STORAGE_KEY, JSON.stringify(next)).catch(
@@ -1768,32 +941,125 @@ function CutBulkMobileScreen() {
     setStActivityLevel(actVal);
   }, []);
 
-  function commitState(
-    updater: (prev: CutBulkAppState) => CutBulkAppState,
-    tokenForCloud?: string
-  ) {
-    setAppState((prev) => {
-      const next = updater(prev);
-      void Storage.setItemAsync(MOBILE_STATE_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
-      const activeJwt = tokenForCloud ?? hevyToken;
-      if (activeJwt) {
-        void fetch(`${PRODUCTION_WEB_ORIGIN}/api/state`, {
+  const flushCloudStatePush = useCallback(
+    async (stateOverride?: CutBulkAppState, tokenOverride?: string) => {
+      if (cloudPushTimerRef.current) {
+        clearTimeout(cloudPushTimerRef.current);
+        cloudPushTimerRef.current = null;
+      }
+      const stateToPush = stateOverride ?? pendingCloudStateRef.current;
+      const activeJwt = tokenOverride || pendingCloudTokenRef.current || hevyTokenRef.current;
+      pendingCloudStateRef.current = null;
+      pendingCloudTokenRef.current = "";
+      if (!stateToPush || !activeJwt) return;
+
+      try {
+        const res = await fetch(`${PRODUCTION_WEB_ORIGIN}/api/state`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${activeJwt}`,
           },
-          body: JSON.stringify({ state: next }),
-        }).catch(() => {});
+          body: JSON.stringify({ state: stripPhotosForCloudSync(stateToPush) }),
+        });
+        if (res.status === 429) {
+          flashNotice("Cloud sync paused until tomorrow — saved on device", {
+            durationMs: 4200,
+          });
+        }
+      } catch {
+        // Offline edits remain safely persisted in local SQLite KV store
+      }
+    },
+    [flashNotice]
+  );
+
+  const scheduleDebouncedCloudPush = useCallback(
+    (nextState: CutBulkAppState, activeJwt: string) => {
+      pendingCloudStateRef.current = nextState;
+      pendingCloudTokenRef.current = activeJwt;
+      if (cloudPushTimerRef.current) {
+        clearTimeout(cloudPushTimerRef.current);
+      }
+      cloudPushTimerRef.current = setTimeout(() => {
+        void flushCloudStatePush();
+      }, CUTBULK_NAMESPACE.quotaGuardrails.clientSyncDebounceMs);
+    },
+    [flushCloudStatePush]
+  );
+
+  function commitState(
+    updater: (prev: CutBulkAppState) => CutBulkAppState,
+    tokenForCloud?: string
+  ) {
+    setAppState((prev) => {
+      const rawNext = updater(prev);
+      const next: CutBulkAppState = {
+        ...rawNext,
+        updatedAt: new Date().toISOString(),
+      };
+      void Storage.setItemAsync(MOBILE_STATE_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+      const activeJwt = tokenForCloud ?? hevyTokenRef.current;
+      if (activeJwt) {
+        scheduleDebouncedCloudPush(next, activeJwt);
       }
       return next;
     });
   }
 
-  // Debounced Live Generic Food Inventory Search (/api/food-search) for Today -> + Food
+  const pullAndMergeCloudState = useCallback(
+    async (token: string) => {
+      const cleanToken = token.trim();
+      if (!cleanToken) return;
+      try {
+        const res = await fetch(`${PRODUCTION_WEB_ORIGIN}/api/state`, {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${cleanToken}`,
+          },
+        });
+        if (res.status === 429) {
+          flashNotice("Cloud sync paused until tomorrow — saved on device", {
+            durationMs: 4200,
+          });
+          return;
+        }
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          authenticated?: boolean;
+          state?: Partial<CutBulkAppState> | null;
+        };
+        if (!data?.authenticated || !data.state || typeof data.state !== "object") {
+          return;
+        }
+        const remoteNormalized = normalizeHydratedState(data.state, todayKey);
+        setAppState((prev) => {
+          const { merged, addedFromRemoteMeals } = mergeCutBulkStates(prev, remoteNormalized);
+          void Storage.setItemAsync(MOBILE_STATE_STORAGE_KEY, JSON.stringify(merged)).catch(
+            () => {}
+          );
+          queueMicrotask(() => {
+            syncDraftFormsFromState(merged);
+            if (addedFromRemoteMeals > 0) {
+              flashNotice(`Restored ${addedFromRemoteMeals} meals from cloud`, {
+                durationMs: 3600,
+              });
+            }
+          });
+          return merged;
+        });
+      } catch {
+        // Offline launch continues seamlessly with local device state
+      }
+    },
+    [todayKey, syncDraftFormsFromState, flashNotice]
+  );
+
+  // Debounced Live Generic Food Inventory Search (/api/food-search) for Logging Modal -> Search
   useEffect(() => {
     const q = foodQuery.trim();
-    if (foodComposer !== "search" || q.length < 2) {
+    if (!showLogModal || logModalTab !== "search" || q.length < 2) {
       setRemoteFoodItems([]);
       setIsSearchingFoodApi(false);
       return;
@@ -1828,12 +1094,14 @@ function CutBulkMobileScreen() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [foodQuery, foodComposer]);
+  }, [foodQuery, showLogModal, logModalTab]);
 
   // Debounced Live Generic Food Inventory Search (/api/food-search) for Prepared Meal Builder
   useEffect(() => {
     const q = prepIngQuery.trim();
-    if (!showPreparedMealModal || q.length < 2) {
+    const isPrepSurfaceOpen =
+      showPreparedMealModal || (showLogModal && logModalTab === "prepared");
+    if (!isPrepSurfaceOpen || q.length < 2) {
       setPrepRemoteHits([]);
       setIsSearchingPrepApi(false);
       return;
@@ -1866,7 +1134,7 @@ function CutBulkMobileScreen() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [prepIngQuery, showPreparedMealModal]);
+  }, [prepIngQuery, showPreparedMealModal, showLogModal, logModalTab]);
 
   // Debounced Live Generic Food Inventory Search (/api/food-search) for Settings -> Foods -> Pantry Foods
   useEffect(() => {
@@ -2233,7 +1501,11 @@ function CutBulkMobileScreen() {
 
         if (rawAuth) {
           const authParsed = JSON.parse(rawAuth) as PersistedHevyMobileAuth;
-          if (authParsed.hevyToken) setHevyToken(authParsed.hevyToken);
+          if (authParsed.hevyToken) {
+            setHevyToken(authParsed.hevyToken);
+            hevyTokenRef.current = authParsed.hevyToken;
+            void pullAndMergeCloudState(authParsed.hevyToken);
+          }
           if (authParsed.hevyDevApiKey) {
             setHevyDevApiKey(authParsed.hevyDevApiKey);
             setDevApiKeyDraft(authParsed.hevyDevApiKey);
@@ -2254,17 +1526,23 @@ function CutBulkMobileScreen() {
     return () => {
       active = false;
     };
-  }, [todayKey, syncDraftFormsFromState]);
+  }, [todayKey, syncDraftFormsFromState, pullAndMergeCloudState]);
 
-  // Listen for `cutbulk://auth?hevy_token=<JWT>&username=<user>&unit=<kg|lbs>` deep-link callback
+  // Listen for `cutbulk://auth?hevy_token=<JWT>&username=<user>&unit=<kg|lbs>` or `hevy_error=...`
   useEffect(() => {
     const consumeDeepLink = (url: string | null | undefined) => {
-      if (!url || !url.includes("hevy_token=")) return;
+      if (!url) return;
       const params = parseQueryParamsFromUrl(url);
+      if (params.hevy_error || url.includes("hevy_error=")) {
+        flashNotice("Hevy sign-in cancelled — your draft was kept", { durationMs: 3600 });
+        return;
+      }
+      if (!url.includes("hevy_token=")) return;
       const token = params.hevy_token?.trim();
       if (!token) return;
 
       setHevyToken(token);
+      hevyTokenRef.current = token;
       persistHevyAuthSnapshot({
         hevyToken: token,
         hevyDevApiKey: hevyDevApiKey || undefined,
@@ -2291,6 +1569,7 @@ function CutBulkMobileScreen() {
         params.username ? `Connected Hevy (@${params.username})` : "Connected to Hevy"
       );
       lastAutoSyncMsRef.current = Date.now();
+      void pullAndMergeCloudState(token);
       void handleSyncWithHevy({ tokenOverride: token });
     };
 
@@ -2304,24 +1583,40 @@ function CutBulkMobileScreen() {
     return () => {
       sub.remove();
     };
-  }, [hevyDevApiKey, extraHevyTemplates, exerciseHistoryById, handleSyncWithHevy]);
+  }, [
+    hevyDevApiKey,
+    extraHevyTemplates,
+    exerciseHistoryById,
+    handleSyncWithHevy,
+    pullAndMergeCloudState,
+    flashNotice,
+  ]);
 
-  // Auto-Focus Hevy Sync on App Foreground (throttled >= 60s)
+  // Auto-Focus Cloud State Merge + Hevy Sync on App Foreground (throttled >= 60s), flush push on background
   useEffect(() => {
     const sub = AppState.addEventListener("change", (nextAppState) => {
+      if (nextAppState === "background" || nextAppState === "inactive") {
+        if (pendingCloudStateRef.current) {
+          void flushCloudStatePush();
+        }
+        return;
+      }
       if (
         nextAppState === "active" &&
         isHevyConnected &&
         Date.now() - lastAutoSyncMsRef.current >= 60_000
       ) {
         lastAutoSyncMsRef.current = Date.now();
+        if (hevyTokenRef.current) {
+          void pullAndMergeCloudState(hevyTokenRef.current);
+        }
         void handleSyncWithHevy({ silent: true });
       }
     });
     return () => {
       sub.remove();
     };
-  }, [isHevyConnected, handleSyncWithHevy]);
+  }, [isHevyConnected, handleSyncWithHevy, pullAndMergeCloudState, flushCloudStatePush]);
 
   function openHevyOAuthFlow() {
     persistOnboardingDraftSnapshot();
@@ -2820,8 +2115,8 @@ function CutBulkMobileScreen() {
   );
 
   const preparedTodayRecipes = useMemo(
-    () => appState.recipes.filter((r) => r.cookedToday),
-    [appState.recipes]
+    () => appState.recipes.filter((r) => isRecipePreparedOnDate(r, activeDateKey)),
+    [appState.recipes, activeDateKey]
   );
 
   const yesterdayDateKey = useMemo(
@@ -2829,36 +2124,160 @@ function CutBulkMobileScreen() {
     [activeDateKey]
   );
 
-  const yesterdayRepeatCandidates = useMemo(
-    () =>
-      getYesterdayRepeatCandidates({
-        mealLogs: appState.mealLogs,
-        activeDateKey,
-        yesterdayDateKey,
-      }),
-    [appState.mealLogs, activeDateKey, yesterdayDateKey]
-  );
+  const yesterdayRepeatCandidates = useMemo(() => {
+    const raw = getYesterdayRepeatCandidates({
+      mealLogs: appState.mealLogs,
+      activeDateKey,
+      yesterdayDateKey,
+    });
+    const activeSignatures = new Set(
+      appState.mealLogs
+        .filter((m) => m.dateKey === activeDateKey)
+        .map(
+          (m) =>
+            `${m.mealSlot}|${m.items
+              .map((i) => `${i.sourceType}:${i.sourceId}:${Math.round(i.nutrientsSnapshot.calories)}`)
+              .join(",")}`
+        )
+    );
+    return raw.filter((m) => {
+      const sig = `${m.mealSlot}|${m.items
+        .map((i) => `${i.sourceType}:${i.sourceId}:${Math.round(i.nutrientsSnapshot.calories)}`)
+        .join(",")}`;
+      return !activeSignatures.has(sig);
+    });
+  }, [appState.mealLogs, activeDateKey, yesterdayDateKey]);
 
-  const quickFoodShortcuts = useMemo(
-    () =>
-      buildQuickFoodShortcuts({
-        mealLogs: appState.mealLogs,
-        habits: appState.habits,
-        favoriteFoodKeys: appState.favoriteFoodKeys ?? [],
-        recipes: appState.recipes,
-        brands: appState.brands,
-        mealSlot: activeMealSlot,
-        limit: 10,
-      }),
-    [
-      appState.mealLogs,
-      appState.habits,
-      appState.favoriteFoodKeys,
-      appState.recipes,
-      appState.brands,
-      activeMealSlot,
-    ]
-  );
+  const quickFoodShortcuts = useMemo(() => {
+    const preparedKeys = new Set(
+      preparedTodayRecipes.map((r) => makeFoodKey("recipe", r.id))
+    );
+    const fromHistory = buildQuickFoodShortcuts({
+      mealLogs: appState.mealLogs,
+      habits: appState.habits,
+      favoriteFoodKeys: appState.favoriteFoodKeys ?? [],
+      mealSlot: activeMealSlot,
+      limit: 16,
+    }).map((sc) => ({
+      ...sc,
+      name: sc.name.replace(/\s*\([^)]*\)\s*$/, ""),
+      lastItem: {
+        ...sc.lastItem,
+        utensilId: undefined,
+        unit: sc.lastItem.unit === "utensil" ? ("serving" as const) : sc.lastItem.unit,
+      },
+    }));
+
+    const seen = new Set(fromHistory.map((s) => s.key));
+    const extras: RecentFoodShortcut[] = [];
+    for (const favKey of appState.favoriteFoodKeys ?? []) {
+      if (seen.has(favKey) || preparedKeys.has(favKey)) continue;
+      const [srcType, srcId] = favKey.split(":") as [MealLogItem["sourceType"], string];
+      if (srcType === "recipe") {
+        const r = appState.recipes.find((x) => x.id === srcId);
+        if (!r) continue;
+        const snap = calculateRecipeServing({ recipe: r, quantity: 1, unit: "serving" });
+        extras.push({
+          key: favKey,
+          sourceType: "recipe",
+          sourceId: r.id,
+          name: r.name,
+          lastItem: {
+            id: `fav_${r.id}`,
+            sourceType: "recipe",
+            sourceId: r.id,
+            name: `${r.name} (1 serving)`,
+            unit: "serving",
+            confirmedQty: 1,
+            modifierApplied: false,
+            confidence: "high",
+            alternatives: [],
+            userEdited: false,
+            nutrientsSnapshot: snap,
+          },
+          calories: Math.round(snap.calories),
+          proteinG: Math.round(snap.proteinG),
+          carbsG: Math.round(snap.carbsG),
+          fatG: Math.round(snap.fatG),
+          isFavorite: true,
+          frequency: 1,
+          lastLoggedAt: r.updatedAt,
+        });
+      } else if (srcType === "brand") {
+        const b = appState.brands.find((x) => x.id === srcId);
+        if (!b) continue;
+        const snap = calculateBrandServing({ brand: b, quantity: 1, unit: "serving" });
+        extras.push({
+          key: favKey,
+          sourceType: "brand",
+          sourceId: b.id,
+          name: b.productName,
+          lastItem: {
+            id: `fav_${b.id}`,
+            sourceType: "brand",
+            sourceId: b.id,
+            name: `${b.productName} (${b.servingLabel})`,
+            unit: "serving",
+            confirmedQty: 1,
+            modifierApplied: false,
+            confidence: "high",
+            alternatives: [],
+            userEdited: false,
+            nutrientsSnapshot: snap,
+          },
+          calories: Math.round(snap.calories),
+          proteinG: Math.round(snap.proteinG),
+          carbsG: Math.round(snap.carbsG),
+          fatG: Math.round(snap.fatG),
+          isFavorite: true,
+          frequency: 1,
+          lastLoggedAt: b.updatedAt,
+        });
+      } else if (srcType === "reference") {
+        const ref = findFoodReferenceById(srcId);
+        if (!ref) continue;
+        const inv = mapFoodRefToInventoryItem(ref);
+        extras.push({
+          key: favKey,
+          sourceType: "reference",
+          sourceId: ref.id,
+          name: ref.name,
+          lastItem: {
+            id: `fav_${ref.id}`,
+            sourceType: "reference",
+            sourceId: ref.id,
+            name: `${ref.name} (${inv.servingLabel})`,
+            unit: inv.defaultUnit,
+            confirmedQty: inv.defaultUnit === "g" ? inv.servingGrams : 1,
+            modifierApplied: false,
+            confidence: "high",
+            alternatives: [],
+            userEdited: false,
+            nutrientsSnapshot: inv.nutrientsPerServing,
+          },
+          calories: Math.round(inv.nutrientsPerServing.calories),
+          proteinG: Math.round(inv.nutrientsPerServing.proteinG),
+          carbsG: Math.round(inv.nutrientsPerServing.carbsG),
+          fatG: Math.round(inv.nutrientsPerServing.fatG),
+          isFavorite: true,
+          frequency: 1,
+          lastLoggedAt: "",
+        });
+      }
+    }
+
+    return [...extras, ...fromHistory]
+      .filter((sc) => !preparedKeys.has(sc.key))
+      .slice(0, 10);
+  }, [
+    appState.mealLogs,
+    appState.habits,
+    appState.favoriteFoodKeys,
+    appState.recipes,
+    appState.brands,
+    activeMealSlot,
+    preparedTodayRecipes,
+  ]);
 
   const mealDraftTotals = useMemo(
     () => aggregateMealNutrients(mealDraftItems),
@@ -3139,12 +2558,76 @@ function CutBulkMobileScreen() {
     );
   }
 
-  function handleApplyDraftCorrectionText() {
-    if (!draftCorrectionText.trim()) return;
-    const result = applyFreeFormCorrectionToDraft(mealDraftItems, draftCorrectionText, {
+  function buildMealAnalysisInput(
+    overrides?: Partial<MealAnalysisInput>
+  ): MealAnalysisInput {
+    return {
+      userId: appState.profile.userId,
+      mealSlot: activeMealSlot,
+      utensils: [],
       recipes: appState.recipes,
       brands: appState.brands,
-    });
+      habits: appState.habits,
+      ...overrides,
+    };
+  }
+
+  function openLogSheet(
+    tab: "search" | "prepared" | "photo" | "quick" = "search",
+    slotOverride?: MealSlot
+  ) {
+    if (slotOverride) {
+      setActiveMealSlot(slotOverride);
+    }
+    setMealTimeHm(currentTimeHm());
+    setLogModalTab(tab);
+    setPhotoAnalysisNote(null);
+    setShowLogModal(true);
+  }
+
+  async function handleMealPhotoCapture(source: "camera" | "library") {
+    if (isAnalyzingMealPhoto) return;
+    setIsAnalyzingMealPhoto(true);
+    setPhotoAnalysisNote(null);
+    try {
+      const outcome = await captureAndAnalyzeMealPhoto({
+        source,
+        productionOrigin: PRODUCTION_WEB_ORIGIN,
+        hevyToken: hevyToken || undefined,
+        analysisInput: buildMealAnalysisInput({
+          userHint: photoHintDraft.trim() || undefined,
+        }),
+      });
+      if (outcome.status === "cancelled") {
+        return;
+      }
+      if (outcome.status === "permission_denied") {
+        flashNotice(outcome.message, { durationMs: 3400 });
+        return;
+      }
+      if (outcome.result.items.length > 0) {
+        setMealDraftItems((prev) => [...prev, ...outcome.result.items]);
+        setPhotoAnalysisNote(outcome.result.reasoningSummary);
+        flashNotice(
+          `Added ${outcome.result.items.length} item${outcome.result.items.length === 1 ? "" : "s"} to draft`
+        );
+      } else {
+        setPhotoAnalysisNote(
+          "Could not match items automatically — describe your plate below or search."
+        );
+      }
+    } finally {
+      setIsAnalyzingMealPhoto(false);
+    }
+  }
+
+  function handleApplyDraftCorrectionText() {
+    if (!draftCorrectionText.trim()) return;
+    const result = applyFreeFormCorrectionToDraft(
+      mealDraftItems,
+      draftCorrectionText,
+      buildMealAnalysisInput()
+    );
     setMealDraftItems(result.items);
     setDraftCorrectionText("");
     if (result.summary) flashNotice(result.summary);
@@ -3153,15 +2636,11 @@ function CutBulkMobileScreen() {
   function handleBuildDraftFromDescription() {
     const raw = describePhrase.trim();
     if (!raw) return;
-    const parsed = analyzeMealOfflineSmart({
-      userHint: raw,
-      recipes: appState.recipes,
-      brands: appState.brands,
-    });
+    const parsed = analyzeMealOfflineSmart(buildMealAnalysisInput({ userHint: raw }));
     if (parsed.items.length > 0) {
-      setMealDraftItems(parsed.items);
+      setMealDraftItems((prev) => [...prev, ...parsed.items]);
       setDescribePhrase("");
-      setFoodComposer("search");
+      setPhotoAnalysisNote(parsed.reasoningSummary);
       flashNotice(
         `Draft built (${parsed.items.length} item${parsed.items.length === 1 ? "" : "s"} · ${Math.round(parsed.totalNutrients.calories)} kcal)`
       );
@@ -3169,7 +2648,7 @@ function CutBulkMobileScreen() {
     }
     setFoodQuery(raw);
     setDescribePhrase("");
-    setFoodComposer("search");
+    setLogModalTab("search");
     flashNotice("Searching food catalog...");
   }
 
@@ -3232,7 +2711,9 @@ function CutBulkMobileScreen() {
     setMealDraftItems([]);
     setFoodQuery("");
     setDraftCorrectionText("");
-    setFoodComposer("none");
+    setPhotoHintDraft("");
+    setPhotoAnalysisNote(null);
+    setShowLogModal(false);
     flashNotice(`+${Math.round(totals.calories)} kcal`);
   }
 
@@ -3339,7 +2820,7 @@ function CutBulkMobileScreen() {
     setFoodQuery("");
     setFallbackKcal("");
     setFallbackProt("");
-    setFoodComposer("none");
+    setShowLogModal(false);
     flashNotice(`+${Math.round(kcal)} kcal`);
   }
 
@@ -3371,7 +2852,7 @@ function CutBulkMobileScreen() {
           : Math.max(1, Math.round(recipe.yieldUtensilCount ?? 1))
       )
     );
-    setPrepCookedToday(recipe.cookedToday);
+    setPrepCookedToday(isRecipePreparedOnDate(recipe, activeDateKey));
     setPrepIngredients(recipe.ingredients);
     setPrepIngQuery("");
     setPrepIngUnit("g");
@@ -3454,8 +2935,8 @@ function CutBulkMobileScreen() {
       flashNotice("Add a meal name and at least 1 ingredient");
       return;
     }
-    const recipe = buildCalibratedRecipe({
-      id: editingRecipeId ?? `rec_${Date.now()}`,
+    const baseRecipe = buildCalibratedRecipe({
+      id: editingRecipeId ?? `user_rec_${Date.now()}`,
       householdId: appState.profile.kitchenId,
       name: prepMealName.trim(),
       category: "protein_main",
@@ -3466,6 +2947,11 @@ function CutBulkMobileScreen() {
       cookedToday: prepCookedToday,
       brands: appState.brands,
     });
+    const recipe: HouseholdRecipe = {
+      ...baseRecipe,
+      cookedToday: prepCookedToday,
+      cookedTodayDate: prepCookedToday ? activeDateKey : undefined,
+    };
 
     commitState((prev) => {
       const exists = prev.recipes.some((r) => r.id === recipe.id);
@@ -3509,6 +2995,12 @@ function CutBulkMobileScreen() {
     });
 
     setShowPreparedMealModal(false);
+    setEditingRecipeId(null);
+    setPrepMealName("");
+    setPrepIngredients([]);
+    if (alsoLogOneServing) {
+      setShowLogModal(false);
+    }
     flashNotice(
       alsoLogOneServing
         ? `Saved & logged ${recipe.name}`
@@ -3519,15 +3011,16 @@ function CutBulkMobileScreen() {
   function handleToggleRecipePreparedToday(recipeId: string) {
     commitState((prev) => ({
       ...prev,
-      recipes: prev.recipes.map((r) =>
-        r.id === recipeId
-          ? {
-              ...r,
-              cookedToday: !r.cookedToday,
-              cookedTodayDate: !r.cookedToday ? activeDateKey : undefined,
-            }
-          : r
-      ),
+      recipes: prev.recipes.map((r) => {
+        if (r.id !== recipeId) return r;
+        const currentlyPinned = isRecipePreparedOnDate(r, activeDateKey);
+        return {
+          ...r,
+          cookedToday: !currentlyPinned,
+          cookedTodayDate: !currentlyPinned ? activeDateKey : undefined,
+          updatedAt: new Date().toISOString(),
+        };
+      }),
     }));
   }
 
@@ -3557,43 +3050,77 @@ function CutBulkMobileScreen() {
     [newBrandKcal, newBrandProt, newBrandCarb, newBrandFat]
   );
 
-  async function handleLookupBarcode() {
-    const clean = barcodeInput.replace(/[^0-9]/g, "");
-    if (clean.length < 6) {
-      flashNotice("Enter a valid UPC/EAN barcode");
+  function applyBarcodeDraftToPantryForm(d: ParsedBrandDraft, code: string) {
+    const factor = d.servingGrams / 100;
+    const combinedTitle =
+      d.brandName && !d.productName.toLowerCase().includes(d.brandName.toLowerCase())
+        ? `${d.brandName} ${d.productName}`
+        : d.productName;
+    setBarcodeInput(code);
+    setNewBrandName(combinedTitle.trim());
+    setNewBrandGrams(String(Math.round(d.servingGrams)));
+    setNewBrandKcal(String(Math.round(d.nutrientsPer100g.calories * factor)));
+    setNewBrandProt(String(round1(d.nutrientsPer100g.proteinG * factor)));
+    setNewBrandCarb(String(round1(d.nutrientsPer100g.carbsG * factor)));
+    setNewBrandFat(String(round1(d.nutrientsPer100g.fatG * factor)));
+  }
+
+  function handleBarcodeDraftResolved(draft: ParsedBrandDraft, code: string) {
+    const target = barcodeScanTarget;
+    setBarcodeScanTarget(null);
+
+    if (target === "pantry") {
+      applyBarcodeDraftToPantryForm(draft, code);
+      flashNotice("Scanned barcode — review & Save Pantry Food");
       return;
     }
+
+    const brandId = `brand_upc_${code}`;
+    const combinedTitle =
+      draft.brandName &&
+      !draft.productName.toLowerCase().includes(draft.brandName.toLowerCase())
+        ? `${draft.brandName} ${draft.productName}`
+        : draft.productName;
+    const savedBrand: HouseholdBrand = {
+      id: brandId,
+      householdId: appState.profile.kitchenId,
+      brandName: draft.brandName || "Scanned",
+      productName: combinedTitle.trim() || "Scanned Food",
+      category: "other",
+      barcode: code,
+      servingLabel: draft.servingLabel || `${Math.round(draft.servingGrams)}g`,
+      servingGrams: Math.max(1, Math.round(draft.servingGrams)),
+      nutrientsPer100g: draft.nutrientsPer100g,
+      updatedAt: new Date().toISOString(),
+    };
+    const snap = calculateBrandServing({ brand: savedBrand, quantity: 1, unit: "serving" });
+    const item: MealLogItem = {
+      id: `item_upc_${Date.now()}`,
+      sourceType: "brand",
+      sourceId: savedBrand.id,
+      name: savedBrand.productName,
+      unit: "serving",
+      confirmedQty: 1,
+      modifierApplied: false,
+      confidence: "high",
+      alternatives: [],
+      userEdited: false,
+      nutrientsSnapshot: snap,
+    };
+    addOrMergeDraftItem(item, savedBrand);
+    flashNotice(`Scanned ${savedBrand.productName} (${Math.round(snap.calories)} kcal)`);
+  }
+
+  async function handleLookupBarcode() {
     setIsLookingUpBarcode(true);
     try {
-      const res = await fetch(`${PRODUCTION_WEB_ORIGIN}/api/lookup-barcode`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ barcode: clean }),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
-        draft?: ParsedBrandDraft;
-      };
-      if (!res.ok || !data.ok || !data.draft) {
-        flashNotice(data.error || "Barcode not found");
+      const out = await lookupBarcodeFromApi(PRODUCTION_WEB_ORIGIN, barcodeInput);
+      if (!out.ok) {
+        flashNotice(out.error);
         return;
       }
-      const d = data.draft;
-      const factor = d.servingGrams / 100;
-      const combinedTitle =
-        d.brandName && !d.productName.toLowerCase().includes(d.brandName.toLowerCase())
-          ? `${d.brandName} ${d.productName}`
-          : d.productName;
-      setNewBrandName(combinedTitle.trim());
-      setNewBrandGrams(String(Math.round(d.servingGrams)));
-      setNewBrandKcal(String(Math.round(d.nutrientsPer100g.calories * factor)));
-      setNewBrandProt(String(round1(d.nutrientsPer100g.proteinG * factor)));
-      setNewBrandCarb(String(round1(d.nutrientsPer100g.carbsG * factor)));
-      setNewBrandFat(String(round1(d.nutrientsPer100g.fatG * factor)));
+      applyBarcodeDraftToPantryForm(out.draft, out.barcode);
       flashNotice("Barcode loaded — review & Save");
-    } catch {
-      flashNotice("Offline or barcode lookup failed");
     } finally {
       setIsLookingUpBarcode(false);
     }
@@ -3654,8 +3181,87 @@ function CutBulkMobileScreen() {
     setCustomMealProt("");
     setCustomMealCarb("");
     setCustomMealFat("");
-    setFoodComposer("none");
+    setShowLogModal(false);
     flashNotice(`+${Math.round(kcal)} kcal`);
+  }
+
+  function handleDeleteMeal(meal: MealLog) {
+    commitState((prev) => ({
+      ...prev,
+      mealLogs: prev.mealLogs.filter((m) => m.id !== meal.id),
+      deletedRecordIds: appendDeletedRecordId(prev.deletedRecordIds, meal.id),
+    }));
+    if (editingMealId === meal.id) setEditingMealId(null);
+    flashNotice(`Removed meal (${Math.round(meal.totalNutrients.calories)} kcal)`, {
+      onUndo: () => {
+        commitState((prev) => ({
+          ...prev,
+          mealLogs: prev.mealLogs.some((m) => m.id === meal.id)
+            ? prev.mealLogs
+            : [meal, ...prev.mealLogs].sort((a, b) => b.loggedAt.localeCompare(a.loggedAt)),
+          deletedRecordIds: (prev.deletedRecordIds ?? []).filter((id) => id !== meal.id),
+        }));
+      },
+    });
+  }
+
+  function handleDeletePreparedMeal(recipe: HouseholdRecipe) {
+    commitState((prev) => ({
+      ...prev,
+      recipes: prev.recipes.filter((r) => r.id !== recipe.id),
+      deletedRecordIds: appendDeletedRecordId(prev.deletedRecordIds, recipe.id),
+    }));
+    flashNotice(`Deleted "${recipe.name}"`, {
+      onUndo: () => {
+        commitState((prev) => ({
+          ...prev,
+          recipes: prev.recipes.some((r) => r.id === recipe.id)
+            ? prev.recipes
+            : [recipe, ...prev.recipes],
+          deletedRecordIds: (prev.deletedRecordIds ?? []).filter((id) => id !== recipe.id),
+        }));
+      },
+    });
+  }
+
+  function handleDeletePantryBrand(brand: HouseholdBrand) {
+    commitState((prev) => ({
+      ...prev,
+      brands: prev.brands.filter((b) => b.id !== brand.id),
+      deletedRecordIds: appendDeletedRecordId(prev.deletedRecordIds, brand.id),
+    }));
+    flashNotice(`Deleted "${brand.productName}"`, {
+      onUndo: () => {
+        commitState((prev) => ({
+          ...prev,
+          brands: prev.brands.some((b) => b.id === brand.id)
+            ? prev.brands
+            : [brand, ...prev.brands],
+          deletedRecordIds: (prev.deletedRecordIds ?? []).filter((id) => id !== brand.id),
+        }));
+      },
+    });
+  }
+
+  function handleDeleteActivity(act: ExtraActivityLog) {
+    commitState((prev) => ({
+      ...prev,
+      extraActivities: (prev.extraActivities ?? []).filter((a) => a.id !== act.id),
+      deletedRecordIds: appendDeletedRecordId(prev.deletedRecordIds, act.id),
+    }));
+    flashNotice(`Removed ${act.title} (${Math.round(act.caloriesBurned)} kcal)`, {
+      onUndo: () => {
+        commitState((prev) => ({
+          ...prev,
+          extraActivities: (prev.extraActivities ?? []).some((a) => a.id === act.id)
+            ? (prev.extraActivities ?? [])
+            : [act, ...(prev.extraActivities ?? [])].sort((a, b) =>
+                b.loggedAt.localeCompare(a.loggedAt)
+              ),
+          deletedRecordIds: (prev.deletedRecordIds ?? []).filter((id) => id !== act.id),
+        }));
+      },
+    });
   }
 
   function handleScaleMeal(mealId: string, factor: number) {
@@ -3733,15 +3339,14 @@ function CutBulkMobileScreen() {
   }
 
   function handleRemoveMealItem(mealId: string, itemId: string) {
+    const existingMeal = appState.mealLogs.find((m) => m.id === mealId);
+    if (existingMeal && existingMeal.items.length <= 1) {
+      handleDeleteMeal(existingMeal);
+      return;
+    }
     commitState((prev) => {
       const target = prev.mealLogs.find((m) => m.id === mealId);
       if (!target) return prev;
-      if (target.items.length <= 1) {
-        return {
-          ...prev,
-          mealLogs: prev.mealLogs.filter((m) => m.id !== mealId),
-        };
-      }
       return {
         ...prev,
         mealLogs: prev.mealLogs.map((m) => {
@@ -4395,7 +4000,7 @@ function CutBulkMobileScreen() {
 
   function handleLogOfflineSessionBurn() {
     if (!displayedExercises.length) return;
-    const estBurn = Math.max(60, Math.round(liveMinutes * 5.2));
+    const estBurn = estimatePlannedLiftBurnKcal(liveMinutes, ledger.currentWeightKg);
     const entry: ExtraActivityLog = {
       id: `lift_session_${Date.now()}`,
       dateKey: activeDateKey,
@@ -4454,7 +4059,12 @@ function CutBulkMobileScreen() {
   const progressSvgGeometry = useMemo(() => {
     const pts = progressView.chartPoints;
     if (pts.length === 0) {
-      return { planLine: "", trendLine: "", trendCircles: [] as Array<{ x: number; y: number }> };
+      return {
+        planLine: "",
+        trendLine: "",
+        trendCircles: [] as Array<{ x: number; y: number }>,
+        yTicks: [] as Array<{ y: number; label: string }>,
+      };
     }
     const toDisp = (kg: number) => (unit === "lbs" ? kgToLbs(kg) : kg);
     const allVals: number[] = [];
@@ -4464,10 +4074,10 @@ function CutBulkMobileScreen() {
     }
     const minV = Math.min(...allVals) - 0.6;
     const maxV = Math.max(...allVals) + 0.6;
-    const span = Math.max(1, maxV - minV);
-    const left = 16;
-    const right = 304;
-    const top = 14;
+    const span = Math.max(1.2, maxV - minV);
+    const left = 46;
+    const right = 308;
+    const top = 16;
     const bottom = 104;
     const width = right - left;
     const height = bottom - top;
@@ -4489,12 +4099,96 @@ function CutBulkMobileScreen() {
       }
     });
 
+    const midV = (minV + maxV) / 2;
+    const yTicks: Array<{ y: number; label: string }> = [
+      { y: top, label: `${round1(maxV)}` },
+      { y: Math.round((top + bottom) / 2), label: `${round1(midV)}` },
+      { y: bottom, label: `${round1(minV)}` },
+    ];
+
     return {
       planLine,
       trendLine: trendCoords.join(" "),
       trendCircles,
+      yTicks,
     };
   }, [progressView.chartPoints, unit]);
+
+  function closeSettingsModal() {
+    setShowSettingsModal(false);
+    setPantryApiQuery("");
+    setPantryRemoteHits([]);
+    setConfirmResetLocalData(false);
+  }
+
+  async function handleGenerateAndShareTransferCode() {
+    const code = encodeTransferCode(appState);
+    setGeneratedTransferCode(code);
+    try {
+      await Share.share({
+        message: code,
+        title: "CutBulk Transfer Code",
+      });
+      flashNotice("Transfer code ready to copy or save");
+    } catch {
+      flashNotice("Transfer code generated below — long-press to copy");
+    }
+  }
+
+  function handleImportTransferCode() {
+    try {
+      const decoded = decodeTransferCode(importTransferCodeInput);
+      const importedState = normalizeHydratedState(decoded, todayKey);
+      commitState((prev) => {
+        const { merged, addedFromRemoteMeals, addedFromRemoteRecipes, addedFromRemoteBrands } =
+          mergeCutBulkStates(prev, importedState);
+        queueMicrotask(() => {
+          syncDraftFormsFromState(merged);
+          const addedFoods = addedFromRemoteRecipes + addedFromRemoteBrands;
+          flashNotice(
+            `Imported backup (+${addedFromRemoteMeals} meals, +${addedFoods} foods)`,
+            { durationMs: 3600 }
+          );
+        });
+        return merged;
+      });
+      setImportTransferCodeInput("");
+    } catch (err) {
+      flashNotice(err instanceof Error ? err.message : "Invalid transfer code", {
+        durationMs: 3600,
+      });
+    }
+  }
+
+  function handleExecuteResetLocalData() {
+    if (cloudPushTimerRef.current) {
+      clearTimeout(cloudPushTimerRef.current);
+      cloudPushTimerRef.current = null;
+    }
+    pendingCloudStateRef.current = null;
+    pendingCloudTokenRef.current = "";
+    const fresh = createDefaultMobileState(todayKey);
+    setAppState(fresh);
+    syncDraftFormsFromState(fresh);
+    setEditedWeekdayRows({});
+    setMealDraftItems([]);
+    setHevyToken("");
+    hevyTokenRef.current = "";
+    setHevyDevApiKey("");
+    setDevApiKeyDraft("");
+    setExtraHevyTemplates([]);
+    setExerciseHistoryById({});
+    setSelectedDateOffset(0);
+    setObStep(1);
+    setGeneratedTransferCode("");
+    setImportTransferCodeInput("");
+    setConfirmResetLocalData(false);
+    void Storage.setItemAsync(MOBILE_STATE_STORAGE_KEY, JSON.stringify(fresh)).catch(() => {});
+    void Storage.removeItemAsync(MOBILE_OB_DRAFT_STORAGE_KEY).catch(() => {});
+    persistHevyAuthSnapshot({});
+    closeSettingsModal();
+    flashNotice("Cleared local data");
+  }
 
   // Settings -> Foods -> Pantry Generic API Search + 1-Tap Stock + Manual Pantry Save
   const pantryApiResults = useMemo(() => {
@@ -4591,11 +4285,13 @@ function CutBulkMobileScreen() {
   const matchingPreparedMeals = useMemo(() => {
     const q = foodQuery.trim().toLowerCase();
     const sorted = [...appState.recipes].sort(
-      (a, b) => Number(b.cookedToday) - Number(a.cookedToday)
+      (a, b) =>
+        Number(isRecipePreparedOnDate(b, activeDateKey)) -
+        Number(isRecipePreparedOnDate(a, activeDateKey))
     );
-    if (!q) return sorted.slice(0, 3);
-    return sorted.filter((r) => r.name.toLowerCase().includes(q)).slice(0, 5);
-  }, [appState.recipes, foodQuery]);
+    if (!q) return sorted.slice(0, 4);
+    return sorted.filter((r) => r.name.toLowerCase().includes(q)).slice(0, 6);
+  }, [appState.recipes, foodQuery, activeDateKey]);
 
   const matchingPantryBrands = useMemo(() => {
     const q = foodQuery.trim().toLowerCase();
@@ -4851,7 +4547,11 @@ function CutBulkMobileScreen() {
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={{ color: palette.hevyLink, fontSize: 13.5, fontWeight: "700" }}>
                     {isHevyConnected
-                      ? `✓ Hevy Connected${appState.profile.hevyUsername ? ` (@${appState.profile.hevyUsername})` : ""}`
+                      ? `Connected${appState.profile.hevyUsername ? ` @${appState.profile.hevyUsername}` : ""}${
+                          formatSyncTimeHm(appState.lastHevySyncAt)
+                            ? ` · synced ${formatSyncTimeHm(appState.lastHevySyncAt)}`
+                            : ""
+                        }`
                       : "Connect Hevy — Import Weight & Routines"}
                   </Text>
                   <Text style={{ color: palette.sub, fontSize: 11.5 }}>
@@ -5553,6 +5253,29 @@ function CutBulkMobileScreen() {
             </>
           )}
         </ScrollView>
+
+        {toast && (
+          <View
+            style={{
+              position: "absolute",
+              left: 16,
+              right: 16,
+              bottom: bottomSafePadding + 10,
+              backgroundColor: palette.ink,
+              borderRadius: 10,
+              paddingHorizontal: 14,
+              paddingVertical: 10,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+            }}
+          >
+            <Text style={{ color: palette.inkText, fontSize: 12.5, fontWeight: "600", flex: 1 }}>
+              {toast.text}
+            </Text>
+          </View>
+        )}
       </KeyboardAvoidingView>
     );
   }
@@ -5567,12 +5290,12 @@ function CutBulkMobileScreen() {
     ? `${formatWeightNumber(ledger.currentWeightKg, unit)} ${unit} · Goal Reached`
     : Math.abs(goalKgBadge - startKgBadge) < 0.25
       ? `${formatWeightNumber(ledger.currentWeightKg, unit)} ${unit} · Maintain`
-      : coachInsight.progressPct > 0
+      : !progressView.isCalibrating && coachInsight.progressPct > 0
         ? `${formatWeightNumber(ledger.currentWeightKg, unit)} → ${formatWeightNumber(
             goalKgBadge,
             unit
           )} ${unit} · ${coachInsight.progressPct}%`
-        : `${formatWeightNumber(startKgBadge, unit)} → ${formatWeightNumber(
+        : `${formatWeightNumber(ledger.currentWeightKg, unit)} → ${formatWeightNumber(
             goalKgBadge,
             unit
           )} ${unit} · ${monthsBadge}m`;
@@ -5595,8 +5318,6 @@ function CutBulkMobileScreen() {
       : coachInsight.tone === "motivate"
         ? palette.motivateAccent
         : palette.sub;
-
-  const plannedPreCreditKcal = Math.round(ledger.plannedLiftPreCreditKcal ?? 0);
 
   const setupChecklistRows = [
     {
@@ -5628,24 +5349,38 @@ function CutBulkMobileScreen() {
     {
       id: "pantry",
       title: "Stock a Prepared Meal or Pantry Food",
-      done: appState.recipes.length > 0 || appState.brands.length > 0,
+      done: hasUserStockedFoodOrMeal(appState.recipes, appState.brands, activeDateKey),
       actionLabel: "+ Prepared",
-      onAction: () => openNewPreparedMealModal(),
+      onAction: () => openLogSheet("prepared"),
     },
     {
       id: "first_meal",
       title: "Log your first meal",
       done: appState.mealLogs.length > 0,
-      actionLabel: "+ Food",
-      onAction: () => {
-        setMealTimeHm(currentTimeHm());
-        setFoodComposer("search");
-      },
+      actionLabel: "+ Log",
+      onAction: () => openLogSheet("search"),
     },
   ];
   const completedSetupCount = setupChecklistRows.filter((r) => r.done).length;
+  const nextIncompleteSetupRow = setupChecklistRows.find((r) => !r.done);
   const showSetupChecklistCard =
     !appState.phaseConfig.setupChecklistDismissed && completedSetupCount < 4;
+  const shouldShowCoachStrip =
+    coachInsight.showOnToday || Boolean(ledger.goalReached);
+  const reconcilingEquationText = buildReconcilingHeroEquation(ledger);
+  const syncTimeHm = formatSyncTimeHm(appState.lastHevySyncAt);
+  const preparedSaveDisabledReason = !prepMealName.trim()
+    ? prepIngredients.length === 0
+      ? "Enter a meal name and add at least 1 ingredient to save."
+      : "Enter a meal name to save."
+    : prepIngredients.length === 0
+      ? "Add at least 1 ingredient from USDA or OpenFoodFacts to save."
+      : null;
+  const quickKcalDisabledReason = !customMealName.trim()
+    ? "Enter a meal or food name to log."
+    : customMealAtwater.effectiveCalories <= 0
+      ? "Enter calories or protein/carbs/fat grams to log."
+      : null;
 
   return (
     <KeyboardAvoidingView
@@ -5727,7 +5462,7 @@ function CutBulkMobileScreen() {
               width: 34,
               height: 34,
               borderRadius: 8,
-              backgroundColor: palette.card,
+              backgroundColor: palette.subtle,
               borderWidth: 1,
               borderColor: palette.border,
               alignItems: "center",
@@ -5743,13 +5478,14 @@ function CutBulkMobileScreen() {
             hitSlop={6}
             onPress={() => {
               syncDraftFormsFromState(appState);
+              setConfirmResetLocalData(false);
               setShowSettingsModal(true);
             }}
             style={{
               width: 34,
               height: 34,
               borderRadius: 8,
-              backgroundColor: palette.card,
+              backgroundColor: palette.subtle,
               borderWidth: 1,
               borderColor: palette.border,
               alignItems: "center",
@@ -5761,23 +5497,6 @@ function CutBulkMobileScreen() {
         </View>
       </View>
 
-      {notice && (
-        <View
-          style={{
-            alignSelf: "center",
-            backgroundColor: palette.ink,
-            paddingHorizontal: 14,
-            paddingVertical: 6,
-            borderRadius: 8,
-            marginTop: 8,
-          }}
-        >
-          <Text style={{ color: palette.inkText, fontSize: 12, fontWeight: "600" }}>
-            {notice}
-          </Text>
-        </View>
-      )}
-
       <ScrollView
         keyboardShouldPersistTaps="handled"
         refreshControl={
@@ -5786,6 +5505,9 @@ function CutBulkMobileScreen() {
             onRefresh={() => {
               if (isHevyConnected) {
                 lastAutoSyncMsRef.current = Date.now();
+                if (hevyTokenRef.current) {
+                  void pullAndMergeCloudState(hevyTokenRef.current);
+                }
                 void handleSyncWithHevy();
               } else {
                 flashNotice("Connect Hevy in Settings to sync");
@@ -5795,19 +5517,20 @@ function CutBulkMobileScreen() {
         }
         contentContainerStyle={{
           padding: 16,
-          paddingBottom: 98 + bottomSafePadding,
+          paddingBottom: (activeTab === "today" ? 152 : 108) + bottomSafePadding,
           gap: 12,
         }}
       >
         {activeTab === "today" ? (
           <>
-            {/* Day-1 Getting Started (X/4) Setup Checklist */}
+            {/* Collapsible 1-Line Setup X/4 Bar (Expands on Tap, Dismissible, Re-enableable in ? Quick Guide) */}
             {showSetupChecklistCard && (
               <View
                 style={{
                   backgroundColor: palette.card,
-                  borderRadius: 12,
-                  padding: 13,
+                  borderRadius: 11,
+                  paddingHorizontal: 12,
+                  paddingVertical: 9,
                   borderWidth: 1,
                   borderColor: palette.border,
                   gap: 8,
@@ -5818,13 +5541,60 @@ function CutBulkMobileScreen() {
                     flexDirection: "row",
                     alignItems: "center",
                     justifyContent: "space-between",
+                    gap: 8,
                   }}
                 >
-                  <Text style={{ color: palette.text, fontSize: 13.5, fontWeight: "700" }}>
-                    Getting Started · {completedSetupCount}/4
-                  </Text>
+                  <Pressable
+                    onPress={() => setSetupChecklistExpanded((v) => !v)}
+                    style={{
+                      flex: 1,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                    }}
+                  >
+                    <View
+                      style={{
+                        backgroundColor: palette.subtle,
+                        borderWidth: 1,
+                        borderColor: palette.border,
+                        paddingHorizontal: 7,
+                        paddingVertical: 2.5,
+                        borderRadius: 6,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: palette.text,
+                          fontSize: 11.5,
+                          fontWeight: "700",
+                          fontVariant: ["tabular-nums"],
+                        }}
+                      >
+                        Setup {completedSetupCount}/4
+                      </Text>
+                    </View>
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        flex: 1,
+                        color: palette.sub,
+                        fontSize: 12,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {nextIncompleteSetupRow
+                        ? nextIncompleteSetupRow.title
+                        : "All setup steps complete"}
+                    </Text>
+                    <Text style={{ color: palette.muted, fontSize: 12, fontWeight: "700" }}>
+                      {setupChecklistExpanded ? "▴" : "▾"}
+                    </Text>
+                  </Pressable>
+
                   <Pressable
                     hitSlop={6}
+                    accessibilityLabel="Dismiss Setup Checklist"
                     onPress={() =>
                       commitState((prev) => ({
                         ...prev,
@@ -5835,199 +5605,202 @@ function CutBulkMobileScreen() {
                       }))
                     }
                     style={{
-                      width: 28,
-                      height: 28,
-                      borderRadius: 7,
+                      width: 26,
+                      height: 26,
+                      borderRadius: 6,
                       backgroundColor: palette.subtle,
                       alignItems: "center",
                       justifyContent: "center",
                     }}
                   >
-                    <Text style={{ color: palette.sub, fontSize: 11.5 }}>✕</Text>
+                    <Text style={{ color: palette.sub, fontSize: 11 }}>✕</Text>
                   </Pressable>
                 </View>
 
-                {setupChecklistRows.map((row, rIdx) => (
-                  <View
-                    key={row.id}
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      paddingTop: rIdx === 0 ? 2 : 7,
-                      borderTopWidth: rIdx === 0 ? 0 : 1,
-                      borderTopColor: palette.border,
-                      gap: 8,
-                    }}
-                  >
-                    <Pressable
-                      onPress={row.onAction}
+                {setupChecklistExpanded &&
+                  setupChecklistRows.map((row, rIdx) => (
+                    <View
+                      key={row.id}
                       style={{
-                        flex: 1,
                         flexDirection: "row",
                         alignItems: "center",
+                        justifyContent: "space-between",
+                        paddingTop: 7,
+                        borderTopWidth: 1,
+                        borderTopColor: palette.border,
                         gap: 8,
                       }}
                     >
-                      <View
-                        style={{
-                          width: 20,
-                          height: 20,
-                          borderRadius: 6,
-                          borderWidth: 1,
-                          borderColor: row.done ? palette.shoutoutBorder : palette.border,
-                          backgroundColor: row.done ? palette.shoutoutBg : palette.subtle,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: row.done ? palette.shoutoutAccent : palette.muted,
-                            fontSize: 11,
-                            fontWeight: "800",
-                          }}
-                        >
-                          {row.done ? "✓" : rIdx + 1}
-                        </Text>
-                      </View>
-                      <Text
-                        numberOfLines={1}
-                        style={{
-                          flex: 1,
-                          color: row.done ? palette.sub : palette.text,
-                          fontSize: 12.5,
-                          fontWeight: row.done ? "500" : "600",
-                        }}
-                      >
-                        {row.title}
-                      </Text>
-                    </Pressable>
-
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
                       <Pressable
-                        hitSlop={4}
                         onPress={row.onAction}
                         style={{
-                          paddingHorizontal: 9,
-                          paddingVertical: 4,
-                          borderRadius: 6,
-                          borderWidth: 1,
-                          borderColor: row.done ? palette.border : palette.ink,
-                          backgroundColor: row.done ? palette.subtle : palette.card,
+                          flex: 1,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 8,
                         }}
                       >
-                        <Text
+                        <View
                           style={{
-                            color: row.done ? palette.sub : palette.text,
-                            fontSize: 11,
-                            fontWeight: "700",
-                          }}
-                        >
-                          {row.actionLabel}
-                        </Text>
-                      </Pressable>
-
-                      {row.secondaryLabel && row.onSecondaryAction && (
-                        <Pressable
-                          hitSlop={4}
-                          onPress={row.onSecondaryAction}
-                          style={{
-                            paddingHorizontal: 8,
-                            paddingVertical: 4,
+                            width: 20,
+                            height: 20,
                             borderRadius: 6,
-                            backgroundColor: palette.subtle,
+                            borderWidth: 1,
+                            borderColor: row.done ? palette.shoutoutBorder : palette.border,
+                            backgroundColor: row.done ? palette.shoutoutBg : palette.subtle,
+                            alignItems: "center",
+                            justifyContent: "center",
                           }}
                         >
                           <Text
                             style={{
-                              color: palette.sub,
+                              color: row.done ? palette.shoutoutAccent : palette.muted,
                               fontSize: 11,
-                              fontWeight: "600",
+                              fontWeight: "800",
                             }}
                           >
-                            {row.secondaryLabel}
+                            {row.done ? "✓" : rIdx + 1}
+                          </Text>
+                        </View>
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            flex: 1,
+                            color: row.done ? palette.sub : palette.text,
+                            fontSize: 12.5,
+                            fontWeight: row.done ? "500" : "600",
+                          }}
+                        >
+                          {row.title}
+                        </Text>
+                      </Pressable>
+
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                        <Pressable
+                          hitSlop={4}
+                          onPress={row.onAction}
+                          style={{
+                            paddingHorizontal: 9,
+                            paddingVertical: 4,
+                            borderRadius: 6,
+                            borderWidth: 1,
+                            borderColor: row.done ? palette.border : palette.ink,
+                            backgroundColor: row.done ? palette.subtle : palette.card,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: row.done ? palette.sub : palette.text,
+                              fontSize: 11,
+                              fontWeight: "700",
+                            }}
+                          >
+                            {row.actionLabel}
                           </Text>
                         </Pressable>
-                      )}
+
+                        {row.secondaryLabel && row.onSecondaryAction && (
+                          <Pressable
+                            hitSlop={4}
+                            onPress={row.onSecondaryAction}
+                            style={{
+                              paddingHorizontal: 8,
+                              paddingVertical: 4,
+                              borderRadius: 6,
+                              backgroundColor: palette.subtle,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: palette.sub,
+                                fontSize: 11,
+                                fontWeight: "600",
+                              }}
+                            >
+                              {row.secondaryLabel}
+                            </Text>
+                          </Pressable>
+                        )}
+                      </View>
                     </View>
-                  </View>
-                ))}
+                  ))}
               </View>
             )}
 
-            {/* 1. Shoutout / Motivation Strip */}
-            <View
-              style={{
-                backgroundColor: stripBg,
-                borderRadius: 12,
-                padding: 13,
-                borderWidth: 1,
-                borderColor: stripBorder,
-                flexDirection: "row",
-                alignItems: "flex-start",
-                gap: 10,
-              }}
-            >
-              <View style={{ marginTop: 1 }}>
-                {coachInsight.tone === "shoutout" ? (
-                  <IconCheckBadgeNative color={stripAccent} size={18} />
-                ) : coachInsight.tone === "motivate" ? (
-                  <IconBoltNative color={stripAccent} size={18} />
-                ) : (
-                  <IconCompassNative color={stripAccent} size={18} />
-                )}
-              </View>
-
-              <View style={{ flex: 1, gap: 3 }}>
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: stripAccent,
-                      fontSize: 11,
-                      fontWeight: "700",
-                      textTransform: "uppercase",
-                      letterSpacing: 0.4,
-                    }}
-                  >
-                    {coachInsight.badge}
-                  </Text>
-
-                  {ledger.goalReached && phase !== "recomp" && (
-                    <Pressable
-                      hitSlop={6}
-                      onPress={handleLockMaintenanceAtCurrentWeight}
-                      style={{
-                        backgroundColor: palette.ink,
-                        paddingHorizontal: 9,
-                        paddingVertical: 4,
-                        borderRadius: 6,
-                      }}
-                    >
-                      <Text style={{ color: palette.inkText, fontSize: 11, fontWeight: "700" }}>
-                        Maintain Here
-                      </Text>
-                    </Pressable>
+            {/* 1. Coach Strip (Rendered ONLY when coachInsight.showOnToday || ledger.goalReached) */}
+            {shouldShowCoachStrip && (
+              <View
+                style={{
+                  backgroundColor: stripBg,
+                  borderRadius: 12,
+                  padding: 13,
+                  borderWidth: 1,
+                  borderColor: stripBorder,
+                  flexDirection: "row",
+                  alignItems: "flex-start",
+                  gap: 10,
+                }}
+              >
+                <View style={{ marginTop: 1 }}>
+                  {coachInsight.tone === "shoutout" ? (
+                    <IconCheckBadgeNative color={stripAccent} size={18} />
+                  ) : coachInsight.tone === "motivate" ? (
+                    <IconBoltNative color={stripAccent} size={18} />
+                  ) : (
+                    <IconCompassNative color={stripAccent} size={18} />
                   )}
                 </View>
 
-                <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>
-                  {coachInsight.headline}
-                </Text>
-                <Text style={{ color: palette.sub, fontSize: 12, lineHeight: 17 }}>
-                  {coachInsight.detail}
-                </Text>
-              </View>
-            </View>
+                <View style={{ flex: 1, gap: 3 }}>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: stripAccent,
+                        fontSize: 11,
+                        fontWeight: "700",
+                        textTransform: "uppercase",
+                        letterSpacing: 0.4,
+                      }}
+                    >
+                      {coachInsight.badge}
+                    </Text>
 
-            {/* 2. Energy Balance Card */}
+                    {ledger.goalReached && phase !== "recomp" && (
+                      <Pressable
+                        hitSlop={6}
+                        onPress={handleLockMaintenanceAtCurrentWeight}
+                        style={{
+                          backgroundColor: palette.ink,
+                          paddingHorizontal: 9,
+                          paddingVertical: 4,
+                          borderRadius: 6,
+                        }}
+                      >
+                        <Text style={{ color: palette.inkText, fontSize: 11, fontWeight: "700" }}>
+                          Maintain Here
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+
+                  <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>
+                    {coachInsight.headline}
+                  </Text>
+                  <Text style={{ color: palette.sub, fontSize: 12, lineHeight: 17 }}>
+                    {coachInsight.detail}
+                  </Text>
+                </View>
+              </View>
+            )}
+
+            {/* 2. Reconciling Today Hero Card */}
             <View
               style={{
                 backgroundColor: palette.card,
@@ -6046,7 +5819,7 @@ function CutBulkMobileScreen() {
                 }}
               >
                 <Text style={{ color: palette.muted, fontSize: 12, fontWeight: "600" }}>
-                  Energy Balance
+                  Daily Energy Budget
                 </Text>
 
                 <View
@@ -6114,62 +5887,86 @@ function CutBulkMobileScreen() {
                   flexDirection: "row",
                   justifyContent: "space-between",
                   alignItems: "flex-end",
+                  gap: 10,
                 }}
               >
                 <Text
                   selectable
                   style={{
-                    color: palette.text,
-                    fontSize: 25,
-                    fontWeight: "700",
+                    color: remainingKcal >= 0 ? palette.text : palette.motivateAccent,
+                    fontSize: 28,
+                    fontWeight: "800",
                     fontVariant: ["tabular-nums"],
+                    letterSpacing: -0.4,
                   }}
                 >
-                  {consumedKcal}{" "}
-                  <Text style={{ color: palette.muted, fontSize: 14, fontWeight: "500" }}>
-                    / {Math.round(ledger.recommendedIntakeKcal)} kcal
+                  {formatKcalWithCommas(Math.abs(remainingKcal))}{" "}
+                  <Text
+                    style={{
+                      color: remainingKcal >= 0 ? palette.sub : palette.motivateAccent,
+                      fontSize: 15,
+                      fontWeight: "600",
+                    }}
+                  >
+                    kcal {remainingKcal >= 0 ? "left" : "over"}
                   </Text>
                 </Text>
 
                 <View
                   style={{
-                    backgroundColor: remainingKcal >= 0 ? palette.subtle : palette.motivateBg,
+                    backgroundColor: palette.subtle,
                     borderWidth: 1,
-                    borderColor: remainingKcal >= 0 ? palette.border : palette.motivateBorder,
+                    borderColor: palette.border,
                     paddingHorizontal: 9,
-                    paddingVertical: 4,
+                    paddingVertical: 4.5,
                     borderRadius: 7,
                   }}
                 >
                   <Text
                     style={{
-                      color: remainingKcal >= 0 ? palette.text : palette.motivateAccent,
+                      color: palette.sub,
                       fontSize: 12,
                       fontWeight: "700",
                       fontVariant: ["tabular-nums"],
                     }}
                   >
-                    {Math.abs(remainingKcal)} {remainingKcal >= 0 ? "left" : "over"}
+                    {formatKcalWithCommas(consumedKcal)} /{" "}
+                    {formatKcalWithCommas(ledger.recommendedIntakeKcal)} eaten
                   </Text>
                 </View>
               </View>
 
-              <Text
-                selectable
-                numberOfLines={1}
+              <Pressable
+                testID="btn-energy-equation"
+                onPress={() => setShowEnergyMathModal(true)}
                 style={{
-                  color: palette.sub,
-                  fontSize: 11.5,
-                  fontVariant: ["tabular-nums"],
+                  backgroundColor: palette.tile,
+                  borderRadius: 8,
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                  paddingHorizontal: 10,
+                  paddingVertical: 7,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
                 }}
               >
-                Burned {Math.round(ledger.totalBurnedTodayKcal)} = Base{" "}
-                {Math.round(ledger.restingDailyBurnKcal)} (BMR {Math.round(ledger.bmrKcal)}) +{" "}
-                {plannedPreCreditKcal > 0
-                  ? `Planned Lift +${plannedPreCreditKcal}`
-                  : `Hevy ${Math.round(ledger.hevyLiftBurnKcal)}`}{" "}
-                + Activity {Math.round(ledger.extraActivityBurnKcal)}
-              </Text>
+                <Text
+                  selectable
+                  style={{
+                    flex: 1,
+                    color: palette.sub,
+                    fontSize: 11.5,
+                    fontWeight: "600",
+                    fontVariant: ["tabular-nums"],
+                    lineHeight: 16,
+                  }}
+                >
+                  {reconcilingEquationText}
+                </Text>
+                <Text style={{ color: palette.muted, fontSize: 12, fontWeight: "700" }}>ⓘ</Text>
+              </Pressable>
 
               <View style={{ flexDirection: "row", gap: 8 }}>
                 {[
@@ -6242,7 +6039,7 @@ function CutBulkMobileScreen() {
               </View>
             </View>
 
-            {/* 3. Meals Card: Prepared Today + Generic Food API Draft Composer + Grouped Slots */}
+            {/* 3. Meals Card: Date-Expiring Prepared Today + Deduplicated Shortcuts + 6 Slots with `+ Add` */}
             <View
               style={{
                 backgroundColor: palette.card,
@@ -6256,173 +6053,29 @@ function CutBulkMobileScreen() {
               <View
                 style={{
                   flexDirection: "row",
-                  flexWrap: "wrap",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  gap: 6,
+                  gap: 8,
                 }}
               >
                 <Text style={{ color: palette.text, fontSize: 15, fontWeight: "700" }}>
                   Meals
                 </Text>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
-                  <Pressable
-                    testID="btn-add-food"
-                    hitSlop={6}
-                    onPress={() => {
-                      if (foodComposer !== "search") {
-                        setMealTimeHm(currentTimeHm());
-                      }
-                      setFoodComposer((m) => (m === "search" ? "none" : "search"));
-                    }}
-                    style={{
-                      borderWidth: 1,
-                      borderColor: foodComposer === "search" ? palette.ink : palette.border,
-                      backgroundColor: foodComposer === "search" ? palette.ink : palette.card,
-                      paddingHorizontal: 9,
-                      paddingVertical: 5.5,
-                      borderRadius: 7,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: foodComposer === "search" ? palette.inkText : palette.text,
-                        fontSize: 11.5,
-                        fontWeight: "600",
-                      }}
-                    >
-                      + Food
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    testID="btn-describe-meal"
-                    hitSlop={6}
-                    onPress={() => {
-                      if (foodComposer !== "describe") {
-                        setMealTimeHm(currentTimeHm());
-                      }
-                      setFoodComposer((m) => (m === "describe" ? "none" : "describe"));
-                    }}
-                    style={{
-                      borderWidth: 1,
-                      borderColor: foodComposer === "describe" ? palette.ink : palette.border,
-                      backgroundColor: foodComposer === "describe" ? palette.ink : palette.card,
-                      paddingHorizontal: 8,
-                      paddingVertical: 5.5,
-                      borderRadius: 7,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: foodComposer === "describe" ? palette.inkText : palette.text,
-                        fontSize: 11.5,
-                        fontWeight: "600",
-                      }}
-                    >
-                      Describe
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    testID="btn-prepared-meal"
-                    hitSlop={6}
-                    onPress={openNewPreparedMealModal}
-                    style={{
-                      borderWidth: 1,
-                      borderColor: palette.border,
-                      backgroundColor: palette.card,
-                      paddingHorizontal: 8,
-                      paddingVertical: 5.5,
-                      borderRadius: 7,
-                    }}
-                  >
-                    <Text style={{ color: palette.text, fontSize: 11.5, fontWeight: "600" }}>
-                      + Prepared
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    testID="btn-add-custom"
-                    hitSlop={6}
-                    onPress={() =>
-                      setFoodComposer((m) => (m === "custom" ? "none" : "custom"))
-                    }
-                    style={{
-                      borderWidth: 1,
-                      borderColor: foodComposer === "custom" ? palette.ink : palette.border,
-                      backgroundColor: foodComposer === "custom" ? palette.ink : palette.card,
-                      paddingHorizontal: 8,
-                      paddingVertical: 5.5,
-                      borderRadius: 7,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: foodComposer === "custom" ? palette.inkText : palette.text,
-                        fontSize: 11.5,
-                        fontWeight: "600",
-                      }}
-                    >
-                      Custom
-                    </Text>
-                  </Pressable>
-                </View>
+                <Text
+                  style={{
+                    color: palette.muted,
+                    fontSize: 12,
+                    fontWeight: "600",
+                    fontVariant: ["tabular-nums"],
+                  }}
+                >
+                  {activeDateMeals.length === 0
+                    ? "Tap + Add on a slot or + Log below"
+                    : `${activeDateMeals.length} meal${activeDateMeals.length === 1 ? "" : "s"} · ${formatKcalWithCommas(consumedKcal)} kcal`}
+                </Text>
               </View>
 
-              {/* Meal Slot Pills + Optional HH:MM Time */}
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                {MEAL_SLOT_OPTIONS.map((slot) => {
-                  const active = activeMealSlot === slot.key;
-                  return (
-                    <Pressable
-                      key={slot.key}
-                      onPress={() => setActiveMealSlot(slot.key)}
-                      style={{
-                        flex: 1,
-                        paddingVertical: 5,
-                        borderRadius: 7,
-                        borderWidth: 1,
-                        borderColor: active ? palette.ink : palette.border,
-                        backgroundColor: active ? palette.subtle : palette.card,
-                        alignItems: "center",
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: active ? palette.text : palette.muted,
-                          fontSize: 11.5,
-                          fontWeight: active ? "700" : "500",
-                        }}
-                      >
-                        {slot.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-
-                {foodComposer !== "none" && (
-                  <TextInput
-                    value={mealTimeHm}
-                    onChangeText={setMealTimeHm}
-                    placeholder="12:30"
-                    placeholderTextColor={palette.muted}
-                    style={{
-                      width: 58,
-                      backgroundColor: palette.subtle,
-                      color: palette.text,
-                      borderRadius: 7,
-                      paddingHorizontal: 6,
-                      paddingVertical: 5,
-                      fontSize: 11.5,
-                      textAlign: "center",
-                      fontVariant: ["tabular-nums"],
-                    }}
-                  />
-                )}
-              </View>
-
-              {/* "Prepared Today" 1-Tap Strip (above ★ Favorites & Recents) */}
+              {/* "Prepared Today" 1-Tap Strip (Date-Expiring via isRecipePreparedOnDate) */}
               {preparedTodayRecipes.length > 0 && (
                 <View style={{ gap: 4 }}>
                   <Text style={{ color: palette.muted, fontSize: 10.5, fontWeight: "700" }}>
@@ -6442,9 +6095,7 @@ function CutBulkMobileScreen() {
                       return (
                         <Pressable
                           key={rec.id}
-                          onPress={() =>
-                            handleAddRecipeToDraftOrLog(rec, foodComposer !== "search")
-                          }
+                          onPress={() => handleAddRecipeToDraftOrLog(rec, true)}
                           style={{
                             backgroundColor: palette.shoutoutBg,
                             borderWidth: 1,
@@ -6473,7 +6124,7 @@ function CutBulkMobileScreen() {
                 </View>
               )}
 
-              {/* 1-Tap Repeat Yesterday & ★ Favorites / Recents Strip */}
+              {/* 1-Tap Repeat Yesterday & Deduplicated ★ Favorites / Recents Strip */}
               {(yesterdayRepeatCandidates.length > 0 || quickFoodShortcuts.length > 0) && (
                 <ScrollView
                   horizontal
@@ -6543,706 +6194,17 @@ function CutBulkMobileScreen() {
                 </ScrollView>
               )}
 
-              {/* 1-Line Smart Phrase Describe Bar -> Builds Editable Meal Draft */}
-              {foodComposer === "describe" && (
-                <View
-                  style={{
-                    backgroundColor: palette.subtle,
-                    borderRadius: 9,
-                    padding: 10,
-                    gap: 7,
-                  }}
-                >
-                  <Text style={{ color: palette.sub, fontSize: 11.5, fontWeight: "600" }}>
-                    Describe items to build an editable meal draft
-                  </Text>
-                  <View style={{ flexDirection: "row", gap: 6 }}>
-                    <TextInput
-                      value={describePhrase}
-                      onChangeText={setDescribePhrase}
-                      onSubmitEditing={handleBuildDraftFromDescription}
-                      returnKeyType="done"
-                      placeholder="e.g. 2 eggs + 150g greek yogurt + 1 banana"
-                      placeholderTextColor={palette.muted}
-                      style={{
-                        flex: 1,
-                        backgroundColor: palette.card,
-                        color: palette.text,
-                        borderRadius: 7,
-                        paddingHorizontal: 10,
-                        paddingVertical: 7,
-                        fontSize: 12.5,
-                      }}
-                    />
-                    <Pressable
-                      onPress={handleBuildDraftFromDescription}
-                      style={{
-                        backgroundColor: palette.ink,
-                        paddingHorizontal: 12,
-                        justifyContent: "center",
-                        borderRadius: 7,
-                      }}
-                    >
-                      <Text style={{ color: palette.inkText, fontSize: 12, fontWeight: "700" }}>
-                        Build Draft
-                      </Text>
-                    </Pressable>
-                  </View>
-                </View>
-              )}
-
-              {/* Meal Draft Composer + Live Generic Food Inventory Search */}
-              {foodComposer === "search" && (
-                <View
-                  style={{
-                    backgroundColor: palette.subtle,
-                    borderRadius: 9,
-                    padding: 10,
-                    gap: 8,
-                  }}
-                >
-                  {/* Active Meal Draft Tray */}
-                  {mealDraftItems.length > 0 && (
-                    <View
-                      style={{
-                        backgroundColor: palette.card,
-                        borderRadius: 8,
-                        borderWidth: 1,
-                        borderColor: palette.ink,
-                        padding: 9,
-                        gap: 7,
-                      }}
-                    >
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                        }}
-                      >
-                        <Text style={{ color: palette.text, fontSize: 12.5, fontWeight: "700" }}>
-                          Meal Draft ({mealDraftItems.length})
-                        </Text>
-                        <Pressable onPress={() => setMealDraftItems([])}>
-                          <Text style={{ color: palette.muted, fontSize: 11.5, fontWeight: "600" }}>
-                            Clear
-                          </Text>
-                        </Pressable>
-                      </View>
-
-                      {mealDraftItems.map((di) => (
-                        <View
-                          key={di.id}
-                          style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 6,
-                          }}
-                        >
-                          <View style={{ flex: 1 }}>
-                            <Text
-                              numberOfLines={1}
-                              style={{ color: palette.text, fontSize: 12.5, fontWeight: "600" }}
-                            >
-                              {di.name.replace(/\s*\([^)]*\)\s*$/, "")}
-                            </Text>
-                            <Text
-                              style={{
-                                color: palette.muted,
-                                fontSize: 11,
-                                fontVariant: ["tabular-nums"],
-                              }}
-                            >
-                              {round2(di.confirmedQty)} {di.unit} ·{" "}
-                              {Math.round(di.nutrientsSnapshot.calories)} kcal ·{" "}
-                              {Math.round(di.nutrientsSnapshot.proteinG)}g P
-                            </Text>
-                          </View>
-
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                            <Pressable
-                              onPress={() => handleToggleDraftItemUnit(di.id)}
-                              style={{
-                                paddingHorizontal: 7,
-                                height: 28,
-                                borderRadius: 6,
-                                backgroundColor: palette.subtle,
-                                alignItems: "center",
-                                justifyContent: "center",
-                              }}
-                            >
-                              <Text style={{ color: palette.sub, fontSize: 10.5, fontWeight: "700" }}>
-                                {di.unit === "g" ? "serv" : "g"}
-                              </Text>
-                            </Pressable>
-                            <Pressable
-                              onPress={() => handleScaleDraftItem(di.id, 0.75)}
-                              style={{
-                                width: 28,
-                                height: 28,
-                                borderRadius: 6,
-                                backgroundColor: palette.subtle,
-                                alignItems: "center",
-                                justifyContent: "center",
-                              }}
-                            >
-                              <Text style={{ color: palette.sub, fontWeight: "700" }}>−</Text>
-                            </Pressable>
-                            <Pressable
-                              onPress={() => handleScaleDraftItem(di.id, 1.3333)}
-                              style={{
-                                width: 28,
-                                height: 28,
-                                borderRadius: 6,
-                                backgroundColor: palette.subtle,
-                                alignItems: "center",
-                                justifyContent: "center",
-                              }}
-                            >
-                              <Text style={{ color: palette.sub, fontWeight: "700" }}>+</Text>
-                            </Pressable>
-                            <Pressable
-                              onPress={() =>
-                                setMealDraftItems((prev) => prev.filter((x) => x.id !== di.id))
-                              }
-                              style={{
-                                width: 28,
-                                height: 28,
-                                borderRadius: 6,
-                                backgroundColor: palette.subtle,
-                                alignItems: "center",
-                                justifyContent: "center",
-                              }}
-                            >
-                              <Text style={{ color: palette.sub, fontSize: 11 }}>✕</Text>
-                            </Pressable>
-                          </View>
-                        </View>
-                      ))}
-
-                      {/* Companion Suggestions Chips (<= 3) */}
-                      {draftCompanionSuggestions.length > 0 && (
-                        <ScrollView
-                          horizontal
-                          showsHorizontalScrollIndicator={false}
-                          contentContainerStyle={{ gap: 6 }}
-                        >
-                          {draftCompanionSuggestions.map((comp) => (
-                            <Pressable
-                              key={`${comp.sourceType}:${comp.sourceId}`}
-                              onPress={() => handleAddCompanionToDraft(comp)}
-                              style={{
-                                backgroundColor: palette.subtle,
-                                borderWidth: 1,
-                                borderColor: palette.border,
-                                paddingHorizontal: 8,
-                                paddingVertical: 4,
-                                borderRadius: 6,
-                              }}
-                            >
-                              <Text style={{ color: palette.sub, fontSize: 11, fontWeight: "600" }}>
-                                + {comp.dishName.length > 22 ? `${comp.dishName.slice(0, 21)}…` : comp.dishName}
-                              </Text>
-                            </Pressable>
-                          ))}
-                        </ScrollView>
-                      )}
-
-                      <Pressable
-                        onPress={handleCommitMealDraft}
-                        style={{
-                          backgroundColor: palette.ink,
-                          paddingVertical: 10,
-                          borderRadius: 8,
-                          alignItems: "center",
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: palette.inkText,
-                            fontSize: 13,
-                            fontWeight: "700",
-                            fontVariant: ["tabular-nums"],
-                          }}
-                        >
-                          Log Meal ({Math.round(mealDraftTotals.calories)} kcal ·{" "}
-                          {Math.round(mealDraftTotals.proteinG)}g P)
-                        </Text>
-                      </Pressable>
-                    </View>
-                  )}
-
-                  {/* Quick Text Edit / Parse (applyFreeFormCorrectionToDraft) */}
-                  <View style={{ flexDirection: "row", gap: 6 }}>
-                    <TextInput
-                      value={draftCorrectionText}
-                      onChangeText={setDraftCorrectionText}
-                      onSubmitEditing={handleApplyDraftCorrectionText}
-                      returnKeyType="done"
-                      placeholder="e.g. 1.5 servings, add 200g rice"
-                      placeholderTextColor={palette.muted}
-                      style={{
-                        flex: 1,
-                        backgroundColor: palette.card,
-                        color: palette.text,
-                        borderRadius: 7,
-                        paddingHorizontal: 10,
-                        paddingVertical: 7,
-                        fontSize: 12.5,
-                      }}
-                    />
-                    <Pressable
-                      onPress={handleApplyDraftCorrectionText}
-                      style={{
-                        backgroundColor: palette.ink,
-                        paddingHorizontal: 12,
-                        justifyContent: "center",
-                        borderRadius: 7,
-                      }}
-                    >
-                      <Text style={{ color: palette.inkText, fontSize: 12, fontWeight: "700" }}>
-                        Apply
-                      </Text>
-                    </Pressable>
-                  </View>
-
-                  {/* Generic Food Inventory Search Input */}
-                  <View style={{ gap: 4 }}>
-                    <TextInput
-                      value={foodQuery}
-                      onChangeText={setFoodQuery}
-                      placeholder="Search USDA, OpenFoodFacts, prepared meals..."
-                      placeholderTextColor={palette.muted}
-                      style={{
-                        backgroundColor: palette.card,
-                        color: palette.text,
-                        borderRadius: 7,
-                        paddingHorizontal: 10,
-                        paddingVertical: 7,
-                        fontSize: 13,
-                      }}
-                    />
-                    {isSearchingFoodApi && (
-                      <Text style={{ color: palette.muted, fontSize: 11 }}>
-                        Searching USDA & OpenFoodFacts...
-                      </Text>
-                    )}
-                  </View>
-
-                  {/* a) Matching Prepared Meals */}
-                  {matchingPreparedMeals.map((rec) => {
-                    const perServ = calculateRecipeServing({
-                      recipe: rec,
-                      quantity: 1,
-                      unit: "serving",
-                    });
-                    const fKey = makeFoodKey("recipe", rec.id);
-                    const starred = favoriteSet.has(fKey);
-                    return (
-                      <View
-                        key={rec.id}
-                        style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
-                      >
-                        <Pressable
-                          onPress={() => handleAddRecipeToDraftOrLog(rec, false)}
-                          style={{
-                            flex: 1,
-                            flexDirection: "row",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            paddingVertical: 6,
-                            gap: 8,
-                          }}
-                        >
-                          <View style={{ flex: 1 }}>
-                            <Text
-                              numberOfLines={1}
-                              style={{ color: palette.text, fontSize: 13, fontWeight: "600" }}
-                            >
-                              {rec.name}
-                            </Text>
-                            <Text
-                              style={{
-                                color: rec.cookedToday ? palette.shoutoutAccent : palette.muted,
-                                fontSize: 11,
-                                fontWeight: rec.cookedToday ? "700" : "400",
-                              }}
-                            >
-                              {rec.cookedToday ? "Prepared Today" : "Prepared Meal"} · 1 serving
-                            </Text>
-                          </View>
-                          <Text
-                            style={{
-                              color: palette.sub,
-                              fontSize: 12,
-                              fontWeight: "600",
-                              fontVariant: ["tabular-nums"],
-                            }}
-                          >
-                            {Math.round(perServ.calories)} kcal ·{" "}
-                            {Math.round(perServ.proteinG)}g P
-                          </Text>
-                        </Pressable>
-
-                        <Pressable
-                          hitSlop={6}
-                          onPress={() => handleToggleFavoriteFoodKey(fKey)}
-                          style={{
-                            width: 32,
-                            height: 32,
-                            borderRadius: 7,
-                            backgroundColor: palette.card,
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: starred ? palette.cutAccent : palette.muted,
-                              fontSize: 14,
-                            }}
-                          >
-                            {starred ? "★" : "☆"}
-                          </Text>
-                        </Pressable>
-                      </View>
-                    );
-                  })}
-
-                  {/* b) Matching Saved Pantry Foods */}
-                  {matchingPantryBrands.map((brand) => {
-                    const perServ = calculateBrandServing({
-                      brand,
-                      quantity: 1,
-                      unit: "serving",
-                    });
-                    const fKey = makeFoodKey("brand", brand.id);
-                    const starred = favoriteSet.has(fKey);
-                    return (
-                      <View
-                        key={brand.id}
-                        style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
-                      >
-                        <Pressable
-                          onPress={() => handleAddBrandToDraft(brand)}
-                          style={{
-                            flex: 1,
-                            flexDirection: "row",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            paddingVertical: 6,
-                            gap: 8,
-                          }}
-                        >
-                          <View style={{ flex: 1 }}>
-                            <Text
-                              numberOfLines={1}
-                              style={{ color: palette.text, fontSize: 13, fontWeight: "600" }}
-                            >
-                              {brand.productName}
-                            </Text>
-                            <Text style={{ color: palette.muted, fontSize: 11 }}>
-                              Pantry · {brand.servingLabel}
-                            </Text>
-                          </View>
-                          <Text
-                            style={{
-                              color: palette.sub,
-                              fontSize: 12,
-                              fontWeight: "600",
-                              fontVariant: ["tabular-nums"],
-                            }}
-                          >
-                            {Math.round(perServ.calories)} kcal ·{" "}
-                            {Math.round(perServ.proteinG)}g P
-                          </Text>
-                        </Pressable>
-
-                        <Pressable
-                          hitSlop={6}
-                          onPress={() => handleToggleFavoriteFoodKey(fKey)}
-                          style={{
-                            width: 32,
-                            height: 32,
-                            borderRadius: 7,
-                            backgroundColor: palette.card,
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: starred ? palette.cutAccent : palette.muted,
-                              fontSize: 14,
-                            }}
-                          >
-                            {starred ? "★" : "☆"}
-                          </Text>
-                        </Pressable>
-                      </View>
-                    );
-                  })}
-
-                  {/* c) Live Generic Food Inventory Items (USDA + OpenFoodFacts) */}
-                  {unifiedGenericApiItems.slice(0, 9).map((item) => {
-                    const favKey = item.foodRefId
-                      ? makeFoodKey("reference", item.foodRefId)
-                      : makeFoodKey("brand", resolveApiBrandId(item));
-                    const starred = favoriteSet.has(favKey);
-                    return (
-                      <View
-                        key={item.id}
-                        style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
-                      >
-                        <Pressable
-                          onPress={() => handleAddGenericApiItemToDraft(item)}
-                          style={{
-                            flex: 1,
-                            flexDirection: "row",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            paddingVertical: 6,
-                            gap: 8,
-                          }}
-                        >
-                          <View style={{ flex: 1 }}>
-                            <Text
-                              numberOfLines={1}
-                              style={{ color: palette.text, fontSize: 13, fontWeight: "500" }}
-                            >
-                              {item.brandName ? `${item.brandName} · ${item.name}` : item.name}
-                            </Text>
-                            <Text style={{ color: palette.muted, fontSize: 11 }}>
-                              {item.sourceBadge} · {item.servingLabel}
-                            </Text>
-                          </View>
-                          <Text
-                            style={{
-                              color: palette.sub,
-                              fontSize: 12,
-                              fontWeight: "600",
-                              fontVariant: ["tabular-nums"],
-                            }}
-                          >
-                            {Math.round(item.nutrientsPerServing.calories)} kcal ·{" "}
-                            {Math.round(item.nutrientsPerServing.proteinG)}g P
-                          </Text>
-                        </Pressable>
-
-                        <Pressable
-                          hitSlop={6}
-                          onPress={() => handleToggleFavoriteGenericApiItem(item)}
-                          style={{
-                            width: 32,
-                            height: 32,
-                            borderRadius: 7,
-                            backgroundColor: palette.card,
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: starred ? palette.cutAccent : palette.muted,
-                              fontSize: 14,
-                            }}
-                          >
-                            {starred ? "★" : "☆"}
-                          </Text>
-                        </Pressable>
-                      </View>
-                    );
-                  })}
-
-                  {/* No Search Dead-Ends: Quick Add "<foodQuery>" Fallback Card */}
-                  {foodQuery.trim().length >= 2 && (
-                    <View
-                      style={{
-                        backgroundColor: palette.card,
-                        borderRadius: 8,
-                        borderWidth: 1,
-                        borderColor: palette.border,
-                        padding: 9,
-                        gap: 7,
-                      }}
-                    >
-                      <Text
-                        numberOfLines={1}
-                        style={{ color: palette.text, fontSize: 12.5, fontWeight: "700" }}
-                      >
-                        Quick Add "{foodQuery.trim()}"
-                      </Text>
-                      <View style={{ flexDirection: "row", gap: 6 }}>
-                        <TextInput
-                          value={fallbackKcal}
-                          onChangeText={setFallbackKcal}
-                          keyboardType="numeric"
-                          placeholder="kcal"
-                          placeholderTextColor={palette.muted}
-                          style={{
-                            flex: 1,
-                            backgroundColor: palette.subtle,
-                            color: palette.text,
-                            borderRadius: 7,
-                            paddingHorizontal: 9,
-                            paddingVertical: 6,
-                            fontSize: 12.5,
-                          }}
-                        />
-                        <TextInput
-                          value={fallbackProt}
-                          onChangeText={setFallbackProt}
-                          keyboardType="numeric"
-                          placeholder="P (g)"
-                          placeholderTextColor={palette.muted}
-                          style={{
-                            flex: 1,
-                            backgroundColor: palette.subtle,
-                            color: palette.text,
-                            borderRadius: 7,
-                            paddingHorizontal: 9,
-                            paddingVertical: 6,
-                            fontSize: 12.5,
-                          }}
-                        />
-                        <Pressable
-                          onPress={handleQuickFallbackLog}
-                          style={{
-                            backgroundColor: palette.ink,
-                            paddingHorizontal: 14,
-                            justifyContent: "center",
-                            borderRadius: 7,
-                          }}
-                        >
-                          <Text
-                            style={{ color: palette.inkText, fontSize: 12.5, fontWeight: "700" }}
-                          >
-                            Log
-                          </Text>
-                        </Pressable>
-                      </View>
-                    </View>
-                  )}
-                </View>
-              )}
-
-              {foodComposer === "custom" && (
-                <View
-                  style={{
-                    backgroundColor: palette.subtle,
-                    borderRadius: 9,
-                    padding: 10,
-                    gap: 8,
-                  }}
-                >
-                  <TextInput
-                    value={customMealName}
-                    onChangeText={setCustomMealName}
-                    placeholder="Meal name"
-                    placeholderTextColor={palette.muted}
-                    style={{
-                      backgroundColor: palette.card,
-                      color: palette.text,
-                      borderRadius: 7,
-                      paddingHorizontal: 10,
-                      paddingVertical: 7,
-                      fontSize: 13,
-                    }}
-                  />
-                  <View style={{ flexDirection: "row", gap: 6 }}>
-                    {(
-                      [
-                        ["kcal", customMealKcal, setCustomMealKcal],
-                        ["P (g)", customMealProt, setCustomMealProt],
-                        ["C (g)", customMealCarb, setCustomMealCarb],
-                        ["F (g)", customMealFat, setCustomMealFat],
-                      ] as const
-                    ).map(([ph, val, setter]) => (
-                      <TextInput
-                        key={ph}
-                        value={val}
-                        onChangeText={setter}
-                        keyboardType="numeric"
-                        placeholder={ph}
-                        placeholderTextColor={palette.muted}
-                        style={{
-                          flex: 1,
-                          backgroundColor: palette.card,
-                          color: palette.text,
-                          borderRadius: 7,
-                          paddingHorizontal: 8,
-                          paddingVertical: 6,
-                          fontSize: 13,
-                        }}
-                      />
-                    ))}
-                  </View>
-
-                  {customMealAtwater.atwaterKcal > 0 &&
-                    (!customMealKcal.trim() || customMealAtwater.hasMacroMismatch) && (
-                      <Pressable
-                        onPress={() =>
-                          setCustomMealKcal(String(customMealAtwater.atwaterKcal))
-                        }
-                        style={{
-                          alignSelf: "flex-start",
-                          backgroundColor: customMealAtwater.hasMacroMismatch
-                            ? palette.motivateBg
-                            : palette.card,
-                          borderWidth: 1,
-                          borderColor: customMealAtwater.hasMacroMismatch
-                            ? palette.motivateBorder
-                            : palette.border,
-                          paddingHorizontal: 9,
-                          paddingVertical: 4,
-                          borderRadius: 6,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: customMealAtwater.hasMacroMismatch
-                              ? palette.motivateAccent
-                              : palette.sub,
-                            fontSize: 11.5,
-                            fontWeight: "600",
-                          }}
-                        >
-                          Macros ≈ {customMealAtwater.atwaterKcal} kcal · Use
-                        </Text>
-                      </Pressable>
-                    )}
-
-                  <Pressable
-                    onPress={handleAddCustomMeal}
-                    style={{
-                      backgroundColor: palette.ink,
-                      paddingVertical: 9,
-                      borderRadius: 8,
-                      alignItems: "center",
-                    }}
-                  >
-                    <Text style={{ color: palette.inkText, fontSize: 13, fontWeight: "700" }}>
-                      Add Meal
-                    </Text>
-                  </Pressable>
-                </View>
-              )}
-
-              {/* Grouped Logged Meals by Slot + Utensil-Free Inline Edit */}
-              {groupedActiveMeals.length === 0 ? (
-                <Text style={{ color: palette.muted, fontSize: 13 }}>
-                  No meals logged for{" "}
-                  {formatDateStepperLabel(selectedDateOffset, activeDateKey).toLowerCase()}.
-                </Text>
-              ) : (
-                groupedActiveMeals.map(({ slot, meals, totals }) => (
+              {/* All 6 Meal Slots (`Breakfast`, `Pre-Lift`, `Lunch`, `Post-Lift`, `Dinner`, `Snack`) with `+ Add` per slot */}
+              {ALL_DISPLAY_SLOTS.map((slot, slotIdx) => {
+                const meals = activeDateMeals.filter((m) => m.mealSlot === slot.key);
+                const totals = aggregateDailyNutrients(meals);
+                return (
                   <View
                     key={slot.key}
                     style={{
-                      borderTopWidth: 1,
+                      borderTopWidth: slotIdx === 0 ? 0 : 1,
                       borderTopColor: palette.border,
-                      paddingTop: 8,
+                      paddingTop: slotIdx === 0 ? 2 : 8,
                       gap: 6,
                     }}
                   >
@@ -7251,29 +6213,52 @@ function CutBulkMobileScreen() {
                         flexDirection: "row",
                         justifyContent: "space-between",
                         alignItems: "center",
+                        gap: 8,
                       }}
                     >
-                      <Text
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+                        <Text
+                          style={{
+                            color: meals.length > 0 ? palette.text : palette.muted,
+                            fontSize: 11.5,
+                            fontWeight: "700",
+                            textTransform: "uppercase",
+                            letterSpacing: 0.4,
+                          }}
+                        >
+                          {slot.label}
+                        </Text>
+                        {meals.length > 0 && (
+                          <Text
+                            style={{
+                              color: palette.sub,
+                              fontSize: 11.5,
+                              fontWeight: "600",
+                              fontVariant: ["tabular-nums"],
+                            }}
+                          >
+                            · {Math.round(totals.calories)} kcal · {Math.round(totals.proteinG)}g P
+                          </Text>
+                        )}
+                      </View>
+
+                      <Pressable
+                        testID={slotIdx === 0 ? "btn-add-food" : `btn-slot-add-${slot.key}`}
+                        hitSlop={6}
+                        onPress={() => openLogSheet("search", slot.key)}
                         style={{
-                          color: palette.muted,
-                          fontSize: 11,
-                          fontWeight: "700",
-                          textTransform: "uppercase",
-                          letterSpacing: 0.4,
+                          paddingHorizontal: 9,
+                          paddingVertical: 4.5,
+                          borderRadius: 6,
+                          borderWidth: 1,
+                          borderColor: palette.border,
+                          backgroundColor: palette.subtle,
                         }}
                       >
-                        {slot.label}
-                      </Text>
-                      <Text
-                        style={{
-                          color: palette.sub,
-                          fontSize: 11.5,
-                          fontWeight: "600",
-                          fontVariant: ["tabular-nums"],
-                        }}
-                      >
-                        {Math.round(totals.calories)} kcal · {Math.round(totals.proteinG)}g P
-                      </Text>
+                        <Text style={{ color: palette.text, fontSize: 11.5, fontWeight: "700" }}>
+                          + Add
+                        </Text>
+                      </Pressable>
                     </View>
 
                     {meals.map((meal) => {
@@ -7378,12 +6363,7 @@ function CutBulkMobileScreen() {
                               </Pressable>
                               <Pressable
                                 hitSlop={6}
-                                onPress={() =>
-                                  commitState((prev) => ({
-                                    ...prev,
-                                    mealLogs: prev.mealLogs.filter((m) => m.id !== meal.id),
-                                  }))
-                                }
+                                onPress={() => handleDeleteMeal(meal)}
                                 style={{
                                   width: 34,
                                   height: 34,
@@ -7407,7 +6387,11 @@ function CutBulkMobileScreen() {
                                 gap: 8,
                               }}
                             >
-                              <View style={{ flexDirection: "row", gap: 5 }}>
+                              <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                contentContainerStyle={{ gap: 5 }}
+                              >
                                 {MEAL_SLOT_OPTIONS.map((sl) => {
                                   const activeSl = meal.mealSlot === sl.key;
                                   return (
@@ -7415,8 +6399,8 @@ function CutBulkMobileScreen() {
                                       key={sl.key}
                                       onPress={() => handleChangeMealSlot(meal.id, sl.key)}
                                       style={{
-                                        flex: 1,
-                                        paddingVertical: 4,
+                                        paddingHorizontal: 10,
+                                        paddingVertical: 5,
                                         borderRadius: 6,
                                         borderWidth: 1,
                                         borderColor: activeSl ? palette.ink : palette.border,
@@ -7436,7 +6420,7 @@ function CutBulkMobileScreen() {
                                     </Pressable>
                                   );
                                 })}
-                              </View>
+                              </ScrollView>
 
                               {meal.items.map((it) => {
                                 const dispUnit =
@@ -7525,8 +6509,8 @@ function CutBulkMobileScreen() {
                       );
                     })}
                   </View>
-                ))
-              )}
+                );
+              })}
 
               {/* End-of-Day "Logged everything?" Check */}
               {activeDateMeals.length > 0 && (
@@ -7820,6 +6804,27 @@ function CutBulkMobileScreen() {
                     </View>
 
                     <Pressable
+                      onPress={() => {
+                        setActKcalOverride("");
+                        setActDistanceKm("");
+                        setShowActivityComposer(false);
+                      }}
+                      style={{
+                        alignSelf: "flex-end",
+                        borderWidth: 1,
+                        borderColor: palette.border,
+                        backgroundColor: palette.card,
+                        paddingHorizontal: 11,
+                        paddingVertical: 8,
+                        borderRadius: 7,
+                      }}
+                    >
+                      <Text style={{ color: palette.sub, fontSize: 12.5, fontWeight: "600" }}>
+                        Cancel
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
                       testID="btn-submit-activity"
                       onPress={handleAddActivity}
                       style={{
@@ -8009,14 +7014,7 @@ function CutBulkMobileScreen() {
                           </Pressable>
                           <Pressable
                             hitSlop={6}
-                            onPress={() =>
-                              commitState((prev) => ({
-                                ...prev,
-                                extraActivities: (prev.extraActivities ?? []).filter(
-                                  (a) => a.id !== act.id
-                                ),
-                              }))
-                            }
+                            onPress={() => handleDeleteActivity(act)}
                             style={{
                               width: 34,
                               height: 34,
@@ -8385,7 +7383,7 @@ function CutBulkMobileScreen() {
                   padding: 16,
                   borderWidth: 1,
                   borderColor: palette.border,
-                  gap: 10,
+                  gap: 11,
                 }}
               >
                 <View style={{ gap: 3 }}>
@@ -8393,8 +7391,50 @@ function CutBulkMobileScreen() {
                     {selectedPlanDay.shortLabel} · Rest & Recovery
                   </Text>
                   <Text style={{ color: palette.sub, fontSize: 12.5, lineHeight: 18 }}>
-                    Recovery target is {selectedPlanDay.targetKcal} kcal with full muscle-sparing protein.
+                    Prioritize muscle protein synthesis, light walking, and sleep ahead of your next lift session.
                   </Text>
+                </View>
+
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  {[
+                    {
+                      label: "Target",
+                      val: `${formatKcalWithCommas(selectedPlanDay.targetKcal)} kcal`,
+                    },
+                    {
+                      label: "Protein",
+                      val: `${Math.round(ledger.macroTargets.proteinG)}g`,
+                    },
+                    {
+                      label: "Movement",
+                      val: "8k–10k steps",
+                    },
+                  ].map((rt) => (
+                    <View
+                      key={rt.label}
+                      style={{
+                        flex: 1,
+                        backgroundColor: palette.tile,
+                        borderWidth: 1,
+                        borderColor: palette.border,
+                        borderRadius: 8,
+                        padding: 9,
+                        gap: 2,
+                      }}
+                    >
+                      <Text style={{ color: palette.muted, fontSize: 11 }}>{rt.label}</Text>
+                      <Text
+                        style={{
+                          color: palette.text,
+                          fontSize: 12.5,
+                          fontWeight: "700",
+                          fontVariant: ["tabular-nums"],
+                        }}
+                      >
+                        {rt.val}
+                      </Text>
+                    </View>
+                  ))}
                 </View>
 
                 <Pressable
@@ -8843,8 +7883,14 @@ function CutBulkMobileScreen() {
                   </View>
                 )}
 
+                {displayedExercises.length > 0 && (
+                  <Text style={{ color: palette.muted, fontSize: 11.5, fontWeight: "600" }}>
+                    Sends to Hevy as: {resolveCurrentRoutineTitle()}
+                  </Text>
+                )}
+
                 {isHevyConnected ? (
-                  <View style={{ gap: 8, marginTop: 4 }}>
+                  <View style={{ gap: 8, marginTop: 2 }}>
                     <View style={{ flexDirection: "row", gap: 8 }}>
                       <Pressable
                         testID="btn-save-routine"
@@ -8935,7 +7981,7 @@ function CutBulkMobileScreen() {
                     )}
                   </View>
                 ) : (
-                  <View style={{ gap: 8, marginTop: 4 }}>
+                  <View style={{ gap: 8, marginTop: 2 }}>
                     <Pressable
                       onPress={openHevyOAuthFlow}
                       style={{
@@ -8992,7 +8038,8 @@ function CutBulkMobileScreen() {
                               fontVariant: ["tabular-nums"],
                             }}
                           >
-                            Log Session Burn (+~{Math.round(liveMinutes * 5.2)} kcal)
+                            Log Burn (+~
+                            {estimatePlannedLiftBurnKcal(liveMinutes, ledger.currentWeightKg)} kcal)
                           </Text>
                         </Pressable>
                       )}
@@ -9084,13 +8131,15 @@ function CutBulkMobileScreen() {
 
                 <View
                   style={{
-                    backgroundColor:
-                      progressView.paceDeltaKg >= -0.25
+                    backgroundColor: progressView.isCalibrating
+                      ? palette.subtle
+                      : progressView.paceDeltaKg >= -0.25
                         ? palette.shoutoutBg
                         : palette.motivateBg,
                     borderWidth: 1,
-                    borderColor:
-                      progressView.paceDeltaKg >= -0.25
+                    borderColor: progressView.isCalibrating
+                      ? palette.border
+                      : progressView.paceDeltaKg >= -0.25
                         ? palette.shoutoutBorder
                         : palette.motivateBorder,
                     paddingHorizontal: 8,
@@ -9100,8 +8149,9 @@ function CutBulkMobileScreen() {
                 >
                   <Text
                     style={{
-                      color:
-                        progressView.paceDeltaKg >= -0.25
+                      color: progressView.isCalibrating
+                        ? palette.sub
+                        : progressView.paceDeltaKg >= -0.25
                           ? palette.shoutoutAccent
                           : palette.motivateAccent,
                       fontSize: 11,
@@ -9109,11 +8159,13 @@ function CutBulkMobileScreen() {
                       fontVariant: ["tabular-nums"],
                     }}
                   >
-                    {Math.abs(progressView.paceDeltaKg) < 0.2
-                      ? "On Pace"
-                      : progressView.paceDeltaKg > 0
-                        ? `${formatWeight(progressView.paceDeltaKg, unit, 1)} ahead`
-                        : `${formatWeight(Math.abs(progressView.paceDeltaKg), unit, 1)} behind`}
+                    {progressView.isCalibrating
+                      ? `Calibrating · Day ${progressView.calibrationDayNumber}/7`
+                      : Math.abs(progressView.paceDeltaKg) < 0.2
+                        ? "On Pace"
+                        : progressView.paceDeltaKg > 0
+                          ? `${formatWeight(progressView.paceDeltaKg, unit, 1)} ahead`
+                          : `${formatWeight(Math.abs(progressView.paceDeltaKg), unit, 1)} behind`}
                   </Text>
                 </View>
               </View>
@@ -9160,6 +8212,35 @@ function CutBulkMobileScreen() {
                 ))}
               </View>
 
+              {/* Weekly Rate vs Planned Readout */}
+              <View
+                style={{
+                  backgroundColor: palette.subtle,
+                  borderRadius: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 7,
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
+                <Text style={{ color: palette.muted, fontSize: 11.5, fontWeight: "600" }}>
+                  Weekly Rate
+                </Text>
+                <Text
+                  style={{
+                    color: palette.text,
+                    fontSize: 11.5,
+                    fontWeight: "700",
+                    fontVariant: ["tabular-nums"],
+                  }}
+                >
+                  {progressView.actualWeeklyRateKg !== null
+                    ? `${formatSignedWeeklyRate(progressView.actualWeeklyRateKg, unit)}/wk vs ${formatSignedWeeklyRate(progressView.plannedWeeklyRateKg, unit)}/wk planned`
+                    : `Planned ${formatSignedWeeklyRate(progressView.plannedWeeklyRateKg, unit)}/wk · calibrating`}
+                </Text>
+              </View>
+
               <View
                 style={{
                   backgroundColor: palette.tile,
@@ -9171,15 +8252,30 @@ function CutBulkMobileScreen() {
                   gap: 4,
                 }}
               >
-                <Svg width="100%" height={116} viewBox="0 0 320 116">
-                  <Line
-                    x1="16"
-                    y1="104"
-                    x2="304"
-                    y2="104"
-                    stroke={palette.border}
-                    strokeWidth={1}
-                  />
+                <Svg width="100%" height={120} viewBox="0 0 320 120">
+                  {progressSvgGeometry.yTicks.map((tk, idx) => (
+                    <React.Fragment key={idx}>
+                      <Line
+                        x1="46"
+                        y1={tk.y}
+                        x2="308"
+                        y2={tk.y}
+                        stroke={palette.border}
+                        strokeWidth={1}
+                        strokeDasharray={idx === 2 ? undefined : "2,3"}
+                      />
+                      <SvgText
+                        x="41"
+                        y={tk.y + 3.5}
+                        textAnchor="end"
+                        fontSize="9.5"
+                        fontWeight="600"
+                        fill={palette.muted}
+                      >
+                        {tk.label}
+                      </SvgText>
+                    </React.Fragment>
+                  ))}
                   {progressSvgGeometry.planLine.length > 0 && (
                     <Polyline
                       points={progressSvgGeometry.planLine}
@@ -9215,7 +8311,8 @@ function CutBulkMobileScreen() {
                     {progressView.chartPoints[0]?.label ?? "Start"}
                   </Text>
                   <Text style={{ color: palette.sub, fontSize: 10.5, fontWeight: "600" }}>
-                    — Trend · -- Plan ({progressView.progressPct}%)
+                    — Trend · -- Plan
+                    {!progressView.isCalibrating ? ` (${progressView.progressPct}%)` : ""}
                   </Text>
                   <Text style={{ color: palette.muted, fontSize: 10.5 }}>
                     {progressView.chartPoints[progressView.chartPoints.length - 1]?.label ??
@@ -9259,8 +8356,8 @@ function CutBulkMobileScreen() {
                     setShowProgressCheckIn((v) => !v);
                   }}
                   style={{
-                    paddingHorizontal: 10,
-                    paddingVertical: 5,
+                    paddingHorizontal: 11,
+                    paddingVertical: 6,
                     borderRadius: 7,
                     borderWidth: 1,
                     borderColor: showProgressCheckIn ? palette.ink : palette.border,
@@ -9274,7 +8371,7 @@ function CutBulkMobileScreen() {
                       fontWeight: "700",
                     }}
                   >
-                    Check in
+                    Check in weight
                   </Text>
                 </Pressable>
               </View>
@@ -9364,15 +8461,17 @@ function CutBulkMobileScreen() {
                       ? palette.shoutoutAccent
                       : wd.status === "over"
                         ? palette.motivateAccent
-                        : palette.muted;
+                        : wd.status === "partial"
+                          ? palette.sub
+                          : palette.muted;
                   const statusGlyph =
                     wd.status === "on_target"
                       ? "✓"
                       : wd.status === "over"
-                        ? "+"
+                        ? "●"
                         : wd.status === "partial"
-                          ? "~"
-                          : "—";
+                          ? "○"
+                          : "–";
 
                   return (
                     <Pressable
@@ -9414,10 +8513,1507 @@ function CutBulkMobileScreen() {
                   );
                 })}
               </View>
+
+              <Text style={{ color: palette.muted, fontSize: 11, textAlign: "center" }}>
+                ✓ on target · ○ partial · ● over · – unlogged
+              </Text>
             </View>
           </>
         )}
       </ScrollView>
+
+      {/* Full-Screen 4-Tab Logging Modal (`Search` · `Prepared` · `Photo / Scan` · `Quick kcal`) */}
+      <Modal
+        visible={showLogModal}
+        animationType="slide"
+        onRequestClose={() => setShowLogModal(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={{ flex: 1, backgroundColor: palette.bg }}
+        >
+          {/* Sticky Safe-Area Header + 6-Slot Bar + 4-Tab Segmented Control */}
+          <View
+            style={{
+              paddingTop: topSafePadding,
+              paddingHorizontal: 16,
+              paddingBottom: 10,
+              backgroundColor: palette.card,
+              borderBottomWidth: 1,
+              borderBottomColor: palette.border,
+              gap: 10,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+              }}
+            >
+              <Text style={{ color: palette.text, fontSize: 17, fontWeight: "700" }}>
+                Log Food
+              </Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <TextInput
+                  value={mealTimeHm}
+                  onChangeText={setMealTimeHm}
+                  placeholder="12:30"
+                  placeholderTextColor={palette.muted}
+                  style={{
+                    width: 62,
+                    backgroundColor: palette.subtle,
+                    color: palette.text,
+                    borderRadius: 7,
+                    paddingHorizontal: 8,
+                    paddingVertical: 6,
+                    fontSize: 12,
+                    textAlign: "center",
+                    fontVariant: ["tabular-nums"],
+                  }}
+                />
+                <Pressable
+                  hitSlop={6}
+                  onPress={() => setShowLogModal(false)}
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: 8,
+                    backgroundColor: palette.subtle,
+                    borderWidth: 1,
+                    borderColor: palette.border,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text style={{ color: palette.sub, fontSize: 13 }}>✕</Text>
+                </Pressable>
+              </View>
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6 }}
+            >
+              {MEAL_SLOT_OPTIONS.map((slot) => {
+                const active = activeMealSlot === slot.key;
+                return (
+                  <Pressable
+                    key={slot.key}
+                    onPress={() => setActiveMealSlot(slot.key)}
+                    style={{
+                      paddingHorizontal: 11,
+                      paddingVertical: 6,
+                      borderRadius: 7,
+                      borderWidth: 1,
+                      borderColor: active ? palette.ink : palette.border,
+                      backgroundColor: active ? palette.ink : palette.subtle,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: active ? palette.inkText : palette.sub,
+                        fontSize: 12,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {slot.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            <View
+              style={{
+                flexDirection: "row",
+                backgroundColor: palette.subtle,
+                borderRadius: 9,
+                padding: 3,
+                gap: 3,
+              }}
+            >
+              {(
+                [
+                  ["search", "Search", "log-tab-search"],
+                  ["prepared", "Prepared", "log-tab-prepared"],
+                  ["photo", "Photo / Scan", "log-tab-photo"],
+                  ["quick", "Quick kcal", "log-tab-quick"],
+                ] as const
+              ).map(([tabKey, label, tid]) => {
+                const active = logModalTab === tabKey;
+                return (
+                  <Pressable
+                    key={tabKey}
+                    testID={tid}
+                    onPress={() => setLogModalTab(tabKey)}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 7,
+                      borderRadius: 7,
+                      alignItems: "center",
+                      backgroundColor: active ? palette.card : "transparent",
+                    }}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        color: active ? palette.text : palette.muted,
+                        fontSize: 11.5,
+                        fontWeight: "700",
+                      }}
+                    >
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              padding: 16,
+              paddingBottom: 28 + bottomSafePadding,
+              gap: 12,
+            }}
+          >
+            {/* Shared Editable Meal Draft Tray across Search / Photo / Scan */}
+            {mealDraftItems.length > 0 && (
+              <View
+                style={{
+                  backgroundColor: palette.card,
+                  borderRadius: 11,
+                  borderWidth: 1.5,
+                  borderColor: palette.ink,
+                  padding: 12,
+                  gap: 8,
+                }}
+              >
+                <View
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                  }}
+                >
+                  <Text style={{ color: palette.text, fontSize: 13, fontWeight: "700" }}>
+                    Meal Draft ({mealDraftItems.length})
+                  </Text>
+                  <Pressable onPress={() => setMealDraftItems([])}>
+                    <Text style={{ color: palette.muted, fontSize: 12, fontWeight: "600" }}>
+                      Clear
+                    </Text>
+                  </Pressable>
+                </View>
+
+                {mealDraftItems.map((di) => (
+                  <View
+                    key={di.id}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                    }}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={{ color: palette.text, fontSize: 13, fontWeight: "600" }}
+                      >
+                        {di.name.replace(/\s*\([^)]*\)\s*$/, "")}
+                      </Text>
+                      <Text
+                        style={{
+                          color: palette.muted,
+                          fontSize: 11.5,
+                          fontVariant: ["tabular-nums"],
+                        }}
+                      >
+                        {round2(di.confirmedQty)} {di.unit} ·{" "}
+                        {Math.round(di.nutrientsSnapshot.calories)} kcal ·{" "}
+                        {Math.round(di.nutrientsSnapshot.proteinG)}g P
+                      </Text>
+                    </View>
+
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                      <Pressable
+                        onPress={() => handleToggleDraftItemUnit(di.id)}
+                        style={{
+                          paddingHorizontal: 7,
+                          height: 29,
+                          borderRadius: 6,
+                          backgroundColor: palette.subtle,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Text style={{ color: palette.sub, fontSize: 10.5, fontWeight: "700" }}>
+                          {di.unit === "g" ? "serv" : "g"}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => handleScaleDraftItem(di.id, 0.75)}
+                        style={{
+                          width: 29,
+                          height: 29,
+                          borderRadius: 6,
+                          backgroundColor: palette.subtle,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Text style={{ color: palette.sub, fontWeight: "700" }}>−</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => handleScaleDraftItem(di.id, 1.3333)}
+                        style={{
+                          width: 29,
+                          height: 29,
+                          borderRadius: 6,
+                          backgroundColor: palette.subtle,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Text style={{ color: palette.sub, fontWeight: "700" }}>+</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() =>
+                          setMealDraftItems((prev) => prev.filter((x) => x.id !== di.id))
+                        }
+                        style={{
+                          width: 29,
+                          height: 29,
+                          borderRadius: 6,
+                          backgroundColor: palette.subtle,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Text style={{ color: palette.sub, fontSize: 11 }}>✕</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                ))}
+
+                {draftCompanionSuggestions.length > 0 && (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 6 }}
+                  >
+                    {draftCompanionSuggestions.map((comp) => (
+                      <Pressable
+                        key={`${comp.sourceType}:${comp.sourceId}`}
+                        onPress={() => handleAddCompanionToDraft(comp)}
+                        style={{
+                          backgroundColor: palette.subtle,
+                          borderWidth: 1,
+                          borderColor: palette.border,
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
+                          borderRadius: 6,
+                        }}
+                      >
+                        <Text style={{ color: palette.sub, fontSize: 11, fontWeight: "600" }}>
+                          + {comp.dishName.length > 22 ? `${comp.dishName.slice(0, 21)}…` : comp.dishName}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                )}
+
+                <View style={{ flexDirection: "row", gap: 6 }}>
+                  <TextInput
+                    value={draftCorrectionText}
+                    onChangeText={setDraftCorrectionText}
+                    onSubmitEditing={handleApplyDraftCorrectionText}
+                    returnKeyType="done"
+                    placeholder="Adjust draft, e.g. 1.5 servings, add 200g rice"
+                    placeholderTextColor={palette.muted}
+                    style={{
+                      flex: 1,
+                      backgroundColor: palette.subtle,
+                      color: palette.text,
+                      borderRadius: 7,
+                      paddingHorizontal: 10,
+                      paddingVertical: 7,
+                      fontSize: 12,
+                    }}
+                  />
+                  <Pressable
+                    onPress={handleApplyDraftCorrectionText}
+                    style={{
+                      backgroundColor: palette.subtle,
+                      borderWidth: 1,
+                      borderColor: palette.border,
+                      paddingHorizontal: 12,
+                      justifyContent: "center",
+                      borderRadius: 7,
+                    }}
+                  >
+                    <Text style={{ color: palette.text, fontSize: 12, fontWeight: "700" }}>
+                      Apply
+                    </Text>
+                  </Pressable>
+                </View>
+
+                <Pressable
+                  onPress={handleCommitMealDraft}
+                  style={{
+                    backgroundColor: palette.ink,
+                    paddingVertical: 11,
+                    borderRadius: 9,
+                    alignItems: "center",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: palette.inkText,
+                      fontSize: 13.5,
+                      fontWeight: "700",
+                      fontVariant: ["tabular-nums"],
+                    }}
+                  >
+                    Log Meal ({Math.round(mealDraftTotals.calories)} kcal ·{" "}
+                    {Math.round(mealDraftTotals.proteinG)}g P)
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+
+            {logModalTab === "search" ? (
+              <View
+                style={{
+                  backgroundColor: palette.card,
+                  borderRadius: 12,
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                  padding: 13,
+                  gap: 10,
+                }}
+              >
+                <View style={{ gap: 4 }}>
+                  <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                    Search Foods & Prepared Meals
+                  </Text>
+                  <TextInput
+                    value={foodQuery}
+                    onChangeText={setFoodQuery}
+                    placeholder="Search USDA, OpenFoodFacts, pantry, prepared..."
+                    placeholderTextColor={palette.muted}
+                    style={{
+                      backgroundColor: palette.subtle,
+                      color: palette.text,
+                      borderRadius: 8,
+                      paddingHorizontal: 11,
+                      paddingVertical: 9,
+                      fontSize: 13.5,
+                    }}
+                  />
+                  {isSearchingFoodApi && (
+                    <Text style={{ color: palette.muted, fontSize: 11 }}>
+                      Searching USDA & OpenFoodFacts...
+                    </Text>
+                  )}
+                </View>
+
+                {/* a) Matching Prepared Meals (2-Line Rows) */}
+                {matchingPreparedMeals.map((rec) => {
+                  const perServ = calculateRecipeServing({
+                    recipe: rec,
+                    quantity: 1,
+                    unit: "serving",
+                  });
+                  const fKey = makeFoodKey("recipe", rec.id);
+                  const starred = favoriteSet.has(fKey);
+                  const pinnedToday = isRecipePreparedOnDate(rec, activeDateKey);
+                  return (
+                    <View
+                      key={rec.id}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        borderTopWidth: 1,
+                        borderTopColor: palette.border,
+                        paddingTop: 8,
+                        gap: 8,
+                      }}
+                    >
+                      <Pressable
+                        onPress={() => handleAddRecipeToDraftOrLog(rec, false)}
+                        style={{ flex: 1, gap: 3 }}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={{ color: palette.text, fontSize: 13.5, fontWeight: "600" }}
+                        >
+                          {rec.name}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            color: pinnedToday ? palette.shoutoutAccent : palette.muted,
+                            fontSize: 11.5,
+                            fontVariant: ["tabular-nums"],
+                          }}
+                        >
+                          {pinnedToday ? "Prepared Today" : "Prepared Meal"} · 1 serving ·{" "}
+                          {Math.round(perServ.calories)} kcal · {Math.round(perServ.proteinG)}g P
+                        </Text>
+                      </Pressable>
+
+                      <Pressable
+                        hitSlop={6}
+                        onPress={() => handleToggleFavoriteFoodKey(fKey)}
+                        style={{
+                          width: 34,
+                          height: 34,
+                          borderRadius: 7,
+                          backgroundColor: palette.subtle,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: starred ? palette.cutAccent : palette.muted,
+                            fontSize: 14,
+                          }}
+                        >
+                          {starred ? "★" : "☆"}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  );
+                })}
+
+                {/* b) Matching Saved Pantry Foods (2-Line Rows) */}
+                {matchingPantryBrands.map((brand) => {
+                  const perServ = calculateBrandServing({
+                    brand,
+                    quantity: 1,
+                    unit: "serving",
+                  });
+                  const fKey = makeFoodKey("brand", brand.id);
+                  const starred = favoriteSet.has(fKey);
+                  return (
+                    <View
+                      key={brand.id}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        borderTopWidth: 1,
+                        borderTopColor: palette.border,
+                        paddingTop: 8,
+                        gap: 8,
+                      }}
+                    >
+                      <Pressable
+                        onPress={() => handleAddBrandToDraft(brand)}
+                        style={{ flex: 1, gap: 3 }}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={{ color: palette.text, fontSize: 13.5, fontWeight: "600" }}
+                        >
+                          {brand.productName}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            color: palette.muted,
+                            fontSize: 11.5,
+                            fontVariant: ["tabular-nums"],
+                          }}
+                        >
+                          Pantry · {brand.servingLabel} · {Math.round(perServ.calories)} kcal ·{" "}
+                          {Math.round(perServ.proteinG)}g P
+                        </Text>
+                      </Pressable>
+
+                      <Pressable
+                        hitSlop={6}
+                        onPress={() => handleToggleFavoriteFoodKey(fKey)}
+                        style={{
+                          width: 34,
+                          height: 34,
+                          borderRadius: 7,
+                          backgroundColor: palette.subtle,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: starred ? palette.cutAccent : palette.muted,
+                            fontSize: 14,
+                          }}
+                        >
+                          {starred ? "★" : "☆"}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  );
+                })}
+
+                {/* c) Live Generic Food Inventory Items (2-Line Rows) */}
+                {unifiedGenericApiItems.slice(0, 12).map((item) => {
+                  const favKey = item.foodRefId
+                    ? makeFoodKey("reference", item.foodRefId)
+                    : makeFoodKey("brand", resolveApiBrandId(item));
+                  const starred = favoriteSet.has(favKey);
+                  return (
+                    <View
+                      key={item.id}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        borderTopWidth: 1,
+                        borderTopColor: palette.border,
+                        paddingTop: 8,
+                        gap: 8,
+                      }}
+                    >
+                      <Pressable
+                        onPress={() => handleAddGenericApiItemToDraft(item)}
+                        style={{ flex: 1, gap: 3 }}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={{ color: palette.text, fontSize: 13.5, fontWeight: "500" }}
+                        >
+                          {item.brandName ? `${item.brandName} · ${item.name}` : item.name}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            color: palette.muted,
+                            fontSize: 11.5,
+                            fontVariant: ["tabular-nums"],
+                          }}
+                        >
+                          {item.sourceBadge} · {item.servingLabel} ·{" "}
+                          {Math.round(item.nutrientsPerServing.calories)} kcal ·{" "}
+                          {Math.round(item.nutrientsPerServing.proteinG)}g P
+                        </Text>
+                      </Pressable>
+
+                      <Pressable
+                        hitSlop={6}
+                        onPress={() => handleToggleFavoriteGenericApiItem(item)}
+                        style={{
+                          width: 34,
+                          height: 34,
+                          borderRadius: 7,
+                          backgroundColor: palette.subtle,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: starred ? palette.cutAccent : palette.muted,
+                            fontSize: 14,
+                          }}
+                        >
+                          {starred ? "★" : "☆"}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  );
+                })}
+
+                {foodQuery.trim().length >= 2 && (
+                  <View
+                    style={{
+                      backgroundColor: palette.subtle,
+                      borderRadius: 9,
+                      borderWidth: 1,
+                      borderColor: palette.border,
+                      padding: 10,
+                      gap: 8,
+                    }}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={{ color: palette.text, fontSize: 12.5, fontWeight: "700" }}
+                    >
+                      Quick Add "{foodQuery.trim()}"
+                    </Text>
+                    <View style={{ flexDirection: "row", gap: 6 }}>
+                      <TextInput
+                        value={fallbackKcal}
+                        onChangeText={setFallbackKcal}
+                        keyboardType="numeric"
+                        placeholder="Calories (kcal)"
+                        placeholderTextColor={palette.muted}
+                        style={{
+                          flex: 1,
+                          backgroundColor: palette.card,
+                          color: palette.text,
+                          borderRadius: 7,
+                          paddingHorizontal: 9,
+                          paddingVertical: 7,
+                          fontSize: 12.5,
+                        }}
+                      />
+                      <TextInput
+                        value={fallbackProt}
+                        onChangeText={setFallbackProt}
+                        keyboardType="numeric"
+                        placeholder="Protein (g)"
+                        placeholderTextColor={palette.muted}
+                        style={{
+                          flex: 1,
+                          backgroundColor: palette.card,
+                          color: palette.text,
+                          borderRadius: 7,
+                          paddingHorizontal: 9,
+                          paddingVertical: 7,
+                          fontSize: 12.5,
+                        }}
+                      />
+                      <Pressable
+                        onPress={handleQuickFallbackLog}
+                        style={{
+                          backgroundColor: palette.ink,
+                          paddingHorizontal: 14,
+                          justifyContent: "center",
+                          borderRadius: 7,
+                        }}
+                      >
+                        <Text style={{ color: palette.inkText, fontSize: 12.5, fontWeight: "700" }}>
+                          Log
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                )}
+              </View>
+            ) : logModalTab === "prepared" ? (
+              <View style={{ gap: 12 }}>
+                {appState.recipes.length > 0 && (
+                  <View
+                    style={{
+                      backgroundColor: palette.card,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: palette.border,
+                      padding: 13,
+                      gap: 8,
+                    }}
+                  >
+                    <Text style={{ color: palette.text, fontSize: 13.5, fontWeight: "700" }}>
+                      Saved Prepared Meals
+                    </Text>
+                    {appState.recipes.map((rec) => {
+                      const perServ = calculateRecipeServing({
+                        recipe: rec,
+                        quantity: 1,
+                        unit: "serving",
+                      });
+                      const pinnedToday = isRecipePreparedOnDate(rec, activeDateKey);
+                      return (
+                        <View
+                          key={rec.id}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            borderTopWidth: 1,
+                            borderTopColor: palette.border,
+                            paddingTop: 8,
+                            gap: 8,
+                          }}
+                        >
+                          <View style={{ flex: 1, gap: 2 }}>
+                            <Text
+                              numberOfLines={1}
+                              style={{ color: palette.text, fontSize: 13, fontWeight: "600" }}
+                            >
+                              {rec.name}
+                            </Text>
+                            <Text
+                              style={{
+                                color: palette.muted,
+                                fontSize: 11.5,
+                                fontVariant: ["tabular-nums"],
+                              }}
+                            >
+                              1 serving · {Math.round(perServ.calories)} kcal ·{" "}
+                              {Math.round(perServ.proteinG)}g P
+                            </Text>
+                          </View>
+                          <Pressable
+                            onPress={() => handleToggleRecipePreparedToday(rec.id)}
+                            style={{
+                              paddingHorizontal: 8,
+                              paddingVertical: 5,
+                              borderRadius: 6,
+                              borderWidth: 1,
+                              borderColor: pinnedToday ? palette.shoutoutAccent : palette.border,
+                              backgroundColor: pinnedToday ? palette.shoutoutBg : palette.subtle,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: pinnedToday ? palette.shoutoutAccent : palette.sub,
+                                fontSize: 11,
+                                fontWeight: "700",
+                              }}
+                            >
+                              {pinnedToday ? "✓ Today" : "Pin Today"}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => {
+                              handleAddRecipeToDraftOrLog(rec, true);
+                              setShowLogModal(false);
+                            }}
+                            style={{
+                              backgroundColor: palette.ink,
+                              paddingHorizontal: 10,
+                              paddingVertical: 6,
+                              borderRadius: 7,
+                            }}
+                          >
+                            <Text style={{ color: palette.inkText, fontSize: 11.5, fontWeight: "700" }}>
+                              + Log 1
+                            </Text>
+                          </Pressable>
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
+
+                <View
+                  style={{
+                    backgroundColor: palette.card,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: palette.border,
+                    padding: 13,
+                    gap: 11,
+                  }}
+                >
+                  <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>
+                    Build New Prepared Meal
+                  </Text>
+
+                  <View style={{ flexDirection: "row", gap: 8 }}>
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                        Meal Name
+                      </Text>
+                      <TextInput
+                        value={prepMealName}
+                        onChangeText={setPrepMealName}
+                        placeholder="e.g. Turkey Chili"
+                        placeholderTextColor={palette.muted}
+                        style={{
+                          backgroundColor: palette.subtle,
+                          color: palette.text,
+                          borderRadius: 8,
+                          paddingHorizontal: 10,
+                          paddingVertical: 8,
+                          fontSize: 13.5,
+                        }}
+                      />
+                    </View>
+                    <View style={{ width: 96, gap: 4 }}>
+                      <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                        Servings Made
+                      </Text>
+                      <TextInput
+                        value={prepServingsMade}
+                        onChangeText={setPrepServingsMade}
+                        keyboardType="numeric"
+                        placeholder="4"
+                        placeholderTextColor={palette.muted}
+                        style={{
+                          backgroundColor: palette.subtle,
+                          color: palette.text,
+                          borderRadius: 8,
+                          paddingHorizontal: 10,
+                          paddingVertical: 8,
+                          fontSize: 13.5,
+                          textAlign: "center",
+                        }}
+                      />
+                    </View>
+                  </View>
+
+                  <View style={{ gap: 6 }}>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                      }}
+                    >
+                      <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                        Cooking Method
+                      </Text>
+                      <Pressable
+                        onPress={() => setPrepCookedToday((v) => !v)}
+                        style={{
+                          paddingHorizontal: 9,
+                          paddingVertical: 4,
+                          borderRadius: 6,
+                          borderWidth: 1,
+                          borderColor: prepCookedToday ? palette.shoutoutAccent : palette.border,
+                          backgroundColor: prepCookedToday ? palette.shoutoutBg : palette.subtle,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: prepCookedToday ? palette.shoutoutAccent : palette.sub,
+                            fontSize: 11,
+                            fontWeight: "700",
+                          }}
+                        >
+                          {prepCookedToday ? "✓ Prepared Today" : "Pin Prepared Today"}
+                        </Text>
+                      </Pressable>
+                    </View>
+
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{ gap: 6 }}
+                    >
+                      {COOKING_METHOD_OPTIONS.map((cm) => {
+                        const active = prepCookingMethod === cm.key;
+                        return (
+                          <Pressable
+                            key={cm.key}
+                            onPress={() => setPrepCookingMethod(cm.key)}
+                            style={{
+                              paddingHorizontal: 10,
+                              paddingVertical: 5,
+                              borderRadius: 7,
+                              borderWidth: 1,
+                              borderColor: active ? palette.ink : palette.border,
+                              backgroundColor: active ? palette.ink : palette.subtle,
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: active ? palette.inkText : palette.sub,
+                                fontSize: 11.5,
+                                fontWeight: "600",
+                              }}
+                            >
+                              {cm.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
+
+                  <View
+                    style={{
+                      backgroundColor: palette.subtle,
+                      borderRadius: 9,
+                      padding: 10,
+                      gap: 8,
+                    }}
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 6 }}>
+                      <View style={{ width: 68, gap: 3 }}>
+                        <Text style={{ color: palette.muted, fontSize: 10.5, fontWeight: "600" }}>
+                          Amount
+                        </Text>
+                        <TextInput
+                          value={prepIngQty}
+                          onChangeText={setPrepIngQty}
+                          keyboardType="decimal-pad"
+                          placeholder="100"
+                          placeholderTextColor={palette.muted}
+                          style={{
+                            backgroundColor: palette.card,
+                            color: palette.text,
+                            borderRadius: 7,
+                            paddingHorizontal: 8,
+                            paddingVertical: 6,
+                            fontSize: 12.5,
+                            textAlign: "center",
+                          }}
+                        />
+                      </View>
+
+                      <View style={{ flex: 1, gap: 3 }}>
+                        <Text style={{ color: palette.muted, fontSize: 10.5, fontWeight: "600" }}>
+                          Unit
+                        </Text>
+                        <View style={{ flexDirection: "row", gap: 4 }}>
+                          {INGREDIENT_UNIT_OPTIONS.map((uo) => {
+                            const active = prepIngUnit === uo.key;
+                            return (
+                              <Pressable
+                                key={uo.key}
+                                onPress={() => {
+                                  setPrepIngUnit(uo.key);
+                                  if (uo.key === "g" && Number.parseFloat(prepIngQty) <= 5) {
+                                    setPrepIngQty("100");
+                                  } else if (uo.key !== "g" && Number.parseFloat(prepIngQty) >= 30) {
+                                    setPrepIngQty("1");
+                                  }
+                                }}
+                                style={{
+                                  flex: 1,
+                                  paddingVertical: 7,
+                                  borderRadius: 6,
+                                  borderWidth: 1,
+                                  borderColor: active ? palette.ink : palette.border,
+                                  backgroundColor: active ? palette.ink : palette.card,
+                                  alignItems: "center",
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    color: active ? palette.inkText : palette.sub,
+                                    fontSize: 11,
+                                    fontWeight: "600",
+                                  }}
+                                >
+                                  {uo.label}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    </View>
+
+                    <View style={{ gap: 3 }}>
+                      <Text style={{ color: palette.muted, fontSize: 10.5, fontWeight: "600" }}>
+                        Search Ingredient (USDA & OpenFoodFacts)
+                      </Text>
+                      <TextInput
+                        value={prepIngQuery}
+                        onChangeText={setPrepIngQuery}
+                        placeholder="e.g. ground turkey, beans, olive oil..."
+                        placeholderTextColor={palette.muted}
+                        style={{
+                          backgroundColor: palette.card,
+                          color: palette.text,
+                          borderRadius: 7,
+                          paddingHorizontal: 10,
+                          paddingVertical: 7,
+                          fontSize: 12.5,
+                        }}
+                      />
+                    </View>
+
+                    {prepIngredientHits.slice(0, 5).map((hit) => (
+                      <Pressable
+                        key={hit.id}
+                        onPress={() => handleAddIngredientToPreparedMeal(hit)}
+                        style={{
+                          flexDirection: "row",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          paddingVertical: 5,
+                          gap: 8,
+                        }}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text
+                            numberOfLines={1}
+                            style={{ color: palette.text, fontSize: 12.5, fontWeight: "500" }}
+                          >
+                            {hit.brandName ? `${hit.brandName} · ${hit.name}` : hit.name}
+                          </Text>
+                          <Text style={{ color: palette.muted, fontSize: 10.5 }}>
+                            {hit.sourceBadge} · {Math.round(hit.nutrientsPer100g.calories)} kcal/100g
+                          </Text>
+                        </View>
+                        <Text style={{ color: palette.text, fontSize: 12.5, fontWeight: "700" }}>
+                          + Add
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+
+                  {prepIngredients.length > 0 && (
+                    <View style={{ gap: 6 }}>
+                      <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "700" }}>
+                        INGREDIENTS ({prepIngredients.length}) ·{" "}
+                        {Math.round(preparedMealLivePreview.perServing.calories)} kcal / serving
+                      </Text>
+                      {prepIngredients.map((ing) => (
+                        <View
+                          key={ing.id}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            paddingVertical: 4,
+                            borderBottomWidth: 1,
+                            borderBottomColor: palette.border,
+                            gap: 8,
+                          }}
+                        >
+                          <Text
+                            numberOfLines={1}
+                            style={{ flex: 1, color: palette.text, fontSize: 12.5, fontWeight: "600" }}
+                          >
+                            {ing.name} ({ing.quantity} {ing.unit})
+                          </Text>
+                          <Pressable
+                            onPress={() => handleStepPreparedIngredientQty(ing.id, -1)}
+                            style={{
+                              width: 28,
+                              height: 28,
+                              borderRadius: 6,
+                              backgroundColor: palette.subtle,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <Text style={{ color: palette.sub, fontWeight: "700" }}>−</Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => handleStepPreparedIngredientQty(ing.id, 1)}
+                            style={{
+                              width: 28,
+                              height: 28,
+                              borderRadius: 6,
+                              backgroundColor: palette.subtle,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <Text style={{ color: palette.sub, fontWeight: "700" }}>+</Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() =>
+                              setPrepIngredients((prev) => prev.filter((x) => x.id !== ing.id))
+                            }
+                            style={{
+                              width: 28,
+                              height: 28,
+                              borderRadius: 6,
+                              backgroundColor: palette.subtle,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <Text style={{ color: palette.sub, fontSize: 11 }}>✕</Text>
+                          </Pressable>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+
+                  {preparedSaveDisabledReason && (
+                    <Text style={{ color: palette.muted, fontSize: 11.5 }}>
+                      {preparedSaveDisabledReason}
+                    </Text>
+                  )}
+
+                  <View style={{ flexDirection: "row", gap: 8 }}>
+                    <Pressable
+                      disabled={Boolean(preparedSaveDisabledReason)}
+                      onPress={() => handleSavePreparedMeal(false)}
+                      style={{
+                        flex: 1,
+                        borderWidth: 1,
+                        borderColor: palette.ink,
+                        backgroundColor: palette.card,
+                        paddingVertical: 11,
+                        borderRadius: 9,
+                        alignItems: "center",
+                        opacity: preparedSaveDisabledReason ? 0.45 : 1,
+                      }}
+                    >
+                      <Text style={{ color: palette.text, fontSize: 13, fontWeight: "700" }}>
+                        Save Meal
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      disabled={Boolean(preparedSaveDisabledReason)}
+                      onPress={() => handleSavePreparedMeal(true)}
+                      style={{
+                        flex: 1,
+                        backgroundColor: palette.ink,
+                        paddingVertical: 11,
+                        borderRadius: 9,
+                        alignItems: "center",
+                        opacity: preparedSaveDisabledReason ? 0.45 : 1,
+                      }}
+                    >
+                      <Text style={{ color: palette.inkText, fontSize: 13, fontWeight: "700" }}>
+                        Save & Log 1
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              </View>
+            ) : logModalTab === "photo" ? (
+              <View style={{ gap: 12 }}>
+                <View
+                  style={{
+                    backgroundColor: palette.card,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: palette.border,
+                    padding: 13,
+                    gap: 10,
+                  }}
+                >
+                  <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>
+                    Meal Photo & Barcode Scan
+                  </Text>
+                  <View style={{ gap: 4 }}>
+                    <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                      Optional Photo Hint
+                    </Text>
+                    <TextInput
+                      value={photoHintDraft}
+                      onChangeText={setPhotoHintDraft}
+                      placeholder="e.g. grilled salmon, quinoa, olive oil"
+                      placeholderTextColor={palette.muted}
+                      style={{
+                        backgroundColor: palette.subtle,
+                        color: palette.text,
+                        borderRadius: 8,
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        fontSize: 13,
+                      }}
+                    />
+                  </View>
+
+                  <View style={{ flexDirection: "row", gap: 8 }}>
+                    <Pressable
+                      disabled={isAnalyzingMealPhoto}
+                      onPress={() => void handleMealPhotoCapture("camera")}
+                      style={{
+                        flex: 1,
+                        backgroundColor: palette.ink,
+                        paddingVertical: 11,
+                        borderRadius: 9,
+                        alignItems: "center",
+                        opacity: isAnalyzingMealPhoto ? 0.55 : 1,
+                      }}
+                    >
+                      <Text style={{ color: palette.inkText, fontSize: 12.5, fontWeight: "700" }}>
+                        Camera Photo
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      disabled={isAnalyzingMealPhoto}
+                      onPress={() => void handleMealPhotoCapture("library")}
+                      style={{
+                        flex: 1,
+                        borderWidth: 1,
+                        borderColor: palette.ink,
+                        backgroundColor: palette.card,
+                        paddingVertical: 11,
+                        borderRadius: 9,
+                        alignItems: "center",
+                        opacity: isAnalyzingMealPhoto ? 0.55 : 1,
+                      }}
+                    >
+                      <Text style={{ color: palette.text, fontSize: 12.5, fontWeight: "700" }}>
+                        Gallery Photo
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  <Pressable
+                    onPress={() => setBarcodeScanTarget("log")}
+                    style={{
+                      borderWidth: 1,
+                      borderColor: palette.border,
+                      backgroundColor: palette.subtle,
+                      paddingVertical: 11,
+                      borderRadius: 9,
+                      alignItems: "center",
+                    }}
+                  >
+                    <Text style={{ color: palette.text, fontSize: 13, fontWeight: "700" }}>
+                      Scan Barcode (UPC / EAN)
+                    </Text>
+                  </Pressable>
+
+                  {isAnalyzingMealPhoto && (
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <ActivityIndicator size="small" color={palette.text} />
+                      <Text style={{ color: palette.sub, fontSize: 12 }}>
+                        Analyzing plate & calculating USDA macros...
+                      </Text>
+                    </View>
+                  )}
+
+                  {photoAnalysisNote && (
+                    <Text style={{ color: palette.sub, fontSize: 12, lineHeight: 17 }}>
+                      {photoAnalysisNote}
+                    </Text>
+                  )}
+                </View>
+
+                <View
+                  style={{
+                    backgroundColor: palette.card,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: palette.border,
+                    padding: 13,
+                    gap: 8,
+                  }}
+                >
+                  <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>
+                    Smart Describe
+                  </Text>
+                  <Text style={{ color: palette.muted, fontSize: 11.5 }}>
+                    Type items & portions in one phrase to build an editable draft offline.
+                  </Text>
+                  <TextInput
+                    value={describePhrase}
+                    onChangeText={setDescribePhrase}
+                    onSubmitEditing={handleBuildDraftFromDescription}
+                    returnKeyType="done"
+                    placeholder="e.g. 2 eggs + 150g greek yogurt + 1 banana"
+                    placeholderTextColor={palette.muted}
+                    style={{
+                      backgroundColor: palette.subtle,
+                      color: palette.text,
+                      borderRadius: 8,
+                      paddingHorizontal: 10,
+                      paddingVertical: 9,
+                      fontSize: 13,
+                    }}
+                  />
+                  <Pressable
+                    onPress={handleBuildDraftFromDescription}
+                    style={{
+                      backgroundColor: palette.ink,
+                      paddingVertical: 10,
+                      borderRadius: 8,
+                      alignItems: "center",
+                    }}
+                  >
+                    <Text style={{ color: palette.inkText, fontSize: 13, fontWeight: "700" }}>
+                      Build Draft
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <View
+                style={{
+                  backgroundColor: palette.card,
+                  borderRadius: 12,
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                  padding: 13,
+                  gap: 10,
+                }}
+              >
+                <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>
+                  Quick Calories & Macros
+                </Text>
+
+                <View style={{ gap: 4 }}>
+                  <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                    Meal or Food Name
+                  </Text>
+                  <TextInput
+                    value={customMealName}
+                    onChangeText={setCustomMealName}
+                    placeholder="e.g. Restaurant Chicken Plate"
+                    placeholderTextColor={palette.muted}
+                    style={{
+                      backgroundColor: palette.subtle,
+                      color: palette.text,
+                      borderRadius: 8,
+                      paddingHorizontal: 10,
+                      paddingVertical: 8,
+                      fontSize: 13.5,
+                    }}
+                  />
+                </View>
+
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                      Calories (kcal)
+                    </Text>
+                    <TextInput
+                      value={customMealKcal}
+                      onChangeText={setCustomMealKcal}
+                      keyboardType="numeric"
+                      placeholder="550"
+                      placeholderTextColor={palette.muted}
+                      style={{
+                        backgroundColor: palette.subtle,
+                        color: palette.text,
+                        borderRadius: 8,
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        fontSize: 13.5,
+                      }}
+                    />
+                  </View>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                      Protein (g)
+                    </Text>
+                    <TextInput
+                      value={customMealProt}
+                      onChangeText={setCustomMealProt}
+                      keyboardType="numeric"
+                      placeholder="45"
+                      placeholderTextColor={palette.muted}
+                      style={{
+                        backgroundColor: palette.subtle,
+                        color: palette.text,
+                        borderRadius: 8,
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        fontSize: 13.5,
+                      }}
+                    />
+                  </View>
+                </View>
+
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                      Carbs (g)
+                    </Text>
+                    <TextInput
+                      value={customMealCarb}
+                      onChangeText={setCustomMealCarb}
+                      keyboardType="numeric"
+                      placeholder="50"
+                      placeholderTextColor={palette.muted}
+                      style={{
+                        backgroundColor: palette.subtle,
+                        color: palette.text,
+                        borderRadius: 8,
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        fontSize: 13.5,
+                      }}
+                    />
+                  </View>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                      Fat (g)
+                    </Text>
+                    <TextInput
+                      value={customMealFat}
+                      onChangeText={setCustomMealFat}
+                      keyboardType="numeric"
+                      placeholder="16"
+                      placeholderTextColor={palette.muted}
+                      style={{
+                        backgroundColor: palette.subtle,
+                        color: palette.text,
+                        borderRadius: 8,
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        fontSize: 13.5,
+                      }}
+                    />
+                  </View>
+                </View>
+
+                {customMealAtwater.atwaterKcal > 0 &&
+                  (!customMealKcal.trim() || customMealAtwater.hasMacroMismatch) && (
+                    <Pressable
+                      onPress={() => setCustomMealKcal(String(customMealAtwater.atwaterKcal))}
+                      style={{
+                        alignSelf: "flex-start",
+                        backgroundColor: customMealAtwater.hasMacroMismatch
+                          ? palette.motivateBg
+                          : palette.subtle,
+                        borderWidth: 1,
+                        borderColor: customMealAtwater.hasMacroMismatch
+                          ? palette.motivateBorder
+                          : palette.border,
+                        paddingHorizontal: 9,
+                        paddingVertical: 5,
+                        borderRadius: 6,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: customMealAtwater.hasMacroMismatch
+                            ? palette.motivateAccent
+                            : palette.sub,
+                          fontSize: 11.5,
+                          fontWeight: "600",
+                        }}
+                      >
+                        Macros ≈ {customMealAtwater.atwaterKcal} kcal · Tap to use
+                      </Text>
+                    </Pressable>
+                  )}
+
+                {quickKcalDisabledReason && (
+                  <Text style={{ color: palette.muted, fontSize: 11.5 }}>
+                    {quickKcalDisabledReason}
+                  </Text>
+                )}
+
+                <Pressable
+                  disabled={Boolean(quickKcalDisabledReason)}
+                  onPress={handleAddCustomMeal}
+                  style={{
+                    backgroundColor: palette.ink,
+                    paddingVertical: 11,
+                    borderRadius: 9,
+                    alignItems: "center",
+                    opacity: quickKcalDisabledReason ? 0.45 : 1,
+                  }}
+                >
+                  <Text style={{ color: palette.inkText, fontSize: 13.5, fontWeight: "700" }}>
+                    Log Quick Meal
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+          </ScrollView>
+
+          <BottomToastBanner
+            toast={toast}
+            bottomOffset={bottomSafePadding + 12}
+            palette={palette}
+            onTriggerUndo={() => {
+              const undoFn = toast?.onUndo;
+              if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+              setToast(null);
+              undoFn?.();
+              flashNotice("Restored");
+            }}
+          />
+
+          <BarcodeScannerModal
+            visible={barcodeScanTarget === "log"}
+            inlineOverlay
+            productionOrigin={PRODUCTION_WEB_ORIGIN}
+            palette={palette}
+            bottomSafePadding={bottomSafePadding}
+            onClose={() => setBarcodeScanTarget(null)}
+            onResolvedDraft={handleBarcodeDraftResolved}
+            onErrorNotice={(msg) => flashNotice(msg)}
+          />
+        </KeyboardAvoidingView>
+      </Modal>
 
       {/* Prepared Meal Builder Modal ("Meals We Prepare" — Zero Utensils) */}
       <Modal
@@ -9834,8 +10430,15 @@ function CutBulkMobileScreen() {
                 </View>
               )}
 
+              {preparedSaveDisabledReason && (
+                <Text style={{ color: palette.muted, fontSize: 11.5 }}>
+                  {preparedSaveDisabledReason}
+                </Text>
+              )}
+
               <View style={{ flexDirection: "row", gap: 8, paddingTop: 4 }}>
                 <Pressable
+                  disabled={Boolean(preparedSaveDisabledReason)}
                   onPress={() => handleSavePreparedMeal(false)}
                   style={{
                     flex: 1,
@@ -9845,6 +10448,7 @@ function CutBulkMobileScreen() {
                     paddingVertical: 11,
                     borderRadius: 9,
                     alignItems: "center",
+                    opacity: preparedSaveDisabledReason ? 0.45 : 1,
                   }}
                 >
                   <Text style={{ color: palette.text, fontSize: 13, fontWeight: "700" }}>
@@ -9852,6 +10456,7 @@ function CutBulkMobileScreen() {
                   </Text>
                 </Pressable>
                 <Pressable
+                  disabled={Boolean(preparedSaveDisabledReason)}
                   onPress={() => handleSavePreparedMeal(true)}
                   style={{
                     flex: 1,
@@ -9859,6 +10464,7 @@ function CutBulkMobileScreen() {
                     paddingVertical: 11,
                     borderRadius: 9,
                     alignItems: "center",
+                    opacity: preparedSaveDisabledReason ? 0.45 : 1,
                   }}
                 >
                   <Text style={{ color: palette.inkText, fontSize: 13, fontWeight: "700" }}>
@@ -10006,6 +10612,36 @@ function CutBulkMobileScreen() {
                 </View>
               ))}
 
+              {Boolean(appState.phaseConfig.setupChecklistDismissed) && (
+                <Pressable
+                  onPress={() => {
+                    commitState((prev) => ({
+                      ...prev,
+                      phaseConfig: {
+                        ...prev.phaseConfig,
+                        setupChecklistDismissed: false,
+                      },
+                    }));
+                    setSetupChecklistExpanded(true);
+                    setShowQuickGuideModal(false);
+                    setActiveTab("today");
+                    flashNotice("Setup checklist restored on Today");
+                  }}
+                  style={{
+                    borderWidth: 1,
+                    borderColor: palette.border,
+                    backgroundColor: palette.subtle,
+                    paddingVertical: 11,
+                    borderRadius: 9,
+                    alignItems: "center",
+                  }}
+                >
+                  <Text style={{ color: palette.text, fontSize: 13, fontWeight: "600" }}>
+                    Show Setup Checklist on Today
+                  </Text>
+                </Pressable>
+              )}
+
               <Pressable
                 onPress={() => {
                   syncDraftFormsFromState(appState);
@@ -10030,31 +10666,25 @@ function CutBulkMobileScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* Settings Modal (`Goal` | `Foods` | `Hevy` tabs — Zero Custom Utensils) */}
+      {/* Full-Screen Sticky-Header 4-Tab Settings Modal (`Goal` · `Foods` · `Hevy` · `Data`) */}
       <Modal
         visible={showSettingsModal}
-        transparent
         animationType="slide"
-        onRequestClose={() => setShowSettingsModal(false)}
+        onRequestClose={closeSettingsModal}
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={{
-            flex: 1,
-            backgroundColor: "rgba(10,10,12,0.48)",
-            justifyContent: "flex-end",
-          }}
+          style={{ flex: 1, backgroundColor: palette.bg }}
         >
           <View
             style={{
-              maxHeight: "88%",
-              backgroundColor: palette.card,
-              borderTopLeftRadius: 18,
-              borderTopRightRadius: 18,
-              paddingTop: 16,
+              paddingTop: topSafePadding,
               paddingHorizontal: 18,
-              paddingBottom: 20 + bottomSafePadding,
-              gap: 12,
+              paddingBottom: 12,
+              backgroundColor: palette.card,
+              borderBottomWidth: 1,
+              borderBottomColor: palette.border,
+              gap: 11,
             }}
           >
             <View
@@ -10064,17 +10694,19 @@ function CutBulkMobileScreen() {
                 alignItems: "center",
               }}
             >
-              <Text style={{ color: palette.text, fontSize: 16, fontWeight: "700" }}>
+              <Text style={{ color: palette.text, fontSize: 17, fontWeight: "700" }}>
                 Settings
               </Text>
               <Pressable
                 hitSlop={6}
-                onPress={() => setShowSettingsModal(false)}
+                onPress={closeSettingsModal}
                 style={{
                   width: 34,
                   height: 34,
                   borderRadius: 8,
                   backgroundColor: palette.subtle,
+                  borderWidth: 1,
+                  borderColor: palette.border,
                   alignItems: "center",
                   justifyContent: "center",
                 }}
@@ -10097,6 +10729,7 @@ function CutBulkMobileScreen() {
                   ["goal", "Goal", "settings-tab-goal"],
                   ["kitchen", "Foods", "settings-tab-kitchen"],
                   ["hevy", "Hevy", "settings-tab-hevy"],
+                  ["data", "Data", "settings-tab-data"],
                 ] as const
               ).map(([tabKey, label, tid]) => {
                 const active = settingsTab === tabKey;
@@ -10116,8 +10749,8 @@ function CutBulkMobileScreen() {
                     <Text
                       style={{
                         color: active ? palette.text : palette.muted,
-                        fontSize: 13,
-                        fontWeight: "600",
+                        fontSize: 12.5,
+                        fontWeight: "700",
                       }}
                     >
                       {label}
@@ -10126,10 +10759,17 @@ function CutBulkMobileScreen() {
                 );
               })}
             </View>
+          </View>
+
+          <View style={{ flex: 1, paddingHorizontal: 18 }}>
 
             <ScrollView
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ gap: 12, paddingBottom: 14 }}
+              contentContainerStyle={{
+                paddingTop: 14,
+                paddingBottom: 28 + bottomSafePadding,
+                gap: 12,
+              }}
             >
               {settingsTab === "goal" ? (
                 <>
@@ -10644,10 +11284,10 @@ function CutBulkMobileScreen() {
                                   paddingHorizontal: 8,
                                   borderRadius: 6,
                                   borderWidth: 1,
-                                  borderColor: rec.cookedToday
+                                  borderColor: isRecipePreparedOnDate(rec, activeDateKey)
                                     ? palette.shoutoutAccent
                                     : palette.border,
-                                  backgroundColor: rec.cookedToday
+                                  backgroundColor: isRecipePreparedOnDate(rec, activeDateKey)
                                     ? palette.shoutoutBg
                                     : palette.subtle,
                                   alignItems: "center",
@@ -10656,21 +11296,21 @@ function CutBulkMobileScreen() {
                               >
                                 <Text
                                   style={{
-                                    color: rec.cookedToday
+                                    color: isRecipePreparedOnDate(rec, activeDateKey)
                                       ? palette.shoutoutAccent
                                       : palette.sub,
                                     fontSize: 10.5,
                                     fontWeight: "700",
                                   }}
                                 >
-                                  {rec.cookedToday ? "✓ Today" : "Today"}
+                                  {isRecipePreparedOnDate(rec, activeDateKey) ? "✓ Today" : "Today"}
                                 </Text>
                               </Pressable>
 
                               <Pressable
                                 hitSlop={6}
                                 onPress={() => {
-                                  setShowSettingsModal(false);
+                                  closeSettingsModal();
                                   openEditPreparedMealModal(rec);
                                 }}
                                 style={{
@@ -10689,12 +11329,7 @@ function CutBulkMobileScreen() {
 
                               <Pressable
                                 hitSlop={6}
-                                onPress={() =>
-                                  commitState((prev) => ({
-                                    ...prev,
-                                    recipes: prev.recipes.filter((x) => x.id !== rec.id),
-                                  }))
-                                }
+                                onPress={() => handleDeletePreparedMeal(rec)}
                                 style={{
                                   width: 32,
                                   height: 32,
@@ -10816,7 +11451,7 @@ function CutBulkMobileScreen() {
                         gap: 8,
                       }}
                     >
-                      {/* Compact Barcode Lookup Row */}
+                      {/* Compact Barcode Lookup & Camera Scan Row */}
                       <View style={{ flexDirection: "row", gap: 6 }}>
                         <TextInput
                           value={barcodeInput}
@@ -10834,6 +11469,21 @@ function CutBulkMobileScreen() {
                             fontSize: 12.5,
                           }}
                         />
+                        <Pressable
+                          onPress={() => setBarcodeScanTarget("pantry")}
+                          style={{
+                            backgroundColor: palette.card,
+                            borderWidth: 1,
+                            borderColor: palette.border,
+                            paddingHorizontal: 11,
+                            justifyContent: "center",
+                            borderRadius: 7,
+                          }}
+                        >
+                          <Text style={{ color: palette.text, fontSize: 12, fontWeight: "700" }}>
+                            Scan
+                          </Text>
+                        </Pressable>
                         <Pressable
                           disabled={isLookingUpBarcode}
                           onPress={() => void handleLookupBarcode()}
@@ -10853,67 +11503,81 @@ function CutBulkMobileScreen() {
                         </Pressable>
                       </View>
 
-                      <View style={{ flexDirection: "row", gap: 6 }}>
-                        <TextInput
-                          value={newBrandName}
-                          onChangeText={setNewBrandName}
-                          placeholder="Food name"
-                          placeholderTextColor={palette.muted}
-                          style={{
-                            flex: 1,
-                            backgroundColor: palette.card,
-                            color: palette.text,
-                            borderRadius: 7,
-                            paddingHorizontal: 10,
-                            paddingVertical: 7,
-                            fontSize: 13,
-                          }}
-                        />
-                        <TextInput
-                          value={newBrandGrams}
-                          onChangeText={setNewBrandGrams}
-                          keyboardType="numeric"
-                          placeholder="Serving g"
-                          placeholderTextColor={palette.muted}
-                          style={{
-                            width: 78,
-                            backgroundColor: palette.card,
-                            color: palette.text,
-                            borderRadius: 7,
-                            paddingHorizontal: 8,
-                            paddingVertical: 7,
-                            fontSize: 13,
-                            textAlign: "center",
-                          }}
-                        />
+                      <View style={{ flexDirection: "row", gap: 8 }}>
+                        <View style={{ flex: 1, gap: 3 }}>
+                          <Text style={{ color: palette.muted, fontSize: 10.5, fontWeight: "600" }}>
+                            Food Name
+                          </Text>
+                          <TextInput
+                            value={newBrandName}
+                            onChangeText={setNewBrandName}
+                            placeholder="e.g. 0% Greek Yogurt"
+                            placeholderTextColor={palette.muted}
+                            style={{
+                              backgroundColor: palette.card,
+                              color: palette.text,
+                              borderRadius: 7,
+                              paddingHorizontal: 10,
+                              paddingVertical: 7,
+                              fontSize: 13,
+                            }}
+                          />
+                        </View>
+                        <View style={{ width: 92, gap: 3 }}>
+                          <Text style={{ color: palette.muted, fontSize: 10.5, fontWeight: "600" }}>
+                            Serving (g)
+                          </Text>
+                          <TextInput
+                            value={newBrandGrams}
+                            onChangeText={setNewBrandGrams}
+                            keyboardType="numeric"
+                            placeholder="100"
+                            placeholderTextColor={palette.muted}
+                            style={{
+                              backgroundColor: palette.card,
+                              color: palette.text,
+                              borderRadius: 7,
+                              paddingHorizontal: 8,
+                              paddingVertical: 7,
+                              fontSize: 13,
+                              textAlign: "center",
+                            }}
+                          />
+                        </View>
                       </View>
 
                       <View style={{ flexDirection: "row", gap: 6 }}>
                         {(
                           [
                             ["kcal", newBrandKcal, setNewBrandKcal],
-                            ["P (g)", newBrandProt, setNewBrandProt],
-                            ["C (g)", newBrandCarb, setNewBrandCarb],
-                            ["F (g)", newBrandFat, setNewBrandFat],
+                            ["Protein (g)", newBrandProt, setNewBrandProt],
+                            ["Carbs (g)", newBrandCarb, setNewBrandCarb],
+                            ["Fat (g)", newBrandFat, setNewBrandFat],
                           ] as const
-                        ).map(([ph, val, setter]) => (
-                          <TextInput
-                            key={ph}
-                            value={val}
-                            onChangeText={setter}
-                            keyboardType="numeric"
-                            placeholder={ph}
-                            placeholderTextColor={palette.muted}
-                            style={{
-                              flex: 1,
-                              backgroundColor: palette.card,
-                              color: palette.text,
-                              borderRadius: 7,
-                              paddingHorizontal: 8,
-                              paddingVertical: 6,
-                              fontSize: 12.5,
-                            }}
-                          />
+                        ).map(([lbl, val, setter]) => (
+                          <View key={lbl} style={{ flex: 1, gap: 3 }}>
+                            <Text
+                              numberOfLines={1}
+                              style={{ color: palette.muted, fontSize: 10, fontWeight: "600" }}
+                            >
+                              {lbl}
+                            </Text>
+                            <TextInput
+                              value={val}
+                              onChangeText={setter}
+                              keyboardType="numeric"
+                              placeholder="0"
+                              placeholderTextColor={palette.muted}
+                              style={{
+                                backgroundColor: palette.card,
+                                color: palette.text,
+                                borderRadius: 7,
+                                paddingHorizontal: 8,
+                                paddingVertical: 6,
+                                fontSize: 12.5,
+                              }}
+                            />
+                          </View>
                         ))}
                       </View>
 
@@ -10995,12 +11659,7 @@ function CutBulkMobileScreen() {
                           </View>
                           <Pressable
                             hitSlop={6}
-                            onPress={() =>
-                              commitState((prev) => ({
-                                ...prev,
-                                brands: prev.brands.filter((x) => x.id !== b.id),
-                              }))
-                            }
+                            onPress={() => handleDeletePantryBrand(b)}
                             style={{
                               width: 34,
                               height: 34,
@@ -11017,29 +11676,45 @@ function CutBulkMobileScreen() {
                     })}
                   </View>
                 </>
-              ) : (
+              ) : settingsTab === "hevy" ? (
                 <>
-                  {/* Hevy Account Two-Way OAuth, API Key, Cross-Device Sync */}
+                  {/* Hevy Account Two-Way OAuth, API Key & Honest Sync Copy */}
                   <View
                     style={{
-                      backgroundColor: palette.subtle,
-                      borderRadius: 10,
+                      backgroundColor: palette.card,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: palette.border,
                       padding: 13,
                       gap: 10,
                     }}
                   >
-                    <View style={{ gap: 3 }}>
+                    <View style={{ gap: 4 }}>
                       <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>
-                        Hevy Two-Way Sync
+                        Hevy Connection
                       </Text>
+                      {isHevyConnected && (
+                        <Text
+                          style={{
+                            color: palette.shoutoutAccent,
+                            fontSize: 12.5,
+                            fontWeight: "700",
+                            fontVariant: ["tabular-nums"],
+                          }}
+                        >
+                          Connected
+                          {appState.profile.hevyUsername
+                            ? ` @${appState.profile.hevyUsername}`
+                            : ""}
+                          {syncTimeHm ? ` · synced ${syncTimeHm}` : ""}
+                        </Text>
+                      )}
                       <Text style={{ color: palette.sub, fontSize: 12, lineHeight: 17 }}>
-                        {isHevyConnected
-                          ? `Connected${appState.profile.hevyUsername ? ` as @${appState.profile.hevyUsername}` : ""}${
-                              appState.lastHevySyncAt
-                                ? ` · Last sync ${appState.lastHevySyncAt.slice(0, 10)}`
-                                : ""
-                            }. Workouts, body weight, and data sync across web & phone.`
-                          : "Connect Hevy to sync workouts, body weight, and data across web & phone."}
+                        {hevyToken
+                          ? "Hevy OAuth syncs workouts, routines, and body weight with Hevy, and backs up meals, pantry foods, and goals across web & phone."
+                          : hevyDevApiKey
+                            ? "Hevy Developer API key syncs workouts and routines with Hevy. Connect Hevy OAuth (or export a Transfer Code in Data) to back up meals across devices."
+                            : "Connect Hevy OAuth to sync workouts, routines & body weight, and back up your meals and goals across web & phone."}
                       </Text>
                     </View>
 
@@ -11062,7 +11737,12 @@ function CutBulkMobileScreen() {
                       {isHevyConnected && (
                         <Pressable
                           disabled={isSyncingHevy}
-                          onPress={() => void handleSyncWithHevy()}
+                          onPress={() => {
+                            if (hevyTokenRef.current) {
+                              void pullAndMergeCloudState(hevyTokenRef.current);
+                            }
+                            void handleSyncWithHevy();
+                          }}
                           style={{
                             flex: 1,
                             backgroundColor: palette.ink,
@@ -11094,7 +11774,7 @@ function CutBulkMobileScreen() {
                           placeholderTextColor={palette.muted}
                           style={{
                             flex: 1,
-                            backgroundColor: palette.card,
+                            backgroundColor: palette.subtle,
                             color: palette.text,
                             borderRadius: 7,
                             paddingHorizontal: 10,
@@ -11119,7 +11799,7 @@ function CutBulkMobileScreen() {
                             }
                           }}
                           style={{
-                            backgroundColor: palette.card,
+                            backgroundColor: palette.subtle,
                             borderWidth: 1,
                             borderColor: palette.border,
                             paddingHorizontal: 12,
@@ -11138,6 +11818,7 @@ function CutBulkMobileScreen() {
                       <Pressable
                         onPress={() => {
                           setHevyToken("");
+                          hevyTokenRef.current = "";
                           setHevyDevApiKey("");
                           setDevApiKeyDraft("");
                           persistHevyAuthSnapshot({});
@@ -11162,10 +11843,14 @@ function CutBulkMobileScreen() {
 
                   <View
                     style={{
+                      backgroundColor: palette.card,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: palette.border,
+                      padding: 13,
                       flexDirection: "row",
                       justifyContent: "space-between",
                       alignItems: "center",
-                      paddingVertical: 4,
                     }}
                   >
                     <Text style={{ color: palette.text, fontSize: 13.5, fontWeight: "600" }}>
@@ -11190,7 +11875,7 @@ function CutBulkMobileScreen() {
                               borderRadius: 7,
                               borderWidth: 1,
                               borderColor: active ? palette.ink : palette.border,
-                              backgroundColor: active ? palette.ink : palette.card,
+                              backgroundColor: active ? palette.ink : palette.subtle,
                             }}
                           >
                             <Text
@@ -11207,63 +11892,309 @@ function CutBulkMobileScreen() {
                       })}
                     </View>
                   </View>
+                </>
+              ) : (
+                <>
+                  {/* Tab 4 — Data: Portable CB1 Transfer Code, Cloud Merge, Privacy/Terms & 2-Tap Reset */}
+                  <View
+                    style={{
+                      backgroundColor: palette.card,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: palette.border,
+                      padding: 13,
+                      gap: 10,
+                    }}
+                  >
+                    <Text style={{ color: palette.text, fontSize: 14, fontWeight: "700" }}>
+                      Transfer Code Backup
+                    </Text>
+                    <Text style={{ color: palette.sub, fontSize: 12, lineHeight: 17 }}>
+                      Export a portable CB1 backup string to move or merge meals, prepared recipes, pantry foods, and weigh-ins across devices without an account.
+                    </Text>
+
+                    <Pressable
+                      testID="btn-copy-transfer-code"
+                      onPress={() => void handleGenerateAndShareTransferCode()}
+                      style={{
+                        backgroundColor: palette.ink,
+                        paddingVertical: 10,
+                        borderRadius: 8,
+                        alignItems: "center",
+                      }}
+                    >
+                      <Text style={{ color: palette.inkText, fontSize: 13, fontWeight: "700" }}>
+                        Copy Transfer Code
+                      </Text>
+                    </Pressable>
+
+                    {generatedTransferCode.length > 0 && (
+                      <View style={{ gap: 4 }}>
+                        <Text style={{ color: palette.muted, fontSize: 10.5, fontWeight: "600" }}>
+                          Generated Transfer Code (long-press to select & copy)
+                        </Text>
+                        <TextInput
+                          value={generatedTransferCode}
+                          editable={false}
+                          selectTextOnFocus
+                          multiline
+                          numberOfLines={2}
+                          style={{
+                            backgroundColor: palette.subtle,
+                            color: palette.text,
+                            borderRadius: 8,
+                            paddingHorizontal: 10,
+                            paddingVertical: 8,
+                            fontSize: 11.5,
+                            maxHeight: 68,
+                          }}
+                        />
+                      </View>
+                    )}
+
+                    <View
+                      style={{
+                        borderTopWidth: 1,
+                        borderTopColor: palette.border,
+                        paddingTop: 10,
+                        gap: 6,
+                      }}
+                    >
+                      <Text style={{ color: palette.muted, fontSize: 11, fontWeight: "600" }}>
+                        Import Transfer Code (Non-Destructive Merge)
+                      </Text>
+                      <TextInput
+                        value={importTransferCodeInput}
+                        onChangeText={setImportTransferCodeInput}
+                        placeholder="Paste CB1:... transfer code"
+                        placeholderTextColor={palette.muted}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        style={{
+                          backgroundColor: palette.subtle,
+                          color: palette.text,
+                          borderRadius: 8,
+                          paddingHorizontal: 10,
+                          paddingVertical: 8,
+                          fontSize: 12.5,
+                        }}
+                      />
+                      <Pressable
+                        testID="btn-import-transfer-code"
+                        disabled={!importTransferCodeInput.trim()}
+                        onPress={handleImportTransferCode}
+                        style={{
+                          borderWidth: 1,
+                          borderColor: palette.ink,
+                          backgroundColor: palette.card,
+                          paddingVertical: 9,
+                          borderRadius: 8,
+                          alignItems: "center",
+                          opacity: importTransferCodeInput.trim() ? 1 : 0.45,
+                        }}
+                      >
+                        <Text style={{ color: palette.text, fontSize: 12.5, fontWeight: "700" }}>
+                          Import Transfer Code
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
 
                   <View
                     style={{
+                      backgroundColor: palette.card,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: palette.border,
+                      padding: 13,
                       flexDirection: "row",
                       justifyContent: "space-between",
                       alignItems: "center",
-                      borderTopWidth: 1,
-                      borderTopColor: palette.border,
-                      paddingTop: 14,
-                      marginTop: 4,
                     }}
                   >
                     <Pressable
                       onPress={() => void Linking.openURL(`${PRODUCTION_WEB_ORIGIN}/privacy`)}
                     >
-                      <Text style={{ color: palette.sub, fontSize: 13, fontWeight: "500" }}>
+                      <Text style={{ color: palette.sub, fontSize: 13, fontWeight: "600" }}>
                         Privacy Policy
                       </Text>
                     </Pressable>
-
                     <Pressable
-                      onPress={() => {
-                        const fresh = createDefaultMobileState(todayKey);
-                        setAppState(fresh);
-                        syncDraftFormsFromState(fresh);
-                        setEditedWeekdayRows({});
-                        setMealDraftItems([]);
-                        setHevyToken("");
-                        setHevyDevApiKey("");
-                        setDevApiKeyDraft("");
-                        setExtraHevyTemplates([]);
-                        setExerciseHistoryById({});
-                        setSelectedDateOffset(0);
-                        setObStep(1);
-                        void Storage.setItemAsync(
-                          MOBILE_STATE_STORAGE_KEY,
-                          JSON.stringify(fresh)
-                        ).catch(() => {});
-                        void Storage.removeItemAsync(MOBILE_OB_DRAFT_STORAGE_KEY).catch(
-                          () => {}
-                        );
-                        persistHevyAuthSnapshot({});
-                        setShowSettingsModal(false);
-                        flashNotice("Cleared local data");
-                      }}
+                      onPress={() => void Linking.openURL(`${PRODUCTION_WEB_ORIGIN}/terms`)}
                     >
-                      <Text style={{ color: palette.protein, fontSize: 13, fontWeight: "700" }}>
-                        Reset Local Data
+                      <Text style={{ color: palette.sub, fontSize: 13, fontWeight: "600" }}>
+                        Terms of Service
                       </Text>
                     </Pressable>
+                  </View>
+
+                  <View
+                    style={{
+                      backgroundColor: palette.card,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: palette.border,
+                      padding: 13,
+                      gap: 8,
+                    }}
+                  >
+                    <Text style={{ color: palette.text, fontSize: 13.5, fontWeight: "700" }}>
+                      Device Storage
+                    </Text>
+                    <Text style={{ color: palette.muted, fontSize: 12 }}>
+                      Clears meals, weigh-ins, routines, and saved credentials stored on this phone.
+                    </Text>
+
+                    {!confirmResetLocalData ? (
+                      <Pressable
+                        testID="btn-reset-local-data"
+                        onPress={() => setConfirmResetLocalData(true)}
+                        style={{
+                          alignSelf: "flex-start",
+                          borderWidth: 1,
+                          borderColor: palette.border,
+                          backgroundColor: palette.subtle,
+                          paddingHorizontal: 13,
+                          paddingVertical: 8,
+                          borderRadius: 8,
+                        }}
+                      >
+                        <Text style={{ color: palette.protein, fontSize: 13, fontWeight: "700" }}>
+                          Reset Local Data
+                        </Text>
+                      </Pressable>
+                    ) : (
+                      <View style={{ flexDirection: "row", gap: 8 }}>
+                        <Pressable
+                          testID="btn-confirm-reset-local-data"
+                          onPress={handleExecuteResetLocalData}
+                          style={{
+                            flex: 1,
+                            backgroundColor: palette.protein,
+                            paddingVertical: 10,
+                            borderRadius: 8,
+                            alignItems: "center",
+                          }}
+                        >
+                          <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "700" }}>
+                            Confirm Reset
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => setConfirmResetLocalData(false)}
+                          style={{
+                            flex: 1,
+                            borderWidth: 1,
+                            borderColor: palette.border,
+                            backgroundColor: palette.subtle,
+                            paddingVertical: 10,
+                            borderRadius: 8,
+                            alignItems: "center",
+                          }}
+                        >
+                          <Text style={{ color: palette.text, fontSize: 13, fontWeight: "600" }}>
+                            Cancel
+                          </Text>
+                        </Pressable>
+                      </View>
+                    )}
                   </View>
                 </>
               )}
             </ScrollView>
           </View>
+
+          <BottomToastBanner
+            toast={toast}
+            bottomOffset={bottomSafePadding + 12}
+            palette={palette}
+            onTriggerUndo={() => {
+              const undoFn = toast?.onUndo;
+              if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+              setToast(null);
+              undoFn?.();
+              flashNotice("Restored");
+            }}
+          />
+
+          <BarcodeScannerModal
+            visible={barcodeScanTarget === "pantry"}
+            inlineOverlay
+            productionOrigin={PRODUCTION_WEB_ORIGIN}
+            palette={palette}
+            bottomSafePadding={bottomSafePadding}
+            onClose={() => setBarcodeScanTarget(null)}
+            onResolvedDraft={handleBarcodeDraftResolved}
+            onErrorNotice={(msg) => flashNotice(msg)}
+          />
         </KeyboardAvoidingView>
       </Modal>
+
+      {/* Reconciling Hero Equation Breakdown Modal ("How this is calculated") */}
+      <EnergyBreakdownModal
+        visible={showEnergyMathModal}
+        ledger={ledger}
+        palette={palette}
+        bottomSafePadding={bottomSafePadding}
+        onClose={() => setShowEnergyMathModal(false)}
+        onOpenGoalSettings={() => {
+          syncDraftFormsFromState(appState);
+          setSettingsTab("goal");
+          setShowSettingsModal(true);
+        }}
+      />
+
+      {/* Single Sticky Primary "+ Log" Button above Bottom Dock on Today */}
+      {activeTab === "today" && (
+        <Pressable
+          testID="btn-open-log-sheet"
+          onPress={() => openLogSheet("search")}
+          style={{
+            position: "absolute",
+            right: 16,
+            bottom: bottomSafePadding + 54,
+            backgroundColor: palette.ink,
+            borderRadius: 999,
+            paddingHorizontal: 18,
+            paddingVertical: 11,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+            borderWidth: 1,
+            borderColor: palette.border,
+            shadowColor: "#000000",
+            shadowOpacity: 0.16,
+            shadowRadius: 8,
+            shadowOffset: { width: 0, height: 3 },
+            elevation: 4,
+          }}
+        >
+          <Text
+            style={{
+              color: palette.inkText,
+              fontSize: 13.5,
+              fontWeight: "700",
+              fontVariant: ["tabular-nums"],
+            }}
+          >
+            + Log{mealDraftItems.length > 0 ? ` (${mealDraftItems.length})` : ""}
+          </Text>
+        </Pressable>
+      )}
+
+      {/* Bottom Toast Banner with Optional 5s Undo (Never Overlaps Top Header or + Log Button) */}
+      <BottomToastBanner
+        toast={!showLogModal && !showSettingsModal ? toast : null}
+        bottomOffset={bottomSafePadding + (activeTab === "today" ? 104 : 54)}
+        palette={palette}
+        onTriggerUndo={() => {
+          const undoFn = toast?.onUndo;
+          if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+          setToast(null);
+          undoFn?.();
+          flashNotice("Restored");
+        }}
+      />
 
       {/* Minimal Compact 3-Tab Bottom Dock (`Today` | `Plan` | `Progress`, ~310dp total) */}
       <View

@@ -311,5 +311,7 @@ export const CutBulkAppStateSchema = z.object({
   hevyRoutines: z.array(HevyRoutineSchema).default([]),
   routineSnapshots: z.array(RoutineSnapshotRecordSchema).default([]),
   lastHevySyncAt: z.string().optional(),
+  updatedAt: z.string().optional(),
+  deletedRecordIds: z.array(z.string()).optional(),
 });
 export type CutBulkAppState = z.infer<typeof CutBulkAppStateSchema>;

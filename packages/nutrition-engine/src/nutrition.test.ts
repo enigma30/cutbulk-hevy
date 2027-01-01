@@ -114,5 +114,11 @@ describe("@cutbulk/nutrition-engine", () => {
     });
     expect(mismatch.atwaterKcal).toBe(580);
     expect(mismatch.hasMacroMismatch).toBe(true);
+
+    // Starter packs must never fake-pin recipes as cookedToday on Day 1
+    for (const packId of ["global_lifter", "mediterranean_kitchen", "plant_lifter"] as const) {
+      const bundle = getPantryPackBundle(packId);
+      expect(bundle.recipes.every((r) => r.cookedToday === false)).toBe(true);
+    }
   });
 });

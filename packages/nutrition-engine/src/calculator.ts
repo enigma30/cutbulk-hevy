@@ -311,6 +311,35 @@ export function aggregateDailyNutrients(meals: MealLog[]): NutrientProfile {
   );
 }
 
+/**
+ * Returns true ONLY when a recipe was explicitly marked Prepared Today for the active calendar dateKey,
+ * automatically expiring stale pins on subsequent days.
+ */
+export function isRecipePreparedOnDate(
+  recipe: Pick<HouseholdRecipe, "cookedToday" | "cookedTodayDate">,
+  activeDateKey: string
+): boolean {
+  if (!recipe.cookedToday) return false;
+  if (!recipe.cookedTodayDate) return false;
+  return recipe.cookedTodayDate === activeDateKey;
+}
+
+/**
+ * Returns true only when the user actually created/pinned a recipe or stocked a non-starter pantry food,
+ * preventing seeded starter packs from auto-ticking the Day-1 setup checklist.
+ */
+export function hasUserStockedFoodOrMeal(
+  recipes: readonly HouseholdRecipe[],
+  brands: readonly HouseholdBrand[],
+  activeDateKey: string
+): boolean {
+  const hasUserRecipe = recipes.some(
+    (r) => !r.id.startsWith("rec_") || isRecipePreparedOnDate(r, activeDateKey)
+  );
+  const hasUserBrand = brands.some((b) => !b.id.startsWith("br_"));
+  return hasUserRecipe || hasUserBrand;
+}
+
 export function buildCalibratedRecipe(params: {
   id: string;
   householdId: string;

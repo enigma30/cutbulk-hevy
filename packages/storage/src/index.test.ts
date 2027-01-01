@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { CUTBULK_NAMESPACE, type CutBulkAppState } from "@cutbulk/shared";
 import {
+  appendDeletedRecordId,
   LocalJsonCutBulkStore,
   MemoryCutBulkStore,
+  mergeCutBulkStates,
   stripPhotosForCloudSync,
 } from "./index";
 
@@ -93,5 +95,76 @@ describe("@cutbulk/storage", () => {
     const raw = (await mem.loadState())!;
     const stripped = stripPhotosForCloudSync(raw);
     expect(stripped.mealLogs[0].photoDataUrl).toBeUndefined();
+  });
+
+  it("merges web and mobile states per record without wiping remote meals and respects delete tombstones", () => {
+    const staleMobile: CutBulkAppState = {
+      ...SAMPLE_STATE,
+      updatedAt: "2027-01-01T08:00:00Z",
+      mealLogs: [],
+    };
+    const newerWeb: CutBulkAppState = {
+      ...SAMPLE_STATE,
+      phaseConfig: { ...SAMPLE_STATE.phaseConfig, onboardingCompleted: true },
+      updatedAt: "2027-01-01T10:00:00Z",
+      mealLogs: [
+        {
+          id: "meal_web_1",
+          userId: "lifter_primary",
+          dateKey: "2027-01-01",
+          loggedAt: "2027-01-01T09:30:00Z",
+          mealSlot: "breakfast",
+          items: [],
+          totalNutrients: {
+            calories: 420,
+            proteinG: 35,
+            carbsG: 40,
+            fatG: 10,
+            fiberG: 5,
+            ironMg: 1,
+            calciumMg: 20,
+            vitaminB12Mcg: 0.2,
+            vitaminCMg: 4,
+            sodiumMg: 180,
+            potassiumMg: 300,
+            saturatedFatG: 2,
+            sugarG: 4,
+          },
+        },
+        {
+          id: "meal_deleted_on_phone",
+          userId: "lifter_primary",
+          dateKey: "2027-01-01",
+          loggedAt: "2027-01-01T08:15:00Z",
+          mealSlot: "snack",
+          items: [],
+          totalNutrients: {
+            calories: 150,
+            proteinG: 10,
+            carbsG: 15,
+            fatG: 4,
+            fiberG: 2,
+            ironMg: 0,
+            calciumMg: 10,
+            vitaminB12Mcg: 0,
+            vitaminCMg: 0,
+            sodiumMg: 50,
+            potassiumMg: 100,
+            saturatedFatG: 1,
+            sugarG: 2,
+          },
+        },
+      ],
+    };
+
+    const mobileWithDelete: CutBulkAppState = {
+      ...staleMobile,
+      deletedRecordIds: appendDeletedRecordId([], "meal_deleted_on_phone"),
+    };
+
+    const res = mergeCutBulkStates(mobileWithDelete, newerWeb);
+    expect(res.addedFromRemoteMeals).toBe(1);
+    expect(res.merged.mealLogs.map((m) => m.id)).toEqual(["meal_web_1"]);
+    expect(res.merged.phaseConfig.onboardingCompleted).toBe(true);
   });
 });

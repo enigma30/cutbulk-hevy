@@ -827,7 +827,7 @@ describe("@cutbulk/phase-engine — Journey Coach & Daily Energy Ledger", () => 
 
       // Must recommend fresh Lower session on dayOffset=0 after Upper yesterday
       expect(todayRec.sessionTitle).toContain("Lower");
-      expect(todayRec.adaptationTag).toBe("Cut · High tension, low fatigue");
+      expect(todayRec.adaptationTag).toBe("Cut · Keep strength");
       expect(todayRec.exercises.length).toBeGreaterThanOrEqual(4);
       // Every exercise templateId must belong to the verified catalog
       const catalogIdSet = new Set(TEST_CATALOG.map((c) => c.id));
@@ -890,7 +890,7 @@ describe("@cutbulk/phase-engine — Journey Coach & Daily Energy Ledger", () => 
       });
 
       expect(bulkRec.sourceHevyRoutineId).toBe("routine_lower_a");
-      expect(bulkRec.adaptationTag).toBe("Bulk · Progressive volume");
+      expect(bulkRec.adaptationTag).toBe("Bulk · Add reps");
       for (const ex of bulkRec.exercises) {
         expect(ex.sets).toBeGreaterThanOrEqual(3);
         expect(ex.sets).toBeLessThanOrEqual(4);
@@ -923,7 +923,7 @@ describe("@cutbulk/phase-engine — Journey Coach & Daily Energy Ledger", () => 
         catalog: TEST_CATALOG,
         templatesById: TEMPLATES_BY_ID,
       });
-      expect(maintainRec.adaptationTag).toBe("Balanced maintenance volume");
+      expect(maintainRec.adaptationTag).toBe("Maintain · Steady sets");
       for (const ex of maintainRec.exercises) {
         expect(ex.sets).toBe(3);
         expect(ex.repStart).toBe(8);
@@ -956,7 +956,7 @@ describe("@cutbulk/phase-engine — Journey Coach & Daily Energy Ledger", () => 
         templatesById: TEMPLATES_BY_ID,
         exerciseHistoryById: alertDemo.demoExerciseHistory,
       });
-      expect(dipRec.adaptationTag).toBe("Cut · Trimmed sets for strength retention");
+      expect(dipRec.adaptationTag).toBe("Cut · Strength protected");
       const benchEx = dipRec.exercises.find((e) => e.templateId === "79D0BB3A");
       expect(benchEx?.sets).toBe(2);
     });
@@ -1144,8 +1144,22 @@ describe("@cutbulk/phase-engine — Journey Coach & Daily Energy Ledger", () => 
       });
       expect(monMorning.isPlannedLiftDay).toBe(true);
       expect(monMorning.plannedLiftPreCreditKcal).toBeGreaterThan(200);
+      expect(monMorning.isLiftBurnPlanned).toBe(true);
+      // Exact reconciling equation: displayBurnKcal = resting + effectiveLift + activity, and displayBurnKcal + goalDelta = target
+      expect(monMorning.displayBurnKcal).toBe(
+        monMorning.restingDailyBurnKcal +
+          monMorning.effectiveLiftBurnKcal +
+          monMorning.extraActivityBurnKcal
+      );
+      expect(monMorning.displayBurnKcal + monMorning.goalDailyDeltaKcal).toBe(
+        monMorning.recommendedIntakeKcal
+      );
       expect(tueRest.isPlannedLiftDay).toBe(false);
       expect(tueRest.plannedLiftPreCreditKcal).toBe(0);
+      expect(tueRest.isLiftBurnPlanned).toBe(false);
+      expect(tueRest.displayBurnKcal + tueRest.goalDailyDeltaKcal).toBe(
+        tueRest.recommendedIntakeKcal
+      );
       expect(monMorning.recommendedIntakeKcal).toBeGreaterThan(tueRest.recommendedIntakeKcal + 200);
 
       // Once Hevy syncs on Mon Dec 21 (including a treadmill cardio set) + user also logged a separate Run -> pre-credit swaps out, burn override works, and cardioOverlapDetected fires!
@@ -1227,9 +1241,27 @@ describe("@cutbulk/phase-engine — Journey Coach & Daily Energy Ledger", () => 
       expect(progressView.chartPoints.length).toBeGreaterThanOrEqual(3);
       expect(progressView.weekStrip).toHaveLength(7);
       expect(progressView.loggedDays7).toBe(2);
+      expect(progressView.isCalibrating).toBe(false);
+      expect(progressView.actualWeeklyRateKg).not.toBeNull();
       expect(progressView.planAdjustment.visible).toBe(true);
       expect(progressView.planAdjustment.summary).toContain("Target adjusted");
       expect(progressView.planAdjustment.suggestedExtendWeeks).toBeGreaterThanOrEqual(2);
+
+      // Day-1 honesty: partial meal still counts in loggedDays7 (never 0/7 after logging!) and isCalibrating is true
+      const day1State: CutBulkAppState = {
+        ...baseWithSchedule,
+        phaseConfig: { ...baseWithSchedule.phaseConfig, startedAtDateKey: "2026-12-21" },
+        scaleEntries: [{ dateKey: "2026-12-21", weightKg: 80.0, source: "local", syncedToHevy: false }],
+        mealLogs: [makeMeal("2026-12-21", 204, 38)],
+      };
+      const day1Progress = computeJourneyProgressView({
+        state: day1State,
+        referenceDateKey: "2026-12-21",
+        templatesById: TEMPLATES_BY_ID,
+      });
+      expect(day1Progress.isCalibrating).toBe(true);
+      expect(day1Progress.loggedDays7).toBe(1);
+      expect(day1Progress.avgConsumed7Kcal).toBe(204);
     });
   });
 });

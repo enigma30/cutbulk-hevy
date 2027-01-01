@@ -1,0 +1,26 @@
+# Maestro Mobile E2E CUJ Flow (CUJ-01 .. CUJ-12)
+# Run silently with: emulator -avd <avd> -no-audio & maestro test .maestro/cuj_onboarding_and_log.yaml
+appId: com.cutbulkai.hevy
+---
+- launchApp:
+    clearState: true
+- assertVisible: "1 · Goal"
+- tapOn:
+    id: "ob-next-step"
+- assertVisible: "2 · Training"
+- tapOn:
+    id: "ob-next-step"
+- assertVisible: "3 · Foods"
+- tapOn:
+    id: "ob-start-plan"
+- assertVisible:
+    id: "btn-open-log-sheet"
+- tapOn:
+    id: "btn-open-log-sheet"
+- assertVisible: "Search"
+- tapOn: "Quick kcal"
+- tapOn:
+    id: "tab-plan"
+- tapOn:
+    id: "tab-progress"
+- assertVisible: "Calibrating"

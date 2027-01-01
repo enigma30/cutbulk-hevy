@@ -51,6 +51,12 @@ export interface DailyEnergyLedger {
   isPlannedLiftDay?: boolean;
   /** Expected lift burn pre-credited on planned lift mornings before Hevy syncs so target stays stable all day */
   plannedLiftPreCreditKcal?: number;
+  /** Effective lift burn included in today's target equation (actual synced Hevy burn when present, else planned pre-credit) */
+  effectiveLiftBurnKcal: number;
+  /** True when effectiveLiftBurnKcal comes from the morning planned lift pre-credit prior to Hevy sync */
+  isLiftBurnPlanned: boolean;
+  /** Single reconciling daily burn total (= restingDailyBurnKcal + effectiveLiftBurnKcal + extraActivityBurnKcal) */
+  displayBurnKcal: number;
   /** True when both a Hevy cardio workout and a separate CutBulk cardio activity exist on the same date */
   cardioOverlapDetected?: boolean;
   /** Day-1 baseline goal delta kcal before mid-journey pace adaptation */
@@ -60,6 +66,8 @@ export interface DailyEnergyLedger {
 
 export interface JourneyCoachInsight {
   tone: "shoutout" | "motivate" | "neutral";
+  /** True only when the coach line adds non-redundant guidance (shoutout or course correction) beyond the hero card */
+  showOnToday: boolean;
   badge: string;
   headline: string;
   detail: string;
@@ -227,7 +235,10 @@ export function resolvePlannedLiftWeekdays(phaseConfig: PhaseConfig): WeekdayKey
   return DEFAULT_WEEKDAYS_BY_COUNT[count] ?? DEFAULT_WEEKDAYS_BY_COUNT[4];
 }
 
-function estimatePlannedLiftBurnKcal(sessionCapMinutes: number, weightKg: number): number {
+export function estimatePlannedLiftBurnKcal(
+  sessionCapMinutes: number,
+  weightKg: number
+): number {
   const mins = clamp(sessionCapMinutes || 60, 30, 120);
   const w = clamp(weightKg || DEFAULT_WEIGHT_KG, 42, 160);
   return Math.round(clamp((mins / 60) * 3.4 * w, 140, 360));
@@ -633,7 +644,12 @@ export function computeDailyEnergyLedger(params: {
 
   // 6. Muscle-sparing intake floor & stable plan-based daily intake target
   const muscleSparingFloorKcal = Math.max(1200, Math.round(bmrKcal * 0.85));
+  const effectiveLiftBurnKcal =
+    hevyLiftBurnKcal > 0 ? hevyLiftBurnKcal : plannedLiftPreCreditKcal;
+  const isLiftBurnPlanned =
+    hevyLiftBurnKcal === 0 && plannedLiftPreCreditKcal > 0;
   const effectiveBurnForTarget = totalBurnedTodayKcal + plannedLiftPreCreditKcal;
+  const displayBurnKcal = Math.round(effectiveBurnForTarget);
   const recommendedIntakeKcal = Math.max(
     muscleSparingFloorKcal,
     Math.round(effectiveBurnForTarget + goalDailyDeltaKcal)
@@ -726,6 +742,9 @@ export function computeDailyEnergyLedger(params: {
     weekdayKey,
     isPlannedLiftDay,
     plannedLiftPreCreditKcal,
+    effectiveLiftBurnKcal,
+    isLiftBurnPlanned,
+    displayBurnKcal,
     cardioOverlapDetected,
     baselineGoalDailyDeltaKcal,
     macroTargets,
@@ -882,7 +901,7 @@ export function evaluateJourneyCoachInsight(params: {
   if (ewmaSeries.length >= 2 && ewmaSpanDays >= 4) {
     projectedWeeklyDeltaKg = normalizeZero(velocity.weeklyChangeKg);
   } else if (trailing7AvgKcal !== null) {
-    const estDailyDelta = trailing7AvgKcal - ledger.totalBurnedTodayKcal;
+    const estDailyDelta = trailing7AvgKcal - ledger.displayBurnKcal;
     projectedWeeklyDeltaKg = normalizeZero(
       round2((estDailyDelta * 7) / KCAL_PER_KG_TISSUE)
     );
@@ -949,6 +968,7 @@ export function evaluateJourneyCoachInsight(params: {
     detail: string
   ): JourneyCoachInsight => ({
     tone,
+    showOnToday: tone !== "neutral",
     badge,
     headline: capCopy(headline, MAX_HEADLINE_CHARS),
     detail: capCopy(detail, MAX_DETAIL_CHARS),
@@ -1130,7 +1150,7 @@ export function evaluateJourneyCoachInsight(params: {
       "neutral",
       dayBadge,
       `Today's target: ${ledger.recommendedIntakeKcal} kcal and ${targetProteinG}g protein.`,
-      `Calibrated to ${ledger.totalBurnedTodayKcal} kcal daily burn toward ${goalLabel}.`
+      `Calibrated to ${ledger.displayBurnKcal} kcal daily burn toward ${goalLabel}.`
     );
   }
 
@@ -1160,7 +1180,7 @@ export function evaluateJourneyCoachInsight(params: {
     "neutral",
     "In progress",
     `${remKcal} kcal left today — ${remProtein}g protein remaining.`,
-    `${ledger.consumedKcal} of ${ledger.recommendedIntakeKcal} kcal logged against ${ledger.totalBurnedTodayKcal} kcal burned.`
+    `${ledger.consumedKcal} of ${ledger.recommendedIntakeKcal} kcal logged against ${ledger.displayBurnKcal} kcal burned.`
   );
 }
 
@@ -1178,7 +1198,7 @@ interface CatalogSplitBlueprint {
 
 const FOUR_DAY_CATALOG_SPLITS: readonly CatalogSplitBlueprint[] = [
   {
-    sessionTitle: "Upper Push & Pull",
+    sessionTitle: "Upper A · Push & Pull",
     primaryFocus: "upper",
     slots: [
       {
@@ -1209,7 +1229,7 @@ const FOUR_DAY_CATALOG_SPLITS: readonly CatalogSplitBlueprint[] = [
     ],
   },
   {
-    sessionTitle: "Lower Strength & Glutes",
+    sessionTitle: "Lower A · Quads & Glutes",
     primaryFocus: "lower",
     slots: [
       {
@@ -1240,7 +1260,7 @@ const FOUR_DAY_CATALOG_SPLITS: readonly CatalogSplitBlueprint[] = [
     ],
   },
   {
-    sessionTitle: "Upper Hypertrophy",
+    sessionTitle: "Upper B · Chest & Back",
     primaryFocus: "upper",
     slots: [
       {
@@ -1271,7 +1291,7 @@ const FOUR_DAY_CATALOG_SPLITS: readonly CatalogSplitBlueprint[] = [
     ],
   },
   {
-    sessionTitle: "Lower Posterior & Core",
+    sessionTitle: "Lower B · Hamstrings & Core",
     primaryFocus: "lower",
     slots: [
       {
@@ -1512,13 +1532,13 @@ export function recommendJourneyRoutine(params: {
 
   const adaptationTag = isCutMode
     ? hasStrengthDip
-      ? "Cut · Trimmed sets for strength retention"
+      ? "Cut · Strength protected"
       : isLowFuelDay && ledger.goalDailyDeltaKcal > -250
-        ? "Low fuel · High tension, low fatigue"
-        : "Cut · High tension, low fatigue"
+        ? "Low fuel · Keep strength"
+        : "Cut · Keep strength"
     : isBulkMode
-      ? "Bulk · Progressive volume"
-      : "Balanced maintenance volume";
+      ? "Bulk · Add reps"
+      : "Maintain · Steady sets";
 
   // 2. Analyze last 48h muscle fatigue from Hevy workouts to pick the freshest next split
   const { fatigueByMuscle, mostRecentRoutineId } = computeRecent48hMuscleFatigue(
@@ -1873,6 +1893,11 @@ export interface JourneyProgressView {
   progressPct: number;
   weeksElapsed: number;
   totalWeeks: number;
+  isCalibrating: boolean;
+  calibrationDayNumber: number;
+  weighInCount: number;
+  actualWeeklyRateKg: number | null;
+  plannedWeeklyRateKg: number;
   chartPoints: ProgressChartPoint[];
   weekStrip: ProgressWeekDayStatus[];
   avgConsumed7Kcal: number;
@@ -2039,6 +2064,9 @@ export function computeJourneyProgressView(params: {
       status = "unlogged";
     } else if (isIncomplete || (!isConfirmed && consumed < 0.52 * target)) {
       status = "partial";
+      loggedDays7 += 1;
+      sumConsumed += consumed;
+      sumTarget += target;
     } else if (
       (state.phaseConfig.phaseType === "cut" && consumed > target + 180) ||
       (state.phaseConfig.phaseType !== "cut" && Math.abs(consumed - target) > 260)
@@ -2108,6 +2136,23 @@ export function computeJourneyProgressView(params: {
       ? `Target adjusted ${baselineTargetKcal} → ${currentTargetKcal} kcal because trend is ${absPaceDisp} ${unit} behind plan.`
       : `Target adjusted ${baselineTargetKcal} → ${currentTargetKcal} kcal because trend is ${absPaceDisp} ${unit} ahead of plan.`;
 
+  const ewmaSpanDays =
+    ewmaSeries.length >= 2
+      ? daysBetweenDateKeys(
+          ewmaSeries[0].dateKey,
+          ewmaSeries[ewmaSeries.length - 1].dateKey
+        )
+      : 0;
+  const isCalibrating = ewmaSeries.length < 3 || elapsedDays < 7;
+  const calibrationDayNumber = clamp(elapsedDays + 1, 1, 7);
+  const actualWeeklyRateKg =
+    ewmaSeries.length >= 2 && ewmaSpanDays >= 4
+      ? normalizeZero(round2(computeWeeklyWeightVelocity(ewmaSeries).weeklyChangeKg))
+      : null;
+  const plannedWeeklyRateKg = normalizeZero(
+    round2(totalGoalDeltaKg / Math.max(1, totalWeeks))
+  );
+
   return {
     startWeightKg,
     currentTrendWeightKg: todayLedger.currentWeightKg,
@@ -2117,6 +2162,11 @@ export function computeJourneyProgressView(params: {
     progressPct,
     weeksElapsed,
     totalWeeks,
+    isCalibrating,
+    calibrationDayNumber,
+    weighInCount: ewmaSeries.length,
+    actualWeeklyRateKg,
+    plannedWeeklyRateKg,
     chartPoints,
     weekStrip,
     avgConsumed7Kcal,

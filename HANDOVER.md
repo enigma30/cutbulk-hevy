@@ -1,24 +1,22 @@
 # HANDOVER.md — Live Context Packet for AI Agents & Engineers
 
-> **Last Updated:** `2026-12-31` (3-Step Guided Onboarding Wizard, Day-1 `Getting Started` Checklist, `?` Quick Guide, Pantry API `+ Stock`, Prepared Meals & 3-Tab Minimal Shell)
+> **Last Updated:** `2027-01-01` (Phase 0–6 Complete: Cross-Device Cloud Merge, Reconciling Hero Math, Single `+ Log` Sheet, Mobile Camera/Photo `vc9`, Automated Playwright E2E Suite)
 > **Active Branch:** `main` · **Remote:** `https://github.com/enigma30/cutbulk-hevy` (Public)
 > **Live Cloud Run URL:** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app`
-> **Expo / EAS Project:** `@another-engineer/cutbulk-hevy` (`28fc295c-f32a-43a7-b5bc-63371c450682`, `com.cutbulkai.hevy`, Expo SDK `58.1.5`, `versionCode: 8`, `buildNumber: "8"`, `targetSdkVersion: 36`)
+> **Expo / EAS Project:** `@another-engineer/cutbulk-hevy` (`28fc295c-f32a-43a7-b5bc-63371c450682`, `com.cutbulkai.hevy`, Expo SDK `58.1.5`, `versionCode: 9`, `buildNumber: "9"`, `targetSdkVersion: 36`)
 > **Workspace Path:** `/Users/Javeshg/Documents/Antigravity/HevyFuel`
 
 ---
 
 ## 1. Current State Snapshot
 
-- **Minimal 3-Tab Shell + `?` Quick Guide + `⚙️` Settings (`CB-001` → `CB-052`) Complete & Live:**
-  - **Guided 3-Step Onboarding & Day-1 Setup (`docs/ONBOARDING_AND_CUJ_GUIDE.md`):**
-    - `1 · Goal` → `2 · Training` → `3 · Foods` wizard with OAuth draft persistence across Hevy sign-in, preset-safe imported bodyweight recalculation, dismissible Day-1 **`Getting Started · X/4`** checklist on `Today`, and top-header **`?` Quick Guide** sheet (`How CutBulk Works`).
-  - **`Today` | `Plan` | `Progress` + Top-Right `⚙️` (`Goal` | `Foods` | `Hevy`):**
-    - **`Today`:** Stable plan-based daily calorie target (`Planned Lift +X kcal` pre-credited on scheduled lift mornings before Hevy syncs), 1-tap **`Prepared Today`** pins + **`★ Favorites & Recents`** + **`↻ Repeat Yesterday`**, live **Generic Food Inventory Search** (`GET /api/food-search` merging USDA FoodData Central, OpenFoodFacts, and 42 local USDA staples) + zero-dead-end `Quick Add`, Prepared Meal builder (`+ Prepared Meal`), Plate Photo + free-form draft text edits (`applyFreeFormCorrectionToDraft`) + companion suggestions (`getCompanionSuggestions`), slot-grouped meals with inline edit, `"Logged everything?"` partial-log TDEE shield (`incompleteLogDateKeys`), editable Hevy & cardio kcal overrides, and cardio overlap detection. Zero custom utensil/bowl prompts in v1 (`utensils: []`, standard units `servings`, `piece`, `g`, `scoop`, `cup`).
-    - **`Plan`:** 7-day `Mon..Sun` weekday strip (`buildWeeklyPlanDays`) with lift/rest/completed (`✓`) markers and per-day calorie targets, inline weekday (`M..S`) & session-cap (`45m`/`60m`/`75m`) schedule editor, user's synced Hevy routines first + `+ New` manual routine builder, and honest connected vs. disconnected CTAs (`Sync Routine to Hevy` vs. `Connect Hevy to Send Routine` + `Save Local Draft` + `Log Burn`).
-    - **`Progress`:** Read-only `Weight Trend vs. Plan` SVG chart (`computeJourneyProgressView` plotting dashed planned trajectory vs. solid EWMA smoothed trend + raw Hevy weigh-ins), explicit `Target adjusted X → Y kcal` banner (`Extend +N wks` | `Keep Date`), and tappable 7-day compliance strip (`7d Avg` + training dots).
-    - **`⚙️ Settings` & Goal Onboarding:** Live calculated `Est. BMR · Lift Day · Rest Day · Target Protein` preview, optional Starter Pantry (`Empty` | `Global Staples` | `Mediterranean` | `Plant-Based`), `Training Week (M..S)` + `Connect Hevy`, `Foods` (`Prepared Meals` CRUD + `Pantry Foods` CRUD with `POST /api/lookup-barcode` UPC/EAN lookup), and non-Hevy `Current Weight Check-In`.
-  - **Verification Health:** `62/62` Vitest tests passing across 10 test suites, `9/9` workspace TypeScript typechecks passing, `22/22` Next.js 15 routes building cleanly, `20/20` Expo Doctor checks passing, and `pnpm lint:sanitize` passing with zero touch to personal `CalorieTracker`.
+- **All Product, Data-Safety & UX Milestones (`CB-001` → `CB-070`) Complete & Verified:**
+  - **Trust & Data Safety (`CB-053`..`CB-057`):**
+    - Both Web PWA and Native Mobile pull `GET /api/state`, merge per record via `mergeCutBulkStates` (`packages/storage/src/mergeState.ts`) respecting `deletedRecordIds` tombstones, debounce `POST /api/state` by `15s` within the `60/day` write cap, and support offline/non-Hevy portability via JSON Backup & `CB1:` Transfer Codes (`⚙️ Settings -> Data`).
+    - Single reconciling energy model (`displayBurnKcal = restingDailyBurnKcal + effectiveLiftBurnKcal + extraActivityBurnKcal`, unified `estimatePlannedLiftBurnKcal`), date-expiring `Prepared Today` pins (`isRecipePreparedOnDate`, `cookedToday: false` in starter packs), honest Day-1 `Progress` calibration (`Calibrating · Day N/7` + partial meals counted in `loggedDays7`), `5s Undo` bottom toasts on every delete, and two-step `Confirm Reset`.
+  - **Streamlined UX Across Web PWA (`apps/web`) & Native Mobile (`apps/mobile`, `vc9`):**
+    - 3-step guided Onboarding Wizard (`1 · Goal` → `2 · Training` → `3 · Foods`) with OAuth draft persistence, reconciling `Today` Hero card + `"How this is calculated"` sheet, 1-line collapsible `Setup X/4` bar, deduplicated `320px`-faded quick-log chips, single sticky **`+ Log`** button opening a full-height 4-tab Logging Sheet (`Search` · `Prepared` · `Photo / Scan` · `Quick kcal`), `expo-camera` barcode scanning & `expo-image-picker` meal photo vision on Mobile (`mobileCameraAndTransfer.tsx`), and full-height sticky-header 4-tab `⚙️ Settings` (`Goal · Foods · Hevy · Data`).
+  - **Automated Verification Gates:** `66/66` Vitest unit & 12-CUJ integration tests (`11/11` suites), `4/4` automated Playwright Chromium E2E tests (`pnpm test:e2e`, wired into `.github/workflows/ci.yml`), `9/9` workspace TypeScript checks, `22/22` Next.js 15 routes, `20/20` Expo Doctor checks, clean Hermes Android bundle export, and `pnpm lint:sanitize` passing with zero touch to personal `CalorieTracker`.
 
 ---
 
@@ -34,6 +32,6 @@
      - Confirm **`I am not building a clone of Hevy or a competing product`** on the OAuth review form.
 2. Re-deploy after any future code edits with:
    ```bash
-   pnpm lint:sanitize && pnpm typecheck && pnpm test && pnpm build:web
+   pnpm lint:sanitize && pnpm typecheck && pnpm test && pnpm build:web && pnpm test:e2e
    ./scripts/deploy-cloudrun.sh
    ```

@@ -13,9 +13,7 @@
   },
   "dependencies": {
     "@cutbulk/habit-engine": "workspace:*",
-    "@cutbulk/hevy-client": "workspace:*",
     "@cutbulk/nutrition-engine": "workspace:*",
-    "@cutbulk/phase-engine": "workspace:*",
     "@cutbulk/shared": "workspace:*",
     "zod": "^3.24.2"
   }

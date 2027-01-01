@@ -232,7 +232,7 @@ export function getPantryPackBundle(
         yieldAmount: 510,
         yieldUtensilCount: 1,
         defaultUtensilId: "ut_med_plate_340",
-        cookedToday: true,
+        cookedToday: false,
         ingredients: [
           { id: "i1", foodRefId: "usda_chicken_breast_cooked", name: "Grilled Shawarma Chicken Breast", quantity: 180, unit: "g", grams: 180 },
           { id: "i2", foodRefId: "usda_jasmine_rice_cooked", name: "Cooked Herb Rice", quantity: 180, unit: "g", grams: 180 },
@@ -387,7 +387,7 @@ export function getPantryPackBundle(
       yieldAmount: 480,
       yieldUtensilCount: 1,
       defaultUtensilId: "ut_prep_box_750",
-      cookedToday: true,
+      cookedToday: false,
       ingredients: [
         { id: "i1", foodRefId: "usda_chicken_breast_cooked", name: "Grilled Chicken Breast", quantity: 175, unit: "g", grams: 175 },
         { id: "i2", foodRefId: "usda_jasmine_rice_cooked", name: "Cooked Jasmine Rice", quantity: 200, unit: "g", grams: 200 },

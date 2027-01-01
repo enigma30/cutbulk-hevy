@@ -10,20 +10,23 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.cutbulkai.hevy",
-      "buildNumber": "8",
+      "buildNumber": "9",
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSCameraUsageDescription": "CutBulk uses your camera to scan food barcodes and snap meal photos for macro logging.",
+        "NSPhotoLibraryUsageDescription": "CutBulk uses your photo library when you choose a meal or nutrition label photo to log macros."
       }
     },
     "android": {
       "package": "com.cutbulkai.hevy",
-      "versionCode": 8,
+      "versionCode": 9,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#1C7ED6"
       },
       "permissions": [
-        "android.permission.INTERNET"
+        "android.permission.INTERNET",
+        "android.permission.CAMERA"
       ]
     },
     "extra": {
@@ -33,7 +36,20 @@
     },
     "owner": "another-engineer",
     "plugins": [
-      "expo-sqlite"
+      "expo-sqlite",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "CutBulk uses your camera to scan food barcodes and snap meal photos for macro logging."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "CutBulk uses your photo library when you choose a meal photo to log macros.",
+          "cameraPermission": "CutBulk uses your camera when you snap a meal photo to log macros."
+        }
+      ]
     ]
   }
 }

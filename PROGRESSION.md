@@ -14,22 +14,23 @@
 | **Phase 7** | Opt-In `800x800` Workout Card, Responsive QA & Production Build | `CB-037`..`CB-039` | **DONE** | `100%` |
 | **Phase 8** | Expo Mobile Companion (`SDK 58`, `API 36`) & Isolated Cloud Run Deploy | `CB-040`..`CB-041` | **LIVE** | `95%` *(Portal URL paste `CB-042` remaining)* |
 | **Phase 9** | Focused 1-CUJ 3-Tab Minimal UX, Guided 3-Step Onboarding, Generic Food API & Prepared Meals | `CB-043`, `CB-049`..`CB-052` | **DONE** | `100%` |
+| **Phase 10** | Correctness & Data-Safety Merge, Reconciling Hero Math, Single `+ Log` Sheet, Mobile Camera & Playwright E2E | `CB-053`..`CB-070` | **DONE** | `100%` |
 
 ---
 
-## 2. Package & App Health Matrix (`62/62` Vitest Tests Passing · `9/9` Typechecks Passing)
+## 2. Package & App Health Matrix (`66/66` Vitest Tests + `4/4` Playwright E2E Specs · `9/9` Typechecks Passing)
 
 | Workspace Project | Typecheck | Unit / E2E Tests | Build / Bundle | Isolation / Sanitization |
 |---|---|---|---|---|
 | `@cutbulk/shared` | **PASS** | **PASS** (`6` tests) | Workspace TS | **PASS** (`cb_*`) |
 | `@cutbulk/nutrition-engine` | **PASS** | **PASS** (`5` tests) | Workspace TS | **PASS** (`42` USDA foods) |
 | `@cutbulk/habit-engine` | **PASS** | **PASS** (`2` tests) | Workspace TS | **PASS** |
-| `@cutbulk/storage` | **PASS** | **PASS** (`2` tests) | Workspace TS | **PASS** (`cutbulk_hevy_*`) |
+| `@cutbulk/storage` | **PASS** | **PASS** (`3` tests · `mergeCutBulkStates`) | Workspace TS | **PASS** (`cutbulk_hevy_*`) |
 | `@cutbulk/phase-engine` | **PASS** | **PASS** (`27` tests) | Workspace TS | **PASS** |
 | `@cutbulk/hevy-client` | **PASS** | **PASS** (`12` tests) | Workspace TS | **PASS** (`76` Hevy templates) |
 | `@cutbulk/ai-vision` | **PASS** | **PASS** (`5` tests) | Workspace TS | **PASS** (`USDA FDC + OpenFoodFacts`) |
-| `@cutbulk/web` (`apps/web` PWA) | **PASS** | **PASS** (`3` unit + live HTTPS E2E) | **PASS** (`22/22` Next.js 15 routes) | **PASS** |
-| `@cutbulk/mobile` (`apps/mobile` Expo) | **PASS** | `20/20` Expo Doctor + iOS & Android Simulators E2E | **PASS** (`SDK 58.1.5`, `targetSdkVersion 36`, `versionCode 8`) | **PASS** |
+| `@cutbulk/web` (`apps/web` PWA) | **PASS** | **PASS** (`6` Vitest + `4/4` Playwright E2E) | **PASS** (`22/22` Next.js 15 routes) | **PASS** |
+| `@cutbulk/mobile` (`apps/mobile` Expo) | **PASS** | `20/20` Expo Doctor + Maestro CUJ flow | **PASS** (`SDK 58.1.5`, `targetSdkVersion 36`, `versionCode 9`) | **PASS** |
 
 ---
 
@@ -85,3 +86,8 @@
 ### `2026-12-31` — Session 10: Guided 3-Step Onboarding Wizard, Day-1 Setup Checklist, `?` Quick Guide & CUJ Playbook (`CB-052`)
 - Authored `docs/ONBOARDING_AND_CUJ_GUIDE.md` (`CUJ-01`..`CUJ-08`) and shipped the 3-step guided Onboarding Wizard (`1 · Goal` → `2 · Training` → `3 · Foods`) across `apps/web` and `apps/mobile` (`versionCode: 8`) with OAuth draft persistence (`cutbulk_hevy_onboarding_draft_v1`), preset-safe Hevy weight import, and Web `Daily Activity` baseline parity.
 - Added the dismissible Day-1 **`Getting Started · X/4`** setup checklist card on `Today`, top-header **`?` Quick Guide** modal sheet (`How CutBulk Works` + `Re-open Setup Wizard`), Pantry live `/api/food-search` **`+ Stock`** + Web Label Photo OCR (`/api/parse-label`), inline **`−` / `+`** ingredient steppers in the Prepared Meal Builder, Mobile **`Describe`** multi-item phrase drafter, **`Sync All N Lift Days`** + local warmup/`weight_kg` preservation in `Plan`, and inline weight check-in on `Progress`.
+
+### `2027-01-01` — Session 11: Phase 0–6 Trust, Reconciling Hero Math, Single `+ Log` Sheet, Mobile Cloud Merge/Camera & Playwright E2E (`CB-053`..`CB-070`)
+- Implemented per-record cross-device cloud merge (`packages/storage/src/mergeState.ts` + `deletedRecordIds` tombstones + Mobile `GET /api/state` pull on launch/foreground/OAuth + `15s` debounced push + `429` notice), single reconciling energy equation (`displayBurnKcal = resting + effectiveLift + activity` + unified `estimatePlannedLiftBurnKcal`), honest `Progress` calibration (`Calibrating · Day N/7` + partial days counted in `loggedDays7`), date-expiring `Prepared Today` pins (`cookedToday: false` in starter packs), and `5s Undo` bottom toasts + 2-step `Confirm Reset`.
+- Redesigned `Today` around one reconciling Hero card (`"How this is calculated"` sheet), a 1-line collapsible `Setup X/4` bar, deduplicated `320px`-faded quick-log chips, and one sticky **`+ Log`** button opening a full-height 4-tab Logging Sheet (`Search` · `Prepared` · `Photo / Scan` · `Quick kcal`), plus full-height 4-tab `⚙️ Settings` (`Goal · Foods · Hevy · Data` with JSON & `CB1:` Transfer Code portability).
+- Deduplicated ~850 lines in `apps/mobile` against `@cutbulk/ai-vision` & `@cutbulk/habit-engine` (`6`-slot parity), added `expo-camera` UPC/EAN barcode scanning + `expo-image-picker` meal photo vision (`apps/mobile/src/mobileCameraAndTransfer.tsx`, `versionCode: 9`), added `66/66` Vitest unit/CUJ tests + `4/4` automated Playwright E2E specs (`apps/web/e2e/cuj.spec.ts` in CI), and refreshed `FEATURES.md`, `docs/UX_AND_PRODUCT_SPEC.md`, and `docs/ONBOARDING_AND_CUJ_GUIDE.md`.

@@ -115,3 +115,5 @@ export function stripPhotosForCloudSync(state: CutBulkAppState): CutBulkAppState
     })),
   };
 }
+
+export * from "./mergeState";

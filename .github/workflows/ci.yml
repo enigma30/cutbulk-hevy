@@ -32,3 +32,7 @@ jobs:
         run: pnpm test
       - name: Production Standalone PWA Build
         run: pnpm build:web
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: End-to-End Browser CUJ Tests
+        run: pnpm test:e2e
