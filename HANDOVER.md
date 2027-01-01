@@ -2,8 +2,8 @@
 
 > **Last Updated:** `2027-01-01` (Phase 11 Complete: Onboarding Custom Bowls, Food-Prep & Label Uploads, Tapered-Bowl Vision, Daily Calorie Deficit/Excess Chart, `vc10`)
 > **Active Branch:** `main` · **Remote:** `https://github.com/enigma30/cutbulk-hevy` (Public)
-> **Live Cloud Run URL:** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app` (Live-verified)
-> **Expo / EAS Project:** `@another-engineer/cutbulk-hevy` (`28fc295c-f32a-43a7-b5bc-63371c450682`, `com.cutbulkai.hevy`, Expo SDK `58.1.5`, `versionCode: 10`, `buildNumber: "10"`, `targetSdkVersion: 36`)
+> **Live Cloud Run URL:** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app` (Revision `cutbulk-hevy-00016-hp9`, live-verified)
+> **Expo / EAS Project:** `@another-engineer/cutbulk-hevy` (`28fc295c-f32a-43a7-b5bc-63371c450682`, `com.cutbulkai.hevy`, Expo SDK `58.1.5`, `versionCode: 10`, `buildNumber: "10"`, `targetSdkVersion: 36`, EAS Build `68234b27-b1a1-41a4-b361-bb8af55f511f` -> `apps/mobile/dist-android/cutbulk-hevy-1.0.0-vc10.aab`)
 > **Workspace Path:** `/Users/Javeshg/Documents/Antigravity/HevyFuel`
 
 ---
