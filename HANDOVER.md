@@ -2,8 +2,8 @@
 
 > **Last Updated:** `2027-01-02` (Phase 12 Complete: `LeanLift: Cut & Bulk Coach` Rebrand, 3-Lift Strength Retention, 14-Day Sample Preview, Macro Closer, Share/OpenGraph Cards, `vc11`)
 > **Active Branch:** `main` · **Remote:** `https://github.com/enigma30/cutbulk-hevy` (Public)
-> **Live Cloud Run URL:** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app`
-> **Expo / EAS Project:** `@another-engineer/cutbulk-hevy` (`28fc295c-f32a-43a7-b5bc-63371c450682`, `com.cutbulkai.hevy`, display name `LeanLift`, Expo SDK `58.1.5`, `versionCode: 11`, `buildNumber: "11"`, `targetSdkVersion: 36`)
+> **Live Cloud Run URL:** `https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app` (Revision `cutbulk-hevy-00017-ksp`, live-verified)
+> **Expo / EAS Project:** `@another-engineer/cutbulk-hevy` (`28fc295c-f32a-43a7-b5bc-63371c450682`, `com.cutbulkai.hevy`, display name `LeanLift`, Expo SDK `58.1.5`, `versionCode: 11`, `buildNumber: "11"`, `targetSdkVersion: 36`, Android AAB Build `40c22761-b2a3-4303-bd1c-25f2008f3769` -> `apps/mobile/dist-android/leanlift-1.0.0-vc11.aab`, iOS Build `73d2846d-76e3-44d9-967d-4f80ac70d98d` submitted to TestFlight `dee3e824-1aa2-4d29-b334-d0e9ea832e3b`)
 > **Workspace Path:** `/Users/Javeshg/Documents/Antigravity/HevyFuel`
 
 ---
