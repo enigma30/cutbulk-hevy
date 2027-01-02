@@ -11,6 +11,7 @@ import {
 } from "@cutbulk/shared";
 import {
   addDaysToDateKey,
+  buildSample14DayPreviewState,
   buildWeeklyPlanDays,
   cmToFeetInches,
   computeDailyEnergyLedger,
@@ -1302,6 +1303,21 @@ describe("@cutbulk/phase-engine — Journey Coach & Daily Energy Ledger", () => 
         2050 - (deficitDay.restingBurnKcal + 300)
       );
       expect(deficitDay.netDeltaKcal!).toBeLessThan(-400);
+
+      // 14-Day Sample Preview & Strength Retention Card derived directly from state.hevyWorkouts
+      const previewState = buildSample14DayPreviewState("2027-01-02");
+      const previewProgress = computeJourneyProgressView({
+        state: previewState,
+        referenceDateKey: "2027-01-02",
+        templatesById: TEMPLATES_BY_ID,
+      });
+      expect(previewProgress.isCalibrating).toBe(false);
+      expect(previewProgress.loggedDays7).toBe(7);
+      expect(previewProgress.calorieBalance14d.loggedDays).toBe(14);
+      expect(previewProgress.strengthRetention.hasWorkoutData).toBe(true);
+      expect(previewProgress.strengthRetention.lifts.length).toBeGreaterThanOrEqual(3);
+      expect(previewProgress.strengthRetention.overallRetentionPct).toBeGreaterThanOrEqual(100);
+      expect(["protected", "progressing"]).toContain(previewProgress.strengthRetention.status);
     });
   });
 });

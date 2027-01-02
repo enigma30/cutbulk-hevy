@@ -3,14 +3,30 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "CutBulk — Hevy Routine & Nutrition Tracker",
+  metadataBase: new URL(
+    process.env.NEXT_PUBLIC_APP_ORIGIN || "https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app"
+  ),
+  title: "LeanLift: Cut & Bulk Coach",
   description:
-    "Plan cut and bulk Hevy routines, monitor multi-session strength and muscle retention, and track scale-calibrated calories and macros.",
+    "Connect Hevy workouts and scale weight with fast meal-prep & custom bowl logging, daily calorie deficit/excess charts, and muscle-retaining routines.",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "CutBulk",
+    title: "LeanLift",
+  },
+  openGraph: {
+    title: "LeanLift: Cut & Bulk Coach — Works with Hevy",
+    description:
+      "Track daily calorie deficit vs. Hevy workout burn, log batch meal prep in your actual bowl sizes, and retain compound strength.",
+    type: "website",
+    siteName: "LeanLift",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "LeanLift: Cut & Bulk Coach",
+    description:
+      "Daily calorie deficit vs. Hevy workout burn, custom bowl meal-prep logging, and muscle-safe routines.",
   },
   icons: {
     icon: [
@@ -23,7 +39,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#F5F6F8",
+  themeColor: "#F6F5F2",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",

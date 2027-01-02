@@ -57,11 +57,14 @@ import {
   isRecipePreparedOnDate,
   resolveIngredientGrams,
   searchFoodReferences,
+  solveMacroGapFromPantry,
   validateOrEstimateAtwaterCalories,
+  type MacroSolverSuggestion,
 } from "@cutbulk/nutrition-engine";
 import {
   addDaysToDateKey,
   analyzeHevyWorkoutEnergy,
+  buildSample14DayPreviewState,
   buildWeeklyPlanDays,
   cmToFeetInches,
   computeDailyEnergyLedger,
@@ -138,7 +141,10 @@ import {
   formatKcalWithCommas,
   lookupBarcodeFromApi,
   STARTER_BOWL_PRESETS,
+  StrengthRetentionCard,
+  WorkoutShareCardModal,
   type StarterBowlPreset,
+  type WorkoutShareCardPayload,
 } from "./mobileCameraAndTransfer";
 
 const PRODUCTION_WEB_ORIGIN = "https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app";
@@ -285,6 +291,19 @@ function searchGenericFoodInventoryLocal(query: string, limit = 12): GenericFood
 
 function makeFoodKey(sourceType: MealLogItem["sourceType"], sourceId: string): string {
   return `${sourceType}:${sourceId}`;
+}
+
+function isCoachPinnedNote(content: string): boolean {
+  const trimmed = content.trim();
+  return trimmed.startsWith("[LeanLift]") || trimmed.startsWith("[CutBulk AI]");
+}
+
+function formatCoachPinnedNote(rawNote: string): string {
+  const trimmed = rawNote.trim();
+  if (trimmed.startsWith("[LeanLift]") || trimmed.startsWith("[CutBulk AI]")) {
+    return trimmed.replace(/^\[CutBulk AI\]/, "[LeanLift]");
+  }
+  return `[LeanLift] ${trimmed}`;
 }
 
 function formatSyncTimeHm(iso?: string): string | null {
@@ -689,6 +708,11 @@ function CutBulkMobileScreen() {
   const [appState, setAppState] = useState<CutBulkAppState>(() =>
     createDefaultMobileState(todayKey)
   );
+  const [isSamplePreview, setIsSamplePreview] = useState(false);
+  const isSamplePreviewRef = useRef(false);
+  isSamplePreviewRef.current = isSamplePreview;
+  const prePreviewStateRef = useRef<CutBulkAppState | null>(null);
+  const [shareCardWorkout, setShareCardWorkout] = useState<HevyWorkout | null>(null);
 
   // Two-Way Hevy Deep-Link OAuth + Dev API Key + Remote Catalog/History State
   const [hevyToken, setHevyToken] = useState<string>("");
@@ -1003,6 +1027,11 @@ function CutBulkMobileScreen() {
         clearTimeout(cloudPushTimerRef.current);
         cloudPushTimerRef.current = null;
       }
+      if (isSamplePreviewRef.current) {
+        pendingCloudStateRef.current = null;
+        pendingCloudTokenRef.current = "";
+        return;
+      }
       const stateToPush = stateOverride ?? pendingCloudStateRef.current;
       const activeJwt = tokenOverride || pendingCloudTokenRef.current || hevyTokenRef.current;
       pendingCloudStateRef.current = null;
@@ -1032,6 +1061,7 @@ function CutBulkMobileScreen() {
 
   const scheduleDebouncedCloudPush = useCallback(
     (nextState: CutBulkAppState, activeJwt: string) => {
+      if (isSamplePreviewRef.current) return;
       pendingCloudStateRef.current = nextState;
       pendingCloudTokenRef.current = activeJwt;
       if (cloudPushTimerRef.current) {
@@ -1054,10 +1084,12 @@ function CutBulkMobileScreen() {
         ...rawNext,
         updatedAt: new Date().toISOString(),
       };
-      void Storage.setItemAsync(MOBILE_STATE_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
-      const activeJwt = tokenForCloud ?? hevyTokenRef.current;
-      if (activeJwt) {
-        scheduleDebouncedCloudPush(next, activeJwt);
+      if (!isSamplePreviewRef.current) {
+        void Storage.setItemAsync(MOBILE_STATE_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+        const activeJwt = tokenForCloud ?? hevyTokenRef.current;
+        if (activeJwt) {
+          scheduleDebouncedCloudPush(next, activeJwt);
+        }
       }
       return next;
     });
@@ -1065,6 +1097,7 @@ function CutBulkMobileScreen() {
 
   const pullAndMergeCloudState = useCallback(
     async (token: string) => {
+      if (isSamplePreviewRef.current) return;
       const cleanToken = token.trim();
       if (!cleanToken) return;
       try {
@@ -1089,8 +1122,10 @@ function CutBulkMobileScreen() {
         if (!data?.authenticated || !data.state || typeof data.state !== "object") {
           return;
         }
+        if (isSamplePreviewRef.current) return;
         const remoteNormalized = normalizeHydratedState(data.state, todayKey);
         setAppState((prev) => {
+          if (isSamplePreviewRef.current) return prev;
           const { merged, addedFromRemoteMeals } = mergeCutBulkStates(prev, remoteNormalized);
           void Storage.setItemAsync(MOBILE_STATE_STORAGE_KEY, JSON.stringify(merged)).catch(
             () => {}
@@ -1232,7 +1267,7 @@ function CutBulkMobileScreen() {
 
   const persistOnboardingDraftSnapshot = useCallback(
     (unitOverride?: WeightUnit) => {
-      if (appState.phaseConfig.onboardingCompleted) return;
+      if (isSamplePreviewRef.current || appState.phaseConfig.onboardingCompleted) return;
       const draft: PersistedOnboardingDraft = {
         obStep,
         obPreset,
@@ -1282,12 +1317,18 @@ function CutBulkMobileScreen() {
 
   // Persist Onboarding Draft on field edits while !onboardingCompleted
   useEffect(() => {
-    if (!hydrated || appState.phaseConfig.onboardingCompleted) return;
+    if (!hydrated || isSamplePreview || appState.phaseConfig.onboardingCompleted) return;
     persistOnboardingDraftSnapshot();
-  }, [hydrated, appState.phaseConfig.onboardingCompleted, persistOnboardingDraftSnapshot]);
+  }, [hydrated, isSamplePreview, appState.phaseConfig.onboardingCompleted, persistOnboardingDraftSnapshot]);
 
   const handleSyncWithHevy = useCallback(
     async (opts?: { tokenOverride?: string; devApiKeyOverride?: string; silent?: boolean }) => {
+      if (isSamplePreviewRef.current) {
+        if (!opts?.silent) {
+          flashNotice("Exit 14-day sample preview first to sync your Hevy account");
+        }
+        return;
+      }
       const token = opts?.tokenOverride ?? hevyToken;
       const apiKey = opts?.devApiKeyOverride ?? hevyDevApiKey;
       if (!token && !apiKey) {
@@ -1612,6 +1653,14 @@ function CutBulkMobileScreen() {
       const token = params.hevy_token?.trim();
       if (!token) return;
 
+      if (isSamplePreviewRef.current) {
+        const restored = prePreviewStateRef.current ?? createDefaultMobileState(todayKey);
+        prePreviewStateRef.current = null;
+        isSamplePreviewRef.current = false;
+        setIsSamplePreview(false);
+        setAppState(restored);
+      }
+
       setHevyToken(token);
       hevyTokenRef.current = token;
       persistHevyAuthSnapshot({
@@ -1810,8 +1859,9 @@ function CutBulkMobileScreen() {
         state: appState,
         referenceDateKey: activeDateKey,
         templatesById: mergedTemplatesById,
+        exerciseHistoryById,
       }),
-    [appState, activeDateKey, mergedTemplatesById]
+    [appState, activeDateKey, mergedTemplatesById, exerciseHistoryById]
   );
 
   // Onboarding Live Plan Preview: Est. BMR · Lift Day · Rest Day · Protein
@@ -2016,6 +2066,39 @@ function CutBulkMobileScreen() {
     setEditedWeekdayRows({});
   }
 
+  function handleEnterSample14DayPreview() {
+    if (!isSamplePreviewRef.current) {
+      prePreviewStateRef.current = appState;
+    }
+    if (cloudPushTimerRef.current) {
+      clearTimeout(cloudPushTimerRef.current);
+      cloudPushTimerRef.current = null;
+    }
+    pendingCloudStateRef.current = null;
+    pendingCloudTokenRef.current = "";
+    isSamplePreviewRef.current = true;
+    setIsSamplePreview(true);
+    setReopenOnboarding(false);
+    setMealDraftItems([]);
+    setEditedWeekdayRows({});
+    setAppState(buildSample14DayPreviewState(activeDateKey));
+    setActiveTab("today");
+    flashNotice("Exploring 14-day sample cut — nothing saved to your account");
+  }
+
+  function handleExitSample14DayPreview() {
+    const restored = prePreviewStateRef.current ?? createDefaultMobileState(todayKey);
+    prePreviewStateRef.current = null;
+    isSamplePreviewRef.current = false;
+    setIsSamplePreview(false);
+    setMealDraftItems([]);
+    setEditedWeekdayRows({});
+    setShareCardWorkout(null);
+    setAppState(restored);
+    setObStep(1);
+    setReopenOnboarding(Boolean(restored.phaseConfig.onboardingCompleted));
+  }
+
   function handleCompleteOnboarding() {
     const { curKg, goalKg, weeks, age, height, rate } = onboardingPreview;
     const fi = cmToFeetInches(height);
@@ -2024,7 +2107,17 @@ function CutBulkMobileScreen() {
     const hasCustomObBowl =
       (customNameTrimmed.length > 0 || customMlParsed >= 30) && customMlParsed <= 3500;
 
-    commitState((prev) => {
+    const restoredBeforePreview = isSamplePreviewRef.current
+      ? (prePreviewStateRef.current ?? createDefaultMobileState(todayKey))
+      : null;
+    if (isSamplePreviewRef.current) {
+      prePreviewStateRef.current = null;
+      isSamplePreviewRef.current = false;
+      setIsSamplePreview(false);
+    }
+
+    commitState((rawPrev) => {
+      const prev = restoredBeforePreview ?? rawPrev;
       const nowIso = new Date().toISOString();
       let nextRecipes = prev.recipes;
       let nextBrands = prev.brands;
@@ -2421,6 +2514,71 @@ function CutBulkMobileScreen() {
     () => aggregateMealNutrients(mealDraftItems),
     [mealDraftItems]
   );
+
+  const solverRemainingKcal = useMemo(
+    () => Math.round(ledger.recommendedIntakeKcal - (consumedKcal + mealDraftTotals.calories)),
+    [ledger.recommendedIntakeKcal, consumedKcal, mealDraftTotals.calories]
+  );
+
+  const solverRemainingProteinG = useMemo(
+    () =>
+      round1(
+        ledger.macroTargets.proteinG - (activeDateNutrients.proteinG + mealDraftTotals.proteinG)
+      ),
+    [ledger.macroTargets.proteinG, activeDateNutrients.proteinG, mealDraftTotals.proteinG]
+  );
+
+  const solverRemainingCarbsG = useMemo(
+    () =>
+      round1(
+        Math.max(
+          0,
+          ledger.macroTargets.carbsG - (activeDateNutrients.carbsG + mealDraftTotals.carbsG)
+        )
+      ),
+    [ledger.macroTargets.carbsG, activeDateNutrients.carbsG, mealDraftTotals.carbsG]
+  );
+
+  const closeRemainingMacroSuggestions = useMemo(() => {
+    if (
+      !showLogModal ||
+      logModalTab !== "search" ||
+      foodQuery.trim() !== "" ||
+      activeDateNutrients.calories <= 0 ||
+      solverRemainingProteinG < 10 ||
+      solverRemainingKcal < 80 ||
+      solverRemainingKcal > 1600
+    ) {
+      return [];
+    }
+    return solveMacroGapFromPantry({
+      remainingCalories: solverRemainingKcal,
+      remainingProteinG: solverRemainingProteinG,
+      remainingCarbsG: solverRemainingCarbsG,
+      recipes: appState.recipes,
+      brands: appState.brands,
+      limit: 3,
+    });
+  }, [
+    showLogModal,
+    logModalTab,
+    foodQuery,
+    activeDateNutrients.calories,
+    solverRemainingProteinG,
+    solverRemainingKcal,
+    solverRemainingCarbsG,
+    appState.recipes,
+    appState.brands,
+  ]);
+
+  function handleStageMacroSolverSuggestion(sug: MacroSolverSuggestion) {
+    const stamped = sug.items.map((it, idx) => ({
+      ...it,
+      id: `draft_solver_${Date.now()}_${idx}_${it.sourceId}`,
+    }));
+    setMealDraftItems((prev) => [...prev, ...stamped]);
+    flashNotice(`Staged ${sug.label}`);
+  }
 
   const draftCompanionSuggestions = useMemo(
     () =>
@@ -4195,6 +4353,7 @@ function CutBulkMobileScreen() {
       return activeSavedRoutine.exercises.map((ex) => {
         const workingSets = ex.sets.filter((s) => s.type !== "warmup");
         const refSet = workingSets[0] ?? ex.sets[0];
+        const coachNote = ex.pinned_notes?.find((n) => isCoachPinnedNote(n.content))?.content;
         return {
           templateId: ex.exercise_template_id,
           title:
@@ -4205,6 +4364,7 @@ function CutBulkMobileScreen() {
           repStart: refSet?.rep_range?.start ?? refSet?.reps ?? 8,
           repEnd: refSet?.rep_range?.end ?? refSet?.reps ?? 10,
           restSeconds: ex.rest_seconds ?? 120,
+          ...(coachNote ? { note: coachNote } : {}),
         };
       });
     }
@@ -4274,13 +4434,25 @@ function CutBulkMobileScreen() {
                 ...s,
                 index: sIdx,
               }));
+              const userNotes = (prevEx?.pinned_notes ?? []).filter(
+                (n) => !isCoachPinnedNote(n.content)
+              );
+              const coachNotes = row.note
+                ? [
+                    {
+                      id: `ll_note_${idx}`,
+                      content: formatCoachPinnedNote(row.note),
+                      created_at: new Date().toISOString(),
+                    },
+                  ]
+                : [];
               return {
                 index: idx,
                 title: row.title,
                 exercise_template_id: row.templateId,
                 superset_id: prevEx?.superset_id ?? null,
                 rest_seconds: row.restSeconds || 120,
-                pinned_notes: prevEx?.pinned_notes ?? [],
+                pinned_notes: [...userNotes, ...coachNotes],
                 sets: combinedSets,
               };
             }),
@@ -4351,7 +4523,7 @@ function CutBulkMobileScreen() {
           ? [
               {
                 id: `note_${Date.now()}_${idx}`,
-                content: `[CutBulk AI] ${row.note}`,
+                content: formatCoachPinnedNote(row.note),
                 created_at: new Date().toISOString(),
               },
             ]
@@ -4456,11 +4628,17 @@ function CutBulkMobileScreen() {
                 rep_range: { start: ex.repStart, end: ex.repEnd },
               };
             });
+            const preservedUserNotes = (prevEx?.pinned_notes ?? [])
+              .filter((n) => !isCoachPinnedNote(n.content))
+              .map((n) => ({ content: n.content }));
+            const nextCoachNotes = ex.note
+              ? [{ content: formatCoachPinnedNote(ex.note) }]
+              : [];
             return {
               exercise_template_id: ex.templateId,
               superset_id: prevEx?.superset_id ?? null,
               rest_seconds: ex.restSeconds || 120,
-              pinned_notes: ex.note ? [{ content: `[CutBulk AI] ${ex.note}` }] : [],
+              pinned_notes: [...preservedUserNotes, ...nextCoachNotes],
               sets: [...warmups, ...workingSets],
             };
           }),
@@ -4487,7 +4665,7 @@ function CutBulkMobileScreen() {
         body: JSON.stringify({
           mode:
             replaceRoutineId || allHaveRemoteIds ? "update_in_place" : "create_folder",
-          folderTitle: "[CutBulk AI]",
+          folderTitle: `LeanLift · ${phase === "cut" ? "Cut" : phase === "lean_bulk" ? "Bulk" : "Plan"}`,
           reason:
             phase === "cut"
               ? "cut_conversion"
@@ -4766,7 +4944,7 @@ function CutBulkMobileScreen() {
     try {
       await Share.share({
         message: code,
-        title: "CutBulk Transfer Code",
+        title: "LeanLift Transfer Code",
       });
       flashNotice("Transfer code ready to copy or save");
     } catch {
@@ -4806,6 +4984,10 @@ function CutBulkMobileScreen() {
     }
     pendingCloudStateRef.current = null;
     pendingCloudTokenRef.current = "";
+    prePreviewStateRef.current = null;
+    isSamplePreviewRef.current = false;
+    setIsSamplePreview(false);
+    setShareCardWorkout(null);
     const fresh = createDefaultMobileState(todayKey);
     setAppState(fresh);
     syncDraftFormsFromState(fresh);
@@ -4983,6 +5165,76 @@ function CutBulkMobileScreen() {
     [appState.phaseConfig]
   );
 
+  const activeShareCardPayload = useMemo<WorkoutShareCardPayload | null>(() => {
+    if (!shareCardWorkout) return null;
+    let workingSets = 0;
+    let tonnageKg = 0;
+    for (const ex of shareCardWorkout.exercises) {
+      for (const st of ex.sets) {
+        if (st.type === "warmup") continue;
+        workingSets += 1;
+        const wKg = st.weight_kg ?? 0;
+        const reps = st.reps ?? 0;
+        if (wKg > 0 && reps > 0) {
+          tonnageKg += wKg * reps;
+        }
+      }
+    }
+    const tonnageDisp =
+      unit === "lbs" ? Math.round(kgToLbs(tonnageKg)) : Math.round(tonnageKg);
+    const tonnageText = `${formatKcalWithCommas(tonnageDisp)} ${unit.toUpperCase()}`;
+    const phaseName =
+      phase === "cut" ? "CUT PHASE" : phase === "lean_bulk" ? "LEAN BULK" : "MAINTAIN";
+    const wkNum = Math.max(1, Math.round(progressView.weeksElapsed || 1));
+    const liftBurnKcal = Math.round(
+      analyzeHevyWorkoutEnergy({
+        workout: shareCardWorkout,
+        bodyWeightKg: ledger.currentWeightKg || 78,
+        templatesById: mergedTemplatesById,
+      }).estimatedNetLiftBurnKcal
+    );
+    const effBurn =
+      appState.hevyWorkoutBurnOverrides?.[shareCardWorkout.id] ?? liftBurnKcal;
+    const extraCarbsG = Math.max(0, Math.round((effBurn * 0.75) / 4));
+    const liftDayCarbBumpText =
+      effBurn > 0
+        ? `+${formatKcalWithCommas(effBurn)} KCAL (+${extraCarbsG}G CARBS)`
+        : "RESTING BASE TARGET";
+    const netTargetText = `${formatKcalWithCommas(ledger.recommendedIntakeKcal)} KCAL · ${Math.round(ledger.macroTargets.proteinG)}G PROTEIN`;
+    const shieldStatusText =
+      progressView.strengthRetention.status === "watch"
+        ? "STRENGTH WATCH: TRIM 1 SET"
+        : progressView.strengthRetention.status === "progressing"
+          ? "STRENGTH GAINING: ON TRACK"
+          : "MUSCLE RETENTION: PROTECTED";
+
+    return {
+      workoutId: shareCardWorkout.id,
+      workoutTitle: shareCardWorkout.title,
+      phaseLabel: `${phaseName} · WK ${wkNum}`,
+      tonnageText,
+      setsCount: workingSets,
+      liftDayCarbBumpText,
+      netTargetText,
+      strengthRetentionPct: progressView.strengthRetention.overallRetentionPct,
+      shieldStatusText,
+      ...(hevyDevApiKey ? { devApiKey: hevyDevApiKey } : {}),
+    };
+  }, [
+    shareCardWorkout,
+    unit,
+    phase,
+    progressView.weeksElapsed,
+    progressView.strengthRetention.overallRetentionPct,
+    progressView.strengthRetention.status,
+    ledger.currentWeightKg,
+    ledger.recommendedIntakeKcal,
+    ledger.macroTargets.proteinG,
+    mergedTemplatesById,
+    appState.hevyWorkoutBurnOverrides,
+    hevyDevApiKey,
+  ]);
+
   const topSafePadding = Math.max(insets.top, StatusBar.currentHeight ?? 28) + 10;
   const bottomSafePadding = Math.max(insets.bottom, 12);
 
@@ -5038,11 +5290,11 @@ function CutBulkMobileScreen() {
               }}
             >
               <Text style={{ color: palette.inkText, fontSize: 11, fontWeight: "800" }}>
-                CB
+                LL
               </Text>
             </View>
             <Text style={{ color: palette.text, fontSize: 17, fontWeight: "700" }}>
-              CutBulk
+              LeanLift
             </Text>
           </View>
 
@@ -5555,6 +5807,23 @@ function CutBulkMobileScreen() {
               >
                 <Text style={{ color: palette.inkText, fontSize: 15, fontWeight: "700" }}>
                   Next: Training →
+                </Text>
+              </Pressable>
+
+              <Pressable
+                testID="ob-preview-sample-cut"
+                onPress={handleEnterSample14DayPreview}
+                style={{
+                  backgroundColor: palette.card,
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                  paddingVertical: 12,
+                  borderRadius: 10,
+                  alignItems: "center",
+                }}
+              >
+                <Text style={{ color: palette.text, fontSize: 13.5, fontWeight: "700" }}>
+                  Preview 14-Day Sample Cut
                 </Text>
               </Pressable>
             </>
@@ -6153,10 +6422,10 @@ function CutBulkMobileScreen() {
               justifyContent: "center",
             }}
           >
-            <Text style={{ color: palette.inkText, fontSize: 11, fontWeight: "800" }}>CB</Text>
+            <Text style={{ color: palette.inkText, fontSize: 11, fontWeight: "800" }}>LL</Text>
           </View>
           <Text style={{ color: palette.text, fontSize: 17, fontWeight: "700" }}>
-            CutBulk
+            LeanLift
           </Text>
 
           <Pressable
@@ -6235,6 +6504,48 @@ function CutBulkMobileScreen() {
           </Pressable>
         </View>
       </View>
+
+      {isSamplePreview && (
+        <Pressable
+          testID="banner-exit-sample-preview"
+          onPress={handleExitSample14DayPreview}
+          style={{
+            backgroundColor: palette.motivateBg,
+            borderBottomWidth: 1,
+            borderBottomColor: palette.motivateBorder,
+            paddingHorizontal: 16,
+            paddingVertical: 9,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+          }}
+        >
+          <Text
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              color: palette.motivateAccent,
+              fontSize: 12.5,
+              fontWeight: "700",
+            }}
+          >
+            14-Day Sample Preview · Start My Plan →
+          </Text>
+          <View
+            style={{
+              backgroundColor: palette.ink,
+              paddingHorizontal: 10,
+              paddingVertical: 4,
+              borderRadius: 6,
+            }}
+          >
+            <Text style={{ color: palette.inkText, fontSize: 11, fontWeight: "700" }}>
+              Start
+            </Text>
+          </View>
+        </Pressable>
+      )}
 
       <ScrollView
         keyboardShouldPersistTaps="handled"
@@ -7642,40 +7953,75 @@ function CutBulkMobileScreen() {
                       gap: 6,
                     }}
                   >
-                    <Pressable
-                      onPress={() => {
-                        if (isEditingWk) {
-                          setEditingBurnTarget(null);
-                        } else {
-                          setEditingBurnKcalDraft(String(burnInfo.effectiveKcal));
-                          setEditingBurnTarget({ kind: "hevy", id: wk.id });
-                        }
-                      }}
+                    <View
                       style={{
                         flexDirection: "row",
                         alignItems: "center",
                         justifyContent: "space-between",
+                        gap: 8,
                       }}
                     >
-                      <View style={{ flex: 1, gap: 1 }}>
+                      <Pressable
+                        onPress={() => {
+                          if (isEditingWk) {
+                            setEditingBurnTarget(null);
+                          } else {
+                            setEditingBurnKcalDraft(String(burnInfo.effectiveKcal));
+                            setEditingBurnTarget({ kind: "hevy", id: wk.id });
+                          }
+                        }}
+                        style={{ flex: 1, gap: 1 }}
+                      >
                         <Text style={{ color: palette.text, fontSize: 13.5, fontWeight: "600" }}>
                           {wk.title}
                         </Text>
                         <Text style={{ color: palette.hevyLink, fontSize: 11.5, fontWeight: "600" }}>
                           Hevy · {wk.exercises.length} movements · {workingSets} sets · tap to edit burn
                         </Text>
+                      </Pressable>
+
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+                        <Pressable
+                          onPress={() => {
+                            if (isEditingWk) {
+                              setEditingBurnTarget(null);
+                            } else {
+                              setEditingBurnKcalDraft(String(burnInfo.effectiveKcal));
+                              setEditingBurnTarget({ kind: "hevy", id: wk.id });
+                            }
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: palette.text,
+                              fontSize: 13,
+                              fontWeight: "600",
+                              fontVariant: ["tabular-nums"],
+                            }}
+                          >
+                            +{burnInfo.effectiveKcal} kcal
+                          </Text>
+                        </Pressable>
+
+                        <Pressable
+                          testID={`btn-share-workout-${wk.id}`}
+                          hitSlop={4}
+                          onPress={() => setShareCardWorkout(wk)}
+                          style={{
+                            paddingHorizontal: 9,
+                            paddingVertical: 5,
+                            borderRadius: 7,
+                            borderWidth: 1,
+                            borderColor: palette.border,
+                            backgroundColor: palette.subtle,
+                          }}
+                        >
+                          <Text style={{ color: palette.text, fontSize: 11, fontWeight: "700" }}>
+                            Share Card
+                          </Text>
+                        </Pressable>
                       </View>
-                      <Text
-                        style={{
-                          color: palette.text,
-                          fontSize: 13,
-                          fontWeight: "600",
-                          fontVariant: ["tabular-nums"],
-                        }}
-                      >
-                        +{burnInfo.effectiveKcal} kcal
-                      </Text>
-                    </Pressable>
+                    </View>
 
                     {isEditingWk && (
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -9195,6 +9541,18 @@ function CutBulkMobileScreen() {
               )}
             </View>
 
+            <StrengthRetentionCard
+              view={progressView.strengthRetention}
+              unit={unit}
+              hevyConnected={isHevyConnected}
+              onConnectHevy={() => {
+                syncDraftFormsFromState(appState);
+                setSettingsTab("hevy");
+                setShowSettingsModal(true);
+              }}
+              palette={palette}
+            />
+
             <DailyCalorieBalanceCard
               balance7d={progressView.calorieBalance7d}
               balance14d={progressView.calorieBalance14d}
@@ -9750,6 +10108,86 @@ function CutBulkMobileScreen() {
                     </Text>
                   )}
                 </View>
+
+                {foodQuery.trim() === "" && closeRemainingMacroSuggestions.length > 0 && (
+                  <View
+                    style={{
+                      backgroundColor: palette.tile,
+                      borderRadius: 9,
+                      borderWidth: 1,
+                      borderColor: palette.border,
+                      padding: 10,
+                      gap: 7,
+                    }}
+                  >
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 8,
+                      }}
+                    >
+                      <Text style={{ color: palette.text, fontSize: 12, fontWeight: "700" }}>
+                        Close Remaining Macros
+                      </Text>
+                      <Text
+                        style={{
+                          color: palette.sub,
+                          fontSize: 11,
+                          fontWeight: "600",
+                          fontVariant: ["tabular-nums"],
+                        }}
+                      >
+                        {solverRemainingKcal} kcal · {Math.round(solverRemainingProteinG)}g P left
+                      </Text>
+                    </View>
+
+                    <View style={{ gap: 6 }}>
+                      {closeRemainingMacroSuggestions.map((sug) => (
+                        <Pressable
+                          key={sug.id}
+                          onPress={() => handleStageMacroSolverSuggestion(sug)}
+                          style={{
+                            backgroundColor: palette.card,
+                            borderWidth: 1,
+                            borderColor: palette.border,
+                            borderRadius: 8,
+                            paddingHorizontal: 10,
+                            paddingVertical: 8,
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 8,
+                          }}
+                        >
+                          <View style={{ flex: 1, gap: 2 }}>
+                            <Text
+                              numberOfLines={1}
+                              style={{ color: palette.text, fontSize: 12.5, fontWeight: "600" }}
+                            >
+                              + {sug.label}
+                            </Text>
+                            <Text
+                              style={{
+                                color: palette.muted,
+                                fontSize: 11,
+                                fontVariant: ["tabular-nums"],
+                              }}
+                            >
+                              {Math.round(sug.totalNutrients.calories)} kcal ·{" "}
+                              {Math.round(sug.totalNutrients.proteinG)}g P ·{" "}
+                              {Math.round(sug.totalNutrients.carbsG)}g C
+                            </Text>
+                          </View>
+                          <Text style={{ color: palette.ink, fontSize: 11.5, fontWeight: "700" }}>
+                            Stage
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </View>
+                )}
 
                 {/* a) Matching Prepared Meals (2-Line Rows) */}
                 {matchingPreparedMeals.map((rec) => {
@@ -11553,7 +11991,7 @@ function CutBulkMobileScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* Quick Guide Modal ("How CutBulk Works" — 4 Compact Setup Cards) */}
+      {/* Quick Guide Modal ("How LeanLift Works" — 4 Compact Setup Cards) */}
       <Modal
         visible={showQuickGuideModal}
         transparent
@@ -11588,7 +12026,7 @@ function CutBulkMobileScreen() {
               }}
             >
               <Text style={{ color: palette.text, fontSize: 16, fontWeight: "700" }}>
-                How CutBulk Works
+                How LeanLift Works
               </Text>
               <Pressable
                 hitSlop={6}
@@ -13031,7 +13469,7 @@ function CutBulkMobileScreen() {
                 </>
               ) : (
                 <>
-                  {/* Tab 4 — Data: Portable CB1 Transfer Code, Cloud Merge, Privacy/Terms & 2-Tap Reset */}
+                  {/* Tab 4 — Data: Portable LL1/CB1 Transfer Code, Cloud Merge, Privacy/Terms & 2-Tap Reset */}
                   <View
                     style={{
                       backgroundColor: palette.card,
@@ -13046,7 +13484,7 @@ function CutBulkMobileScreen() {
                       Transfer Code Backup
                     </Text>
                     <Text style={{ color: palette.sub, fontSize: 12, lineHeight: 17 }}>
-                      Export a portable CB1 backup string to move or merge meals, prepared recipes, pantry foods, and weigh-ins across devices without an account.
+                      Export a portable transfer code to move or merge meals, prepared recipes, pantry foods, and weigh-ins across devices without an account.
                     </Text>
 
                     <Pressable
@@ -13102,7 +13540,7 @@ function CutBulkMobileScreen() {
                       <TextInput
                         value={importTransferCodeInput}
                         onChangeText={setImportTransferCodeInput}
-                        placeholder="Paste CB1:... transfer code"
+                        placeholder="Paste LL1:... or CB1:... transfer code"
                         placeholderTextColor={palette.muted}
                         autoCapitalize="none"
                         autoCorrect={false}
@@ -13278,6 +13716,27 @@ function CutBulkMobileScreen() {
           setSettingsTab("goal");
           setShowSettingsModal(true);
         }}
+      />
+
+      {/* Post-Workout 800×800 Share Card Modal (Today -> Activity) */}
+      <WorkoutShareCardModal
+        visible={Boolean(shareCardWorkout && activeShareCardPayload)}
+        onClose={() => setShareCardWorkout(null)}
+        productionOrigin={PRODUCTION_WEB_ORIGIN}
+        hevyToken={hevyToken || undefined}
+        canAttachToHevy={
+          isHevyConnected &&
+          !isSamplePreview &&
+          Boolean(
+            shareCardWorkout &&
+              !shareCardWorkout.id.startsWith("wk_prev_") &&
+              (shareCardWorkout.media?.length ?? 0) < 3
+          )
+        }
+        payload={activeShareCardPayload}
+        palette={palette}
+        bottomSafePadding={bottomSafePadding}
+        onNotice={(msg) => flashNotice(msg)}
       />
 
       {/* Single Sticky Primary "+ Log" Button above Bottom Dock on Today */}

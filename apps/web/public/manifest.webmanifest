@@ -1,7 +1,7 @@
 {
-  "name": "CutBulk",
-  "short_name": "CutBulk",
-  "description": "Goal-calibrated routines, meal & burn tracking for Hevy.",
+  "name": "LeanLift: Cut & Bulk Coach",
+  "short_name": "LeanLift",
+  "description": "Daily calorie deficit vs. Hevy workout burn, meal-prep & custom bowl logging, and muscle-retaining routines.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -35,8 +35,12 @@
       "url": "/?tab=today"
     },
     {
-      "name": "Routine",
-      "url": "/?tab=routine"
+      "name": "Plan",
+      "url": "/?tab=plan"
+    },
+    {
+      "name": "Progress",
+      "url": "/?tab=progress"
     }
   ]
 }

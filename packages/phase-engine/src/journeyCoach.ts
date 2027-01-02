@@ -4,6 +4,7 @@ import {
   kgToLbs,
   round1,
   round2,
+  ZERO_NUTRIENTS,
   type ActivityIntensity,
   type CompoundLiftDiagnostic,
   type CutBulkAppState,
@@ -14,13 +15,22 @@ import {
   type HevyExerciseTemplate,
   type HevyMuscleGroup,
   type HevyRoutine,
+  type HevyWorkout,
   type LifterProfile,
+  type MealLog,
   type NutrientProfile,
   type PhaseConfig,
   type ScaleEntry,
   type WeekdayKey,
   type WeightUnit,
 } from "@cutbulk/shared";
+import {
+  buildCalibratedRecipe,
+  calculateRecipeServing,
+  createCleanAppState,
+  findFoodReferenceById,
+  getPantryPackBundle,
+} from "@cutbulk/nutrition-engine";
 import { computeAdaptiveTdee, resolveEffectiveLeanMassKg } from "./adaptiveTdee";
 import {
   addDaysToDateKey,
@@ -751,25 +761,74 @@ export function computeDailyEnergyLedger(params: {
   };
 }
 
+export function deriveExerciseHistoryFromWorkouts(
+  hevyWorkouts: readonly HevyWorkout[],
+  existingHistoryById?: Record<string, HevyExerciseHistoryEntry[]>
+): Record<string, HevyExerciseHistoryEntry[]> {
+  const merged: Record<string, HevyExerciseHistoryEntry[]> = {};
+  const seenKeys = new Set<string>();
+
+  if (existingHistoryById) {
+    for (const [tplId, list] of Object.entries(existingHistoryById)) {
+      if (!Array.isArray(list) || list.length === 0) continue;
+      merged[tplId] = [...list];
+      list.forEach((e, idx) => {
+        seenKeys.add(`${tplId}::${e.workout_id}::${idx}::${e.weight_kg ?? 0}::${e.reps ?? 0}`);
+      });
+    }
+  }
+
+  for (const wk of hevyWorkouts) {
+    for (const ex of wk.exercises) {
+      const tplId = ex.exercise_template_id;
+      if (!tplId) continue;
+      if (!merged[tplId]) merged[tplId] = [];
+      ex.sets.forEach((s, idx) => {
+        const key = `${tplId}::${wk.id}::${idx}::${s.weight_kg ?? 0}::${s.reps ?? 0}`;
+        if (seenKeys.has(key)) return;
+        seenKeys.add(key);
+        merged[tplId]!.push({
+          workout_id: wk.id,
+          workout_title: ex.title ?? wk.title,
+          workout_start_time: wk.start_time,
+          workout_end_time: wk.end_time,
+          exercise_template_id: tplId,
+          weight_kg: s.weight_kg ?? null,
+          reps: s.reps ?? null,
+          distance_meters: s.distance_meters ?? null,
+          duration_seconds: s.duration_seconds ?? null,
+          rpe: s.rpe ?? null,
+          custom_metric: s.custom_metric ?? null,
+          set_type: s.type ?? "normal",
+        });
+      });
+    }
+  }
+
+  return merged;
+}
+
 function collectCompoundDiagnostics(
   exerciseHistoryById: Record<string, HevyExerciseHistoryEntry[]> | undefined,
-  templatesById: Record<string, HevyExerciseTemplate>
+  templatesById: Record<string, HevyExerciseTemplate>,
+  hevyWorkouts: readonly HevyWorkout[] = []
 ): CompoundLiftDiagnostic[] {
-  if (!exerciseHistoryById) return [];
+  const combined = deriveExerciseHistoryFromWorkouts(hevyWorkouts, exerciseHistoryById);
   const diagnostics: CompoundLiftDiagnostic[] = [];
-  for (const [templateId, entries] of Object.entries(exerciseHistoryById)) {
+  for (const [templateId, entries] of Object.entries(combined)) {
     if (!entries || entries.length === 0) continue;
     const template = templatesById[templateId];
     const title = template?.title ?? entries[0]?.workout_title ?? templateId;
     const primary = inferExercisePrimaryMuscle(templateId, title, templatesById);
     if (!isCompoundMovement(primary, title, template)) continue;
-    diagnostics.push(
-      analyzeCompoundExerciseHistory({
-        exerciseTemplateId: templateId,
-        exerciseTitle: title,
-        entries,
-      })
-    );
+    const diag = analyzeCompoundExerciseHistory({
+      exerciseTemplateId: templateId,
+      exerciseTitle: title,
+      entries,
+    });
+    if (diag.exposuresAnalyzed > 0 && diag.latestE1rmKg > 0) {
+      diagnostics.push(diag);
+    }
   }
   return diagnostics;
 }
@@ -921,7 +980,8 @@ export function evaluateJourneyCoachInsight(params: {
   // Strength diagnostics check
   const compoundDiagnostics = collectCompoundDiagnostics(
     params.exerciseHistoryById,
-    templatesById
+    templatesById,
+    state.hevyWorkouts
   );
   const dippingCompounds = compoundDiagnostics.filter(
     (d) =>
@@ -1497,7 +1557,8 @@ export function recommendJourneyRoutine(params: {
   // 1. Evaluate compound lift strength retention & daily fuel status
   const compoundDiagnostics = collectCompoundDiagnostics(
     params.exerciseHistoryById,
-    templatesById
+    templatesById,
+    state.hevyWorkouts
   );
   const dippingIds = new Set(
     compoundDiagnostics
@@ -1915,6 +1976,26 @@ export interface DailyCalorieBalanceSummary {
   points: DailyCalorieBalancePoint[];
 }
 
+export interface ProgressStrengthRetentionLift {
+  templateId: string;
+  title: string;
+  baselineE1rmKg: number;
+  latestE1rmKg: number;
+  e1rmDeltaPct: number;
+  exposuresAnalyzed: number;
+  fatigueDropOffPct: number;
+  status: "retaining" | "progressing" | "dipping" | "baseline";
+}
+
+export interface ProgressStrengthRetentionView {
+  hasWorkoutData: boolean;
+  overallRetentionPct: number;
+  status: "protected" | "progressing" | "watch" | "no_workouts";
+  badgeLabel: string;
+  summary: string;
+  lifts: ProgressStrengthRetentionLift[];
+}
+
 export interface JourneyProgressView {
   startWeightKg: number;
   currentTrendWeightKg: number;
@@ -1936,6 +2017,7 @@ export interface JourneyProgressView {
   loggedDays7: number;
   calorieBalance7d: DailyCalorieBalanceSummary;
   calorieBalance14d: DailyCalorieBalanceSummary;
+  strengthRetention: ProgressStrengthRetentionView;
   planAdjustment: PlanAdjustmentExplanation;
 }
 
@@ -2054,10 +2136,113 @@ export function computeDailyCalorieBalanceSeries(params: {
  * 2) 7-day compliance strip (on_target / over / partial / unlogged + weekly averages),
  * 3) Explicit "Target changed X -> Y because..." explanation with 1-tap Extend Timeline vs Keep Date.
  */
+export function computeProgressStrengthRetention(params: {
+  state: CutBulkAppState;
+  templatesById: Record<string, HevyExerciseTemplate>;
+  exerciseHistoryById?: Record<string, HevyExerciseHistoryEntry[]>;
+}): ProgressStrengthRetentionView {
+  const diags = collectCompoundDiagnostics(
+    params.exerciseHistoryById,
+    params.templatesById,
+    params.state.hevyWorkouts
+  );
+
+  if (diags.length === 0) {
+    return {
+      hasWorkoutData: false,
+      overallRetentionPct: 100,
+      status: "no_workouts",
+      badgeLabel: "Sync Hevy",
+      summary: "Connect Hevy and log compound lifts to track e1RM & muscle retention.",
+      lifts: [],
+    };
+  }
+
+  const sorted = [...diags].sort((a, b) => {
+    if (b.exposuresAnalyzed !== a.exposuresAnalyzed) {
+      return b.exposuresAnalyzed - a.exposuresAnalyzed;
+    }
+    return b.latestE1rmKg - a.latestE1rmKg;
+  });
+
+  const topLifts: ProgressStrengthRetentionLift[] = sorted.slice(0, 4).map((d) => ({
+    templateId: d.exerciseTemplateId,
+    title: d.exerciseTitle,
+    baselineE1rmKg: d.baselineE1rmKg,
+    latestE1rmKg: d.latestE1rmKg,
+    e1rmDeltaPct: normalizeZero(d.e1rmDeltaPct),
+    exposuresAnalyzed: d.exposuresAnalyzed,
+    fatigueDropOffPct: Math.round(d.latestFatigueDropOffRatio * 100),
+    status:
+      d.exposuresAnalyzed < 2
+        ? "baseline"
+        : d.status === "insufficient_data"
+          ? "baseline"
+          : d.status,
+  }));
+
+  const multiSessionLifts = topLifts.filter((l) => l.exposuresAnalyzed >= 2);
+  const rawRetention =
+    multiSessionLifts.length > 0
+      ? multiSessionLifts.reduce((sum, l) => sum + (100 + l.e1rmDeltaPct), 0) /
+        multiSessionLifts.length
+      : 100;
+  const overallRetentionPct = round1(clamp(rawRetention, 70, 125));
+  const dippingLift = multiSessionLifts.find((l) => l.status === "dipping");
+
+  if (multiSessionLifts.length === 0) {
+    return {
+      hasWorkoutData: true,
+      overallRetentionPct: 100,
+      status: "protected",
+      badgeLabel: "Baseline Logged",
+      summary: "Baseline compound e1RMs recorded — log 1 more session per lift to score trend.",
+      lifts: topLifts,
+    };
+  }
+
+  if (dippingLift || overallRetentionPct < 97.5) {
+    const dipName = dippingLift ? dippingLift.title.split("(")[0].trim() : "Compound strength";
+    const dipPct = dippingLift ? Math.abs(dippingLift.e1rmDeltaPct).toFixed(1) : (100 - overallRetentionPct).toFixed(1);
+    return {
+      hasWorkoutData: true,
+      overallRetentionPct,
+      status: "watch",
+      badgeLabel: `${Math.round(overallRetentionPct)}% · Protect Strength`,
+      summary:
+        params.state.phaseConfig.phaseType === "cut"
+          ? `${dipName} dipped −${dipPct}% — Plan trimmed 1 fatigue set to protect top-set muscle.`
+          : `${dipName} dipped −${dipPct}% — prioritize sleep and recovery carbs around lift days.`,
+      lifts: topLifts,
+    };
+  }
+
+  if (overallRetentionPct >= 101.2) {
+    return {
+      hasWorkoutData: true,
+      overallRetentionPct,
+      status: "progressing",
+      badgeLabel: `${Math.round(overallRetentionPct)}% · Gaining Strength`,
+      summary: "Compound e1RMs are trending up across sessions — muscle stimulus on track.",
+      lifts: topLifts,
+    };
+  }
+
+  return {
+    hasWorkoutData: true,
+    overallRetentionPct,
+    status: "protected",
+    badgeLabel: `${Math.round(overallRetentionPct)}% · Muscle Protected`,
+    summary: "Compound strength is holding steady across sessions — lean mass protected.",
+    lifts: topLifts,
+  };
+}
+
 export function computeJourneyProgressView(params: {
   state: CutBulkAppState;
   referenceDateKey: string;
   templatesById: Record<string, HevyExerciseTemplate>;
+  exerciseHistoryById?: Record<string, HevyExerciseHistoryEntry[]>;
 }): JourneyProgressView {
   const { state, referenceDateKey, templatesById } = params;
   const unit: WeightUnit = state.profile.weightUnit ?? "kg";
@@ -2300,6 +2485,11 @@ export function computeJourneyProgressView(params: {
     days: 14,
     templatesById,
   });
+  const strengthRetention = computeProgressStrengthRetention({
+    state,
+    templatesById,
+    exerciseHistoryById: params.exerciseHistoryById,
+  });
 
   return {
     startWeightKg,
@@ -2322,6 +2512,7 @@ export function computeJourneyProgressView(params: {
     loggedDays7,
     calorieBalance7d,
     calorieBalance14d,
+    strengthRetention,
     planAdjustment: {
       visible,
       baselineTargetKcal,
@@ -2331,6 +2522,415 @@ export function computeJourneyProgressView(params: {
       summary,
       suggestedExtendWeeks,
     },
+  };
+}
+
+/**
+ * Builds an isolated, non-persisted 14-day global-lifter Cut preview anchored on `referenceDateKey`
+ * so first-time visitors can explore populated Deficit/Excess charts, EWMA Weight Trend,
+ * 3-Lift Strength Retention, Custom 450ml Bowl portioning, Close Remaining Macros, and Share Cards
+ * in 1 tap before tapping "Start My Plan".
+ */
+export function buildSample14DayPreviewState(referenceDateKey: string): CutBulkAppState {
+  const startDateKey = addDaysToDateKey(referenceDateKey, -13);
+  const base = createCleanAppState({
+    packIds: ["global_lifter"],
+    todayDateKey: referenceDateKey,
+  });
+  const pack = getPantryPackBundle("global_lifter", base.profile.kitchenId);
+
+  const previewBowl = {
+    id: "ut_user_bowl_450",
+    householdId: base.profile.kitchenId,
+    name: "Medium Bowl",
+    utensilType: "bowl" as const,
+    volumeMl: 450,
+    defaultFillPct: 0.85,
+    calibrationMode: "water_measured" as const,
+    visualSummary: "450ml (1.88 cups)",
+    createdAt: `${startDateKey}T08:00:00.000Z`,
+  };
+
+  const chickenRef = findFoodReferenceById("usda_chicken_breast_raw");
+  const riceRef = findFoodReferenceById("usda_jasmine_rice_cooked");
+  const oilRef = findFoodReferenceById("usda_olive_oil");
+
+  const prepRecipe =
+    chickenRef && riceRef && oilRef
+      ? buildCalibratedRecipe({
+          id: "rec_user_preview_prep",
+          householdId: base.profile.kitchenId,
+          name: "Air-Fried Chicken & Jasmine Rice Prep",
+          category: "bowl",
+          cookingMethod: "air_fry",
+          yieldType: "volume_ml",
+          yieldAmount: 450 * 3,
+          yieldUtensilCount: 3,
+          defaultUtensilId: previewBowl.id,
+          cookedToday: true,
+          ingredients: [
+            {
+              id: "ip_1",
+              foodRefId: chickenRef.id,
+              name: chickenRef.name,
+              quantity: 600,
+              unit: "g",
+              grams: 600,
+              nutrientsPer100g: chickenRef.nutrientsPer100g,
+            },
+            {
+              id: "ip_2",
+              foodRefId: riceRef.id,
+              name: riceRef.name,
+              quantity: 450,
+              unit: "g",
+              grams: 450,
+              nutrientsPer100g: riceRef.nutrientsPer100g,
+            },
+            {
+              id: "ip_3",
+              foodRefId: oilRef.id,
+              name: oilRef.name,
+              quantity: 1,
+              unit: "tbsp",
+              grams: 13.5,
+              nutrientsPer100g: oilRef.nutrientsPer100g,
+            },
+          ],
+          updatedAt: `${referenceDateKey}T08:30:00.000Z`,
+        })
+      : pack.recipes[0]!;
+
+  const syncedPrep = {
+    ...prepRecipe,
+    cookedToday: true,
+    cookedTodayDate: referenceDateKey,
+  };
+
+  const scaleOffsets: ReadonlyArray<[number, number]> = [
+    [-13, 80.0],
+    [-11, 79.8],
+    [-9, 79.9],
+    [-7, 79.5],
+    [-5, 79.4],
+    [-3, 79.3],
+    [-1, 79.2],
+    [0, 79.1],
+  ];
+  const scaleEntries: ScaleEntry[] = scaleOffsets.map(([off, w]) => ({
+    dateKey: addDaysToDateKey(referenceDateKey, off),
+    weightKg: w,
+    source: "hevy",
+    syncedToHevy: true,
+  }));
+
+  const makeUpperWorkout = (id: string, dk: string, benchKg: number, rowKg: number): HevyWorkout => ({
+    id,
+    title: "Upper A · Bench & Barbell Row",
+    routine_id: "rt_preview_upper_a",
+    start_time: `${dk}T17:10:00.000Z`,
+    end_time: `${dk}T18:05:00.000Z`,
+    media: [],
+    exercises: [
+      {
+        title: "Bench Press (Barbell)",
+        exercise_template_id: "79D0BB3A",
+        sets: [
+          { type: "warmup", weight_kg: 50, reps: 8 },
+          { type: "normal", weight_kg: benchKg, reps: 8, rpe: 8 },
+          { type: "normal", weight_kg: benchKg, reps: 8, rpe: 8.5 },
+          { type: "normal", weight_kg: benchKg, reps: 7, rpe: 9 },
+        ],
+      },
+      {
+        title: "Bent Over Row (Barbell)",
+        exercise_template_id: "55E6546F",
+        sets: [
+          { type: "normal", weight_kg: rowKg, reps: 8, rpe: 8 },
+          { type: "normal", weight_kg: rowKg, reps: 8, rpe: 8.5 },
+          { type: "normal", weight_kg: rowKg, reps: 8, rpe: 9 },
+        ],
+      },
+      {
+        title: "Overhead Press (Dumbbell)",
+        exercise_template_id: "878CD1D0",
+        sets: [
+          { type: "normal", weight_kg: 26, reps: 10 },
+          { type: "normal", weight_kg: 26, reps: 9 },
+        ],
+      },
+    ],
+  });
+
+  const makeLowerWorkout = (id: string, dk: string, squatKg: number, rdlKg: number): HevyWorkout => ({
+    id,
+    title: "Lower A · Squat & RDL",
+    routine_id: "rt_preview_lower_a",
+    start_time: `${dk}T17:15:00.000Z`,
+    end_time: `${dk}T18:15:00.000Z`,
+    media: [],
+    exercises: [
+      {
+        title: "Squat (Barbell)",
+        exercise_template_id: "D04AC939",
+        sets: [
+          { type: "warmup", weight_kg: 60, reps: 6 },
+          { type: "normal", weight_kg: squatKg, reps: 7, rpe: 8 },
+          { type: "normal", weight_kg: squatKg, reps: 7, rpe: 8.5 },
+          { type: "normal", weight_kg: squatKg, reps: 6, rpe: 9 },
+        ],
+      },
+      {
+        title: "Romanian Deadlift (Barbell)",
+        exercise_template_id: "2B4B7310",
+        sets: [
+          { type: "normal", weight_kg: rdlKg, reps: 8, rpe: 8 },
+          { type: "normal", weight_kg: rdlKg, reps: 8, rpe: 8.5 },
+          { type: "normal", weight_kg: rdlKg, reps: 8, rpe: 9 },
+        ],
+      },
+    ],
+  });
+
+  const hevyWorkouts: HevyWorkout[] = [
+    makeUpperWorkout("wk_prev_1", addDaysToDateKey(referenceDateKey, -12), 85, 77.5),
+    makeLowerWorkout("wk_prev_2", addDaysToDateKey(referenceDateKey, -10), 110, 97.5),
+    makeUpperWorkout("wk_prev_3", addDaysToDateKey(referenceDateKey, -7), 85, 77.5),
+    makeLowerWorkout("wk_prev_4", addDaysToDateKey(referenceDateKey, -5), 112.5, 100),
+    makeLowerWorkout("wk_prev_5", addDaysToDateKey(referenceDateKey, -2), 112.5, 100),
+    makeUpperWorkout("wk_prev_today", referenceDateKey, 87.5, 80),
+  ].sort((a, b) => b.start_time.localeCompare(a.start_time));
+
+  const workoutDates = new Set(hevyWorkouts.map((w) => w.start_time.slice(0, 10)));
+  const prepSnap = calculateRecipeServing({
+    recipe: syncedPrep,
+    quantity: 1,
+    unit: "utensil",
+    utensil: previewBowl,
+    fillRatio: 1,
+  });
+
+  const mealLogs: MealLog[] = [];
+  for (let off = -13; off <= -1; off += 1) {
+    const dk = addDaysToDateKey(referenceDateKey, off);
+    const isLift = workoutDates.has(dk);
+    // Realistic daily intake: mostly -390..-510 kcal deficit, plus 1 higher social dinner day (+160 excess) on off=-4
+    const dayKcal = off === -4 ? 2480 : isLift ? 2140 : 1890;
+    const dayP = isLift ? 172 : 165;
+    const dayC = Math.round((dayKcal - dayP * 4 - 60 * 9) / 4);
+    mealLogs.push({
+      id: `m_prev_${Math.abs(off)}`,
+      userId: base.profile.userId,
+      dateKey: dk,
+      loggedAt: `${dk}T19:15:00.000Z`,
+      mealSlot: "dinner",
+      items: [
+        {
+          id: `it_prev_${Math.abs(off)}`,
+          sourceType: "recipe",
+          sourceId: syncedPrep.id,
+          name: "Daily Meals (Greek Yogurt Oats + Chicken Rice Bowl + Salmon Dinner)",
+          unit: "serving",
+          confirmedQty: 1,
+          modifierApplied: false,
+          confidence: "high",
+          alternatives: [],
+          userEdited: false,
+          nutrientsSnapshot: {
+            ...ZERO_NUTRIENTS,
+            calories: dayKcal,
+            proteinG: dayP,
+            carbsG: Math.max(80, dayC),
+            fatG: 60,
+            fiberG: 28,
+          },
+        },
+      ],
+      totalNutrients: {
+        ...ZERO_NUTRIENTS,
+        calories: dayKcal,
+        proteinG: dayP,
+        carbsG: Math.max(80, dayC),
+        fatG: 60,
+        fiberG: 28,
+      },
+    });
+  }
+
+  // On Today (referenceDateKey): log Breakfast + 1 Bowl Lunch (~1,420 kcal, ~122g P) so ~46g P & ~720 kcal remain for "Close Remaining Macros"!
+  const bfSnap = {
+    ...ZERO_NUTRIENTS,
+    calories: 540,
+    proteinG: 46,
+    carbsG: 58,
+    fatG: 13,
+    fiberG: 7,
+  };
+  mealLogs.unshift(
+    {
+      id: "m_prev_today_lunch",
+      userId: base.profile.userId,
+      dateKey: referenceDateKey,
+      loggedAt: `${referenceDateKey}T13:00:00.000Z`,
+      mealSlot: "lunch",
+      items: [
+        {
+          id: "it_prev_today_bowl",
+          sourceType: "recipe",
+          sourceId: syncedPrep.id,
+          name: syncedPrep.name,
+          utensilId: previewBowl.id,
+          unit: "utensil",
+          fillRatio: 1,
+          confirmedQty: 1,
+          modifierApplied: false,
+          confidence: "high",
+          alternatives: [],
+          userEdited: false,
+          nutrientsSnapshot: prepSnap,
+        },
+      ],
+      totalNutrients: prepSnap,
+    },
+    {
+      id: "m_prev_today_bf",
+      userId: base.profile.userId,
+      dateKey: referenceDateKey,
+      loggedAt: `${referenceDateKey}T08:30:00.000Z`,
+      mealSlot: "breakfast",
+      items: [
+        {
+          id: "it_prev_today_bf",
+          sourceType: "reference",
+          sourceId: "usda_greek_yogurt_0pct",
+          name: "Greek Yogurt, Whey & Oats Bowl",
+          unit: "serving",
+          confirmedQty: 1,
+          modifierApplied: false,
+          confidence: "high",
+          alternatives: [],
+          userEdited: false,
+          nutrientsSnapshot: bfSnap,
+        },
+      ],
+      totalNutrients: bfSnap,
+    }
+  );
+
+  const hevyRoutines: HevyRoutine[] = [
+    {
+      id: "rt_preview_upper_a",
+      title: "Upper A · Bench & Barbell Row",
+      folder_id: null,
+      exercises: [
+        {
+          index: 0,
+          title: "Bench Press (Barbell)",
+          exercise_template_id: "79D0BB3A",
+          rest_seconds: 150,
+          pinned_notes: [],
+          sets: [
+            { index: 0, type: "warmup", weight_kg: 50, reps: 8 },
+            { index: 1, type: "normal", weight_kg: 87.5, reps: 8, rep_range: { start: 6, end: 8 } },
+            { index: 2, type: "normal", weight_kg: 87.5, reps: 8, rep_range: { start: 6, end: 8 } },
+            { index: 3, type: "normal", weight_kg: 87.5, reps: 8, rep_range: { start: 6, end: 8 } },
+          ],
+        },
+        {
+          index: 1,
+          title: "Bent Over Row (Barbell)",
+          exercise_template_id: "55E6546F",
+          rest_seconds: 150,
+          pinned_notes: [],
+          sets: [
+            { index: 0, type: "normal", weight_kg: 80, reps: 8, rep_range: { start: 6, end: 8 } },
+            { index: 1, type: "normal", weight_kg: 80, reps: 8, rep_range: { start: 6, end: 8 } },
+            { index: 2, type: "normal", weight_kg: 80, reps: 8, rep_range: { start: 6, end: 8 } },
+          ],
+        },
+        {
+          index: 2,
+          title: "Overhead Press (Dumbbell)",
+          exercise_template_id: "878CD1D0",
+          rest_seconds: 90,
+          pinned_notes: [],
+          sets: [
+            { index: 0, type: "normal", weight_kg: 26, reps: 10, rep_range: { start: 8, end: 10 } },
+            { index: 1, type: "normal", weight_kg: 26, reps: 10, rep_range: { start: 8, end: 10 } },
+          ],
+        },
+      ],
+    },
+    {
+      id: "rt_preview_lower_a",
+      title: "Lower A · Squat & RDL",
+      folder_id: null,
+      exercises: [
+        {
+          index: 0,
+          title: "Squat (Barbell)",
+          exercise_template_id: "D04AC939",
+          rest_seconds: 180,
+          pinned_notes: [],
+          sets: [
+            { index: 0, type: "warmup", weight_kg: 60, reps: 6 },
+            { index: 1, type: "normal", weight_kg: 112.5, reps: 7, rep_range: { start: 6, end: 8 } },
+            { index: 2, type: "normal", weight_kg: 112.5, reps: 7, rep_range: { start: 6, end: 8 } },
+            { index: 3, type: "normal", weight_kg: 112.5, reps: 7, rep_range: { start: 6, end: 8 } },
+          ],
+        },
+        {
+          index: 1,
+          title: "Romanian Deadlift (Barbell)",
+          exercise_template_id: "2B4B7310",
+          rest_seconds: 150,
+          pinned_notes: [],
+          sets: [
+            { index: 0, type: "normal", weight_kg: 100, reps: 8, rep_range: { start: 6, end: 8 } },
+            { index: 1, type: "normal", weight_kg: 100, reps: 8, rep_range: { start: 6, end: 8 } },
+          ],
+        },
+      ],
+    },
+  ];
+
+  return {
+    ...base,
+    profile: {
+      ...base.profile,
+      displayName: "Sample Athlete",
+      ageYears: 29,
+      heightCm: 178,
+      baselineWeightKg: 80.0,
+      dailyActivityLevel: "lightly_active",
+      sex: "male",
+      weightUnit: "kg",
+      hevyUsername: "sample_lifter",
+      activePantryPacks: ["global_lifter"],
+    },
+    phaseConfig: {
+      ...base.phaseConfig,
+      phaseType: "cut",
+      onboardingCompleted: true,
+      startWeightKg: 80.0,
+      goalWeightKg: 70.0,
+      targetDurationWeeks: 26,
+      targetWeeklyRatePctBW: -0.48,
+      plannedLiftDaysPerWeek: 4,
+      plannedLiftWeekdays: ["mon", "tue", "thu", "sat"],
+      sessionCapMinutes: 60,
+      startedAtDateKey: startDateKey,
+      setupChecklistDismissed: true,
+      optInWorkoutShareCard: false,
+    },
+    utensils: [previewBowl],
+    brands: pack.brands,
+    recipes: [syncedPrep, ...pack.recipes.filter((r) => r.id !== syncedPrep.id)],
+    scaleEntries,
+    hevyWorkouts,
+    hevyRoutines,
+    mealLogs,
+    lastHevySyncAt: `${referenceDateKey}T18:06:00.000Z`,
   };
 }
 

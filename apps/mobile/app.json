@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "CutBulk",
+    "name": "LeanLift",
     "slug": "cutbulk-hevy",
     "scheme": "cutbulk",
     "version": "1.0.0",
@@ -10,16 +10,16 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.cutbulkai.hevy",
-      "buildNumber": "10",
+      "buildNumber": "11",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSCameraUsageDescription": "CutBulk uses your camera to scan food barcodes and snap meal photos for macro logging.",
-        "NSPhotoLibraryUsageDescription": "CutBulk uses your photo library when you choose a meal or nutrition label photo to log macros."
+        "NSCameraUsageDescription": "LeanLift uses your camera to scan food barcodes and snap meal photos for macro logging.",
+        "NSPhotoLibraryUsageDescription": "LeanLift uses your photo library when you choose a meal or nutrition label photo to log macros."
       }
     },
     "android": {
       "package": "com.cutbulkai.hevy",
-      "versionCode": 10,
+      "versionCode": 11,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#1C7ED6"
@@ -40,14 +40,14 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "CutBulk uses your camera to scan food barcodes and snap meal photos for macro logging."
+          "cameraPermission": "LeanLift uses your camera to scan food barcodes and snap meal photos for macro logging."
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "CutBulk uses your photo library when you choose a meal photo to log macros.",
-          "cameraPermission": "CutBulk uses your camera when you snap a meal photo to log macros."
+          "photosPermission": "LeanLift uses your photo library when you choose a meal photo to log macros.",
+          "cameraPermission": "LeanLift uses your camera when you snap a meal photo to log macros."
         }
       ]
     ]

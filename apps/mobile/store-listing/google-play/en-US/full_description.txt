@@ -1,21 +1,19 @@
-CutBulk pairs with your Hevy workout account to keep your gym routines and daily nutrition aligned during a fat-loss cut, lean bulk, or maintenance phase.
+Most cuts and bulks go off track because your workout tracker and your food logger never talk to each other. Cut calories too hard on high lifting volume and your gym strength drops; bulk without matching training volume and extra calories turn into fat instead of muscle.
 
-Instead of treating lifting volume and calorie tracking as disconnected tools, CutBulk analyzes your Hevy workout history, smoothed bodyweight trend, and logged meals together so you lose fat without losing strength—or gain muscle without unnecessary fat gain.
+LeanLift: Cut & Bulk Coach pairs directly with your Hevy account to connect what you lift, what you burn, and what you eat in one minimal daily view.
 
-HEVY ROUTINE PLANNING & MUSCLE RETENTION
-• Adapt Existing Hevy Routines: Convert your saved Hevy routines for a Cut (heavy top-set tension, reduced systemic fatigue sets) or Lean Bulk (progressive hypertrophy volume on priority muscles), with instant backup snapshots to restore anytime.
-• Early Muscle-Loss Detection & Exercise Swaps: Tracks multi-session estimated 1-Rep Max (e1RM) and intra-workout rep drop-off alongside weekly bodyweight change. When strength dips during a steep deficit, CutBulk flags muscle-loss risk early and suggests lower-fatigue Hevy exercise swaps (such as chest-supported or cable rows and dumbbell presses) to preserve lean mass.
-• Build Custom Splits: Create 3- to 6-day routines using verified Hevy exercise templates tailored to your target session length and priority muscle groups.
+TRACK DAILY CALORIE DEFICIT OR EXCESS
+• Burned vs. Intake Chart: Compares your daily food intake against total calories burned—combining resting metabolism (BMR + daily activity), synced Hevy lifting sessions, and extra cardio.
+• Lift-Day Fuel Targets: Automatically accounts for planned training days so your calorie and carbohydrate targets stay stable from morning to night, then updates with actual Hevy session burn once you train.
+• Compound Strength & Scale Trend: Plots your smoothed 7-day bodyweight trend alongside compound e1RM retention so you lose fat without losing muscle.
 
-SCALE-CALIBRATED EXPENDITURE & WORKOUT ENERGY
-• True Daily Expenditure (TDEE): Calculates your real daily calorie burn from your 7-day smoothed bodyweight trend and logged nutrition—avoiding inflated smartwatch calorie estimates.
-• Training-Day Carbohydrate Shift: Automatically shifts recovery carbohydrates onto heavy lower-body and compound lifting days while keeping your 7-day calorie balance on target.
-• Workout Energy Breakdown: Reviews working sets, compound-to-isolation volume, mechanical tonnage, estimated net lifting burn, and workout notes (such as flatness or cramping) against your recent carbohydrate and electrolyte intake.
+LOG HOME MEAL PREP, CUSTOM BOWLS & GLOBAL FOODS IN SECONDS
+• Batch Meal Prep Import: Paste a recipe or snap a photo of your batch prep to extract ingredients, cooking method, and servings automatically.
+• Custom Bowl & Container Sizes: Save your own kitchen bowls, meal-prep boxes, and shakers in ml or cups—and log 1/2, 3/4, or full bowls in two taps.
+• USDA & OpenFoodFacts Search + Barcode & Label Scan: Search verified global staples, scan barcodes, or snap a nutrition label to save custom foods.
 
-FAST GLOBAL NUTRITION LOGGING
-• Dish Photo & Ingredient Logging: Upload a meal photo, scan a barcode, or enter foods with full edit and delete control over portions and meal slots.
-• American, Mediterranean & Plant-Based Staples: Includes USDA-calibrated staples—grilled chicken & rice bowls, sirloin & sweet potato, chicken shawarma & chopped salad plates, egg shakshuka with whole-wheat pita, hummus, labneh, baked salmon & quinoa, tofu bowls, and protein shakes—plus custom dish creation.
+KEEP YOUR HEVY ROUTINES MATCHED TO YOUR GOAL
+• Weekly Lift & Rest Plan: Map your lifting weekdays and adjust working sets for a fat-loss cut (heavy tension, manageable fatigue) or a lean bulk (progressive volume).
+• Safe Hevy Sync with 1-Tap Undo: Updates routines in Hevy while preserving your warmups, working weights, supersets, and personal notes—with instant backup snapshots to restore anytime.
 
-BUILT AS A COMPLEMENTARY HEVY COMPANION
-• Log your live gym sets and rest timers inside the official Hevy app while CutBulk manages your between-session routine adjustments, bodyweight expenditure, and daily macros.
-• Supports both Free and Hevy Pro accounts via official Hevy OAuth 2.0, with 1-click data disconnect and deletion at any time.
+Built strictly as a complementary companion to Hevy: log your live sets and rest timers in Hevy, and use LeanLift to nail your daily nutrition and weekly weight pace.

@@ -1,6 +1,6 @@
-# CutBulk AI (`cutbulk-hevy`)
+# LeanLift: Cut & Bulk Coach (`cutbulk-hevy`)
 
-> **Smart Cut & Bulk Routine Coach for Hevy Lifters** — AI that creates and maintains your coupled **Hevy lifting routine** (Cut strength-preservation MEV vs. Lean Bulk hypertrophy MAV) and **scale-calibrated daily macro routine** (Expenditure-V3-class adaptive TDEE + webhook lift-day carb shifting + `<10s` meal logging).
+> **Cut & Bulk Nutrition + Strength Companion for Hevy Lifters** — Connects your **Hevy workouts, routines, and scale weight** with fast **meal-prep & custom bowl logging**, **daily calorie deficit/excess charts**, and **multi-session compound strength retention**.
 
 [![Works with Hevy](https://developers.hevy.com/badges/works-with-hevy-dark.svg)](https://www.hevyapp.com/?utm_source=cutbulk_ai&utm_medium=badge&utm_campaign=works-with-hevy)
 
@@ -47,6 +47,7 @@ This repository is structured so **any autonomous AI coding agent or human engin
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | **System Design & Math:** Package DAG, Zod schemas, deterministic EWMA/TDEE/Cut Shield equations, `CalorieTracker` sanitization map, and `cb_*` storage. |
 | [`docs/HEVY_API_CONTRACT.md`](./docs/HEVY_API_CONTRACT.md) | **Official Hevy API Spec:** Verbatim OpenAPI 3.0 endpoints, OAuth scopes & 1h refresh, `Hevy-Signature` webhooks, rate limits, and 6 API pitfalls. |
 | [`docs/ONBOARDING_AND_CUJ_GUIDE.md`](./docs/ONBOARDING_AND_CUJ_GUIDE.md) | **Onboarding & CUJ Playbook:** Step-by-step 3-step onboarding wizard, Day-1 setup checklist, Generic Food API & Prepared Meals setup, Hevy routine sync, and daily tracking CUJs (`CUJ-01`..`CUJ-08`). |
+| [`docs/MARKETING_KIT.md`](./docs/MARKETING_KIT.md) | **Launch & ASO Kit:** `LeanLift: Cut & Bulk Coach` store copy, community launch posts, 25s demo video script, and 5-slide screenshot storyboard. |
 | [`docs/UX_AND_PRODUCT_SPEC.md`](./docs/UX_AND_PRODUCT_SPEC.md) | **Product UX Spec:** Minimal `Today` \| `Plan` \| `Progress` + `⚙️` Settings design tokens, editorial light/graphite surfaces, and layout specs. |
 | [`docs/IMPLEMENTATION_PLAN.md`](./docs/IMPLEMENTATION_PLAN.md) | **Execution Blueprint:** File-by-file phased implementation guide (Phases 1–8, Dec 22–30, 2026). |
 

@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
   ScrollView,
+  Share,
   Text,
   TextInput,
   View,
@@ -26,13 +28,17 @@ import type {
   DailyCalorieBalancePoint,
   DailyCalorieBalanceSummary,
   DailyEnergyLedger,
+  ProgressStrengthRetentionView,
 } from "@cutbulk/phase-engine";
-import type {
-  CutBulkAppState,
-  HouseholdBrand,
-  HouseholdUtensil,
-  PhaseConfig,
-  UtensilType,
+import {
+  kgToLbs,
+  round1,
+  type CutBulkAppState,
+  type HouseholdBrand,
+  type HouseholdUtensil,
+  type PhaseConfig,
+  type UtensilType,
+  type WeightUnit,
 } from "@cutbulk/shared";
 import { stripPhotosForCloudSync } from "@cutbulk/storage";
 
@@ -60,7 +66,7 @@ export interface MobileSurfacePalette {
 }
 
 // ---------------------------------------------------------------------------
-// Deterministic UTF-8 <-> Base64 Portable `CB1:` Transfer Code Codec
+// Deterministic UTF-8 <-> Base64 Portable `LL1:` / `CB1:` Transfer Code Codec
 // ---------------------------------------------------------------------------
 
 const B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -180,20 +186,20 @@ export function encodeTransferCode(state: CutBulkAppState): string {
     exportedAt: new Date().toISOString(),
     state: cleanState,
   };
-  return `CB1:${utf8ToBase64(JSON.stringify(envelope))}`;
+  return `LL1:${utf8ToBase64(JSON.stringify(envelope))}`;
 }
 
 export function decodeTransferCode(rawInput: string): Partial<CutBulkAppState> {
   const trimmed = rawInput.trim().replace(/^["']+|["']+$/g, "");
   if (!trimmed) {
-    throw new Error("Paste a CB1:... transfer code first.");
+    throw new Error("Paste an LL1:... or CB1:... transfer code first.");
   }
 
   let jsonText: string;
-  if (/^CB1:/i.test(trimmed)) {
+  if (/^(?:LL1|CB1):/i.test(trimmed)) {
     const payload = trimmed.slice(4).trim();
     if (!payload) {
-      throw new Error("Transfer code is empty after CB1: prefix.");
+      throw new Error("Transfer code is empty after LL1: or CB1: prefix.");
     }
     jsonText = base64ToUtf8(payload);
   } else if (trimmed.startsWith("{")) {
@@ -206,7 +212,7 @@ export function decodeTransferCode(rawInput: string): Partial<CutBulkAppState> {
   try {
     parsed = JSON.parse(jsonText);
   } catch {
-    throw new Error("Invalid transfer code format. Copy the complete CB1:... string.");
+    throw new Error("Invalid transfer code format. Copy the complete LL1:... or CB1:... string.");
   }
 
   if (!parsed || typeof parsed !== "object") {
@@ -226,7 +232,7 @@ export function decodeTransferCode(rawInput: string): Partial<CutBulkAppState> {
     !Array.isArray(candidate.recipes) &&
     !Array.isArray(candidate.brands)
   ) {
-    throw new Error("Transfer code is missing CutBulk profile and meal records.");
+    throw new Error("Transfer code is missing LeanLift profile and meal records.");
   }
 
   return candidate;
@@ -2380,5 +2386,561 @@ export function BowlsManagerSection({
         </View>
       ))}
     </View>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Strength & Muscle Retention Card (Progress Tab — A1)
+// ---------------------------------------------------------------------------
+
+export function StrengthRetentionCard({
+  view,
+  unit,
+  hevyConnected,
+  onConnectHevy,
+  palette,
+}: {
+  view: ProgressStrengthRetentionView;
+  unit: WeightUnit;
+  hevyConnected: boolean;
+  onConnectHevy: () => void;
+  palette: MobileSurfacePalette;
+}) {
+  const badgeTone =
+    view.status === "protected" || view.status === "progressing"
+      ? {
+          bg: palette.shoutoutBg,
+          border: palette.shoutoutBorder,
+          text: palette.shoutoutAccent,
+        }
+      : view.status === "watch"
+        ? {
+            bg: palette.motivateBg,
+            border: palette.motivateBorder,
+            text: palette.motivateAccent,
+          }
+        : {
+            bg: palette.subtle,
+            border: palette.border,
+            text: palette.sub,
+          };
+
+  return (
+    <View
+      style={{
+        backgroundColor: palette.card,
+        borderRadius: 12,
+        padding: 15,
+        borderWidth: 1,
+        borderColor: palette.border,
+        gap: 10,
+      }}
+    >
+      <View
+        style={{
+          flexDirection: "row",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 8,
+        }}
+      >
+        <Text style={{ color: palette.text, fontSize: 15, fontWeight: "700", flexShrink: 1 }}>
+          Strength & Muscle Retention
+        </Text>
+        <View
+          style={{
+            backgroundColor: badgeTone.bg,
+            borderWidth: 1,
+            borderColor: badgeTone.border,
+            borderRadius: 7,
+            paddingHorizontal: 9,
+            paddingVertical: 4,
+          }}
+        >
+          <Text
+            style={{
+              color: badgeTone.text,
+              fontSize: 11,
+              fontWeight: "700",
+              fontVariant: ["tabular-nums"],
+            }}
+          >
+            {view.badgeLabel}
+          </Text>
+        </View>
+      </View>
+
+      <Text style={{ color: palette.sub, fontSize: 12.5, lineHeight: 17 }}>
+        {view.summary}
+      </Text>
+
+      {view.lifts.length > 0 ? (
+        <View style={{ gap: 6 }}>
+          {view.lifts.map((lift) => {
+            const latestVal =
+              unit === "lbs" ? round1(kgToLbs(lift.latestE1rmKg)) : round1(lift.latestE1rmKg);
+
+            let deltaLabel = "Baseline";
+            let deltaBg = palette.subtle;
+            let deltaBorder = palette.border;
+            let deltaColor = palette.sub;
+
+            if (lift.status !== "baseline" && lift.exposuresAnalyzed >= 2) {
+              if (Math.abs(lift.e1rmDeltaPct) < 0.3) {
+                deltaLabel = "Stable";
+                deltaBg = palette.shoutoutBg;
+                deltaBorder = palette.shoutoutBorder;
+                deltaColor = palette.shoutoutAccent;
+              } else if (lift.e1rmDeltaPct >= 0.3) {
+                deltaLabel = `+${lift.e1rmDeltaPct.toFixed(1)}%`;
+                deltaBg = palette.shoutoutBg;
+                deltaBorder = palette.shoutoutBorder;
+                deltaColor = palette.shoutoutAccent;
+              } else {
+                deltaLabel = `−${Math.abs(lift.e1rmDeltaPct).toFixed(1)}%`;
+                if (lift.status === "dipping") {
+                  deltaBg = palette.motivateBg;
+                  deltaBorder = palette.motivateBorder;
+                  deltaColor = palette.motivateAccent;
+                }
+              }
+            }
+
+            return (
+              <View
+                key={lift.templateId}
+                style={{
+                  backgroundColor: palette.tile,
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                  borderRadius: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text
+                    numberOfLines={1}
+                    style={{ color: palette.text, fontSize: 13, fontWeight: "600" }}
+                  >
+                    {lift.title}
+                  </Text>
+                  <Text
+                    style={{
+                      color: palette.muted,
+                      fontSize: 11,
+                      fontVariant: ["tabular-nums"],
+                    }}
+                  >
+                    {lift.exposuresAnalyzed} session{lift.exposuresAnalyzed === 1 ? "" : "s"}
+                    {lift.fatigueDropOffPct > 0 ? ` · ${lift.fatigueDropOffPct}% rep drop-off` : ""}
+                  </Text>
+                </View>
+
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+                  <Text
+                    style={{
+                      color: palette.text,
+                      fontSize: 12.5,
+                      fontWeight: "700",
+                      fontVariant: ["tabular-nums"],
+                    }}
+                  >
+                    e1RM {latestVal} {unit}
+                  </Text>
+                  <View
+                    style={{
+                      backgroundColor: deltaBg,
+                      borderWidth: 1,
+                      borderColor: deltaBorder,
+                      borderRadius: 6,
+                      paddingHorizontal: 7,
+                      paddingVertical: 3,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: deltaColor,
+                        fontSize: 11,
+                        fontWeight: "700",
+                        fontVariant: ["tabular-nums"],
+                      }}
+                    >
+                      {deltaLabel}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      ) : (
+        !hevyConnected && (
+          <Pressable
+            onPress={onConnectHevy}
+            style={{
+              alignSelf: "flex-start",
+              borderWidth: 1,
+              borderColor: palette.hevyLink,
+              backgroundColor: palette.card,
+              borderRadius: 8,
+              paddingHorizontal: 12,
+              paddingVertical: 7,
+            }}
+          >
+            <Text style={{ color: palette.hevyLink, fontSize: 12.5, fontWeight: "700" }}>
+              Connect Hevy →
+            </Text>
+          </Pressable>
+        )
+      )}
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Post-Workout 800×800 Share Card Modal (Today -> Activity — A4)
+// ---------------------------------------------------------------------------
+
+export interface WorkoutShareCardPayload {
+  workoutId?: string;
+  workoutTitle: string;
+  phaseLabel: string;
+  tonnageText: string;
+  setsCount: number;
+  liftDayCarbBumpText: string;
+  netTargetText: string;
+  strengthRetentionPct: number;
+  shieldStatusText: string;
+  devApiKey?: string;
+}
+
+export function WorkoutShareCardModal({
+  visible,
+  onClose,
+  productionOrigin,
+  hevyToken,
+  canAttachToHevy,
+  payload,
+  palette,
+  bottomSafePadding = 16,
+  onNotice,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  productionOrigin: string;
+  hevyToken?: string;
+  canAttachToHevy: boolean;
+  payload: WorkoutShareCardPayload | null;
+  palette: MobileSurfacePalette;
+  bottomSafePadding?: number;
+  onNotice: (msg: string) => void;
+}) {
+  const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
+  const [isLoadingPreview, setIsLoadingPreview] = useState(false);
+  const [isAttachingToHevy, setIsAttachingToHevy] = useState(false);
+  const [attachedToHevy, setAttachedToHevy] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!visible || !payload) {
+      setPreviewDataUrl(null);
+      setIsLoadingPreview(false);
+      setIsAttachingToHevy(false);
+      setAttachedToHevy(false);
+      setErrorText(null);
+      return;
+    }
+
+    let active = true;
+    setIsLoadingPreview(true);
+    setErrorText(null);
+    setAttachedToHevy(false);
+
+    (async () => {
+      try {
+        const res = await fetch(`${productionOrigin}/api/hevy/share-card`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(hevyToken ? { Authorization: `Bearer ${hevyToken}` } : {}),
+          },
+          body: JSON.stringify({
+            ...payload,
+            uploadToHevy: false,
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          previewDataUrl?: string;
+          error?: string;
+        };
+        if (!active) return;
+        if (res.ok && data.ok && data.previewDataUrl) {
+          setPreviewDataUrl(data.previewDataUrl);
+        } else {
+          setErrorText(data.error || "Could not render workout card image.");
+        }
+      } catch {
+        if (active) {
+          setErrorText("Offline — preview image unavailable, text summary ready to share.");
+        }
+      } finally {
+        if (active) {
+          setIsLoadingPreview(false);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [visible, payload, productionOrigin, hevyToken]);
+
+  if (!visible || !payload) return null;
+
+  async function handleShareTextLink() {
+    if (!payload) return;
+    const message = [
+      `LeanLift · ${payload.workoutTitle}`,
+      `${payload.phaseLabel} · ${payload.tonnageText} (${payload.setsCount} working sets)`,
+      `Training Day Target: ${payload.netTargetText} (${payload.liftDayCarbBumpText})`,
+      `${payload.shieldStatusText} · ${payload.strengthRetentionPct.toFixed(1)}% Strength Retained`,
+      productionOrigin,
+    ].join("\n");
+    try {
+      await Share.share({
+        title: `LeanLift · ${payload.workoutTitle}`,
+        message,
+      });
+    } catch {
+      onNotice("Could not open system share sheet");
+    }
+  }
+
+  async function handleAttachToHevyWorkout() {
+    if (!payload || !payload.workoutId || isAttachingToHevy || attachedToHevy) return;
+    setIsAttachingToHevy(true);
+    try {
+      const res = await fetch(`${productionOrigin}/api/hevy/share-card`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(hevyToken ? { Authorization: `Bearer ${hevyToken}` } : {}),
+        },
+        body: JSON.stringify({
+          ...payload,
+          uploadToHevy: true,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        uploaded?: boolean;
+        previewDataUrl?: string;
+        error?: string;
+      };
+      if (res.ok && data.ok && data.uploaded) {
+        if (data.previewDataUrl) {
+          setPreviewDataUrl(data.previewDataUrl);
+        }
+        setAttachedToHevy(true);
+        onNotice("Attached 800×800 workout card to Hevy");
+      } else {
+        onNotice(data.error || "Could not attach card to Hevy workout");
+      }
+    } catch {
+      onNotice("Network error attaching card to Hevy");
+    } finally {
+      setIsAttachingToHevy(false);
+    }
+  }
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: "rgba(10,10,12,0.56)",
+          justifyContent: "flex-end",
+        }}
+      >
+        <View
+          style={{
+            backgroundColor: palette.card,
+            borderTopLeftRadius: 18,
+            borderTopRightRadius: 18,
+            paddingTop: 16,
+            paddingHorizontal: 18,
+            paddingBottom: 20 + bottomSafePadding,
+            gap: 12,
+            maxHeight: "90%",
+          }}
+        >
+          <View
+            style={{
+              flexDirection: "row",
+              justifyContent: "space-between",
+              alignItems: "center",
+            }}
+          >
+            <View style={{ flex: 1, gap: 1 }}>
+              <Text style={{ color: palette.text, fontSize: 16, fontWeight: "700" }}>
+                Workout Share Card
+              </Text>
+              <Text numberOfLines={1} style={{ color: palette.muted, fontSize: 11.5 }}>
+                {payload.workoutTitle} · 800×800 Hevy Card
+              </Text>
+            </View>
+            <Pressable
+              hitSlop={6}
+              onPress={onClose}
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 8,
+                backgroundColor: palette.subtle,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Text style={{ color: palette.sub, fontSize: 13 }}>✕</Text>
+            </Pressable>
+          </View>
+
+          <ScrollView contentContainerStyle={{ gap: 10 }}>
+            {previewDataUrl ? (
+              <Image
+                source={{ uri: previewDataUrl }}
+                resizeMode="contain"
+                style={{
+                  width: "100%",
+                  aspectRatio: 1,
+                  borderRadius: 10,
+                  backgroundColor: "#141619",
+                }}
+              />
+            ) : (
+              <View
+                style={{
+                  width: "100%",
+                  aspectRatio: 1,
+                  borderRadius: 10,
+                  backgroundColor: "#141619",
+                  borderWidth: 1,
+                  borderColor: palette.border,
+                  padding: 18,
+                  justifyContent: "center",
+                  alignItems: "center",
+                  gap: 10,
+                }}
+              >
+                {isLoadingPreview ? (
+                  <>
+                    <ActivityIndicator size="small" color="#F4F4F5" />
+                    <Text style={{ color: "#B5B5BE", fontSize: 12.5, fontWeight: "600" }}>
+                      Rendering 800×800 workout card...
+                    </Text>
+                  </>
+                ) : (
+                  <>
+                    <Text
+                      style={{
+                        color: "#F4F4F5",
+                        fontSize: 15,
+                        fontWeight: "700",
+                        textAlign: "center",
+                      }}
+                    >
+                      {payload.workoutTitle}
+                    </Text>
+                    <Text
+                      style={{
+                        color: "#5A9BF6",
+                        fontSize: 18,
+                        fontWeight: "800",
+                        fontVariant: ["tabular-nums"],
+                      }}
+                    >
+                      {payload.tonnageText} · {payload.setsCount} sets
+                    </Text>
+                    <Text
+                      style={{
+                        color: "#B5B5BE",
+                        fontSize: 12,
+                        textAlign: "center",
+                        fontVariant: ["tabular-nums"],
+                      }}
+                    >
+                      {payload.netTargetText} · {payload.strengthRetentionPct.toFixed(1)}% retained
+                    </Text>
+                    {errorText && (
+                      <Text
+                        style={{
+                          color: "#84848E",
+                          fontSize: 11,
+                          textAlign: "center",
+                        }}
+                      >
+                        {errorText}
+                      </Text>
+                    )}
+                  </>
+                )}
+              </View>
+            )}
+          </ScrollView>
+
+          <View style={{ gap: 8 }}>
+            <Pressable
+              onPress={() => void handleShareTextLink()}
+              style={{
+                backgroundColor: palette.ink,
+                paddingVertical: 12,
+                borderRadius: 9,
+                alignItems: "center",
+              }}
+            >
+              <Text style={{ color: palette.inkText, fontSize: 13.5, fontWeight: "700" }}>
+                Share Text / Link
+              </Text>
+            </Pressable>
+
+            {canAttachToHevy && Boolean(payload.workoutId) && (
+              <Pressable
+                disabled={isAttachingToHevy || attachedToHevy}
+                onPress={() => void handleAttachToHevyWorkout()}
+                style={{
+                  borderWidth: 1,
+                  borderColor: attachedToHevy ? palette.shoutoutBorder : palette.hevyLink,
+                  backgroundColor: attachedToHevy ? palette.shoutoutBg : palette.card,
+                  paddingVertical: 11,
+                  borderRadius: 9,
+                  alignItems: "center",
+                  opacity: isAttachingToHevy ? 0.6 : 1,
+                }}
+              >
+                <Text
+                  style={{
+                    color: attachedToHevy ? palette.shoutoutAccent : palette.hevyLink,
+                    fontSize: 13,
+                    fontWeight: "700",
+                  }}
+                >
+                  {attachedToHevy
+                    ? "✓ Attached to Hevy Workout"
+                    : isAttachingToHevy
+                      ? "Attaching to Hevy..."
+                      : "Attach to Hevy Workout"}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      </View>
+    </Modal>
   );
 }

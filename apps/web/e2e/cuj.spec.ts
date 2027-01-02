@@ -190,4 +190,44 @@ test.describe("CutBulk AI — Automated Browser CUJ Suite (CUJ-01 .. CUJ-12)", (
     await balanceCard.getByRole("button", { name: "14d" }).click();
     await expect(balanceCard.getByText(/Intake .* Burn/i)).toBeVisible();
   });
+
+  test("CUJ-16: LeanLift rebrand, 14-Day Sample Cut Preview, Post-Workout 800x800 Share Card, Close Remaining Macros, and 3-Lift Strength Retention card", async ({
+    page,
+  }) => {
+    // 1. Verify LeanLift header identity & opt-in 14-Day Sample Cut Preview
+    await expect(page.getByText("LeanLift").first()).toBeVisible();
+    await page.getByTestId("btn-sample-preview").click();
+    await expect(page.getByTestId("sample-preview-banner")).toBeVisible();
+
+    // 2. Open 800x800 Workout Summary Share Card on Today -> Activity
+    await page.getByTestId("btn-workout-share-card").first().click();
+    const shareModal = page.getByTestId("workout-share-card-modal");
+    await expect(shareModal).toBeVisible();
+    await expect(shareModal.getByAltText(/Workout summary card/i)).toBeVisible();
+    await expect(shareModal.getByText(/Download PNG/i)).toBeVisible();
+    await shareModal.getByRole("button", { name: /Close/i }).first().click();
+
+    // 3. Open + Log -> Search and verify "Close Remaining Macros" 1-tap suggestions
+    await page.getByRole("button", { name: /^Log meal$/i }).click();
+    const closeMacros = page.getByTestId("close-macros-strip");
+    await expect(closeMacros).toBeVisible();
+    await expect(closeMacros.getByText(/Close Remaining Macros/i)).toBeVisible();
+    await closeMacros.locator("button").first().click();
+    await expect(page.getByText(/Draft Review/i)).toBeVisible();
+    await page.getByRole("button", { name: /Close meal logger/i }).click();
+
+    // 4. Switch to Progress and verify 3-Lift Strength & Muscle Retention card
+    await page.getByRole("button", { name: /^Progress$/i }).click();
+    const strengthCard = page.getByTestId("strength-retention-card");
+    await expect(strengthCard).toBeVisible();
+    await expect(strengthCard.getByText(/Strength & Muscle Retention/i)).toBeVisible();
+    await expect(strengthCard.getByText(/Bench Press/i)).toBeVisible();
+
+    // 5. Exit Sample Preview cleanly -> returns to fresh Onboarding Step 1 without persisting sample data
+    await page
+      .getByTestId("sample-preview-banner")
+      .getByRole("button", { name: /Start My Plan/i })
+      .click();
+    await expect(page.getByText("1 · Goal")).toBeVisible();
+  });
 });

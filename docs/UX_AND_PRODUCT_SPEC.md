@@ -1,10 +1,10 @@
-# UX & Product Specification — CutBulk AI
+# UX & Product Specification — LeanLift: Cut & Bulk Coach
 
 ## 1. Product Positioning & Companion Boundary
 
-**One-Line Promise:** *Pick a goal once. Every day CutBulk tells you what to eat, logs food in seconds, and keeps your Hevy training calibrated for a cut or bulk.*
+**One-Line Promise:** *Pick a goal once. Every day LeanLift tells you what to eat, logs meal prep in seconds, and keeps your Hevy training calibrated for a cut or bulk.*
 
-| Dimension | **Official Hevy App** *(In-Gym Execution)* | **CutBulk AI** *(Metabolic Goal & Nutrition Companion)* |
+| Dimension | **Official Hevy App** *(In-Gym Execution)* | **LeanLift: Cut & Bulk Coach** *(Metabolic Goal & Nutrition Companion)* |
 |---|---|---|
 | **Core Role** | Live gym set checkoffs, rest timers, plate calculator, PR history, and workout feed. | Calibrates daily calorie & protein targets from BMR + activity + Hevy lift burn, logs food via USDA/OpenFoodFacts & batch Prepared Meals, and adapts weekly Hevy routine sets for Cut vs. Lean Bulk. |
 | **Data Ownership** | Source of truth for completed `workouts`, `routines`, `exercise_templates`, and `body_measurements`. | Isolated `cb_*` cloud state with per-record cross-device merge (`mergeCutBulkStates`), 1-Tap Undo routine snapshots (`cb_routine_snapshots`), and portable JSON / transfer-code backups. |
@@ -14,9 +14,9 @@
 ## 2. Information Architecture: 3-Tab Minimal Shell + `?` + `⚙️`
 
 - **Top Header:**
-  - Brand mark (`CB CutBulk`)
+  - Brand mark (`LL LeanLift`)
   - **Goal Pill:** Shows `80 → 70 kg · 6m` while calibrating (`< 3` weigh-ins or `< 7` days), transitioning to `77.5 → 70 kg · 25%` once smoothed trend velocity is established, and `70 kg · Goal Reached` on completion.
-  - **`?` Quick Guide:** Concise 4-card setup & workflow sheet (`How CutBulk Works`) with 1-tap `Open` actions and `Re-open Setup Wizard`.
+  - **`?` Quick Guide:** Concise 4-card setup & workflow sheet (`How LeanLift Works`) with 1-tap `Open` actions and `Re-open Setup Wizard`.
   - **`⚙️` Settings:** Full-height sticky-header sheet with 4 sections (`Goal` · `Foods` · `Hevy` · `Data`), matte card surface on both Web and iOS/Android, and green status indicator when Hevy is connected.
 - **Floating 3-Tab Bottom Dock (`320px`-safe):** **`Today`** | **`Plan`** | **`Progress`**.
 
@@ -57,6 +57,7 @@
 ### 3.4 Tab 3 — `Progress`
 - **Calibration Honesty:** Shows **`Calibrating · Day N/7`** until `>= 3` weigh-ins span `>= 7` days (never premature `"On pace"` on Day 1).
 - **Weight Trend vs. Plan Chart:** Clean left y-axis labels, dashed planned trajectory vs. solid 7-day EWMA trend, weekly rate comparison (`Actual −0.40 kg/wk vs −0.38 planned`), and plain **`Check in weight`** inline input (`upsertBodyWeightSafe` to Hevy).
+- **Strength & Muscle Retention Card:** Derives multi-session Epley e1RM retention % across top compound lifts (`Squat`, `Bench Press`, `Romanian Deadlift`, `Barbell Row`) directly from synced `hevyWorkouts` (`101% · Muscle Protected`, `Baseline Logged`, or `Protect Strength` alert).
 - **Daily Calorie Balance (Deficit / Excess) Chart (`7d` | `14d`):** Compares logged food intake against total daily burn (`Base BMR/NEAT + Synced Hevy Workout Burn + Extra Cardio`), plotting diverging bars below `0` for **Deficit (`−kcal`)** and above `0` for **Excess (`+kcal`)** against a dashed `Goal` reference line, keeping unlogged days neutral (`—`), and showing a tap-to-inspect day equation (`Intake − Burn (Base + Hevy) = Net`).
 - **7-Day Compliance Strip:** Counts every day with logged food (`✓` on target, `○` partial, `●` over, `–` unlogged) with legend and tap-to-inspect navigation.
 

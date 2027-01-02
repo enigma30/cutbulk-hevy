@@ -41,11 +41,13 @@ import {
   hasUserStockedFoodOrMeal,
   isRecipePreparedOnDate,
   resolveIngredientGrams,
+  solveMacroGapFromPantry,
   validateOrEstimateAtwaterCalories,
 } from "@cutbulk/nutrition-engine";
 import {
   addDaysToDateKey,
   analyzeHevyWorkoutEnergy,
+  buildSample14DayPreviewState,
   buildWeeklyPlanDays,
   cmToFeetInches,
   computeDailyEnergyLedger,
@@ -131,6 +133,12 @@ import {
   IconTrash,
   IconTrend,
 } from "./CutBulkIcons";
+import {
+  StrengthRetentionCard,
+  WebBarcodeCameraModal,
+  WorkoutShareCardModal,
+  type WorkoutShareCardPayload,
+} from "./LeanLiftFeatureCards";
 
 type MainTab = "today" | "plan" | "progress";
 type SettingsTab = "goal" | "foods" | "hevy" | "data";
@@ -447,7 +455,7 @@ function decodeBackupOrTransferPayload(raw: string): CutBulkAppState | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   let jsonStr = trimmed;
-  if (trimmed.startsWith("CB1:")) {
+  if (trimmed.startsWith("CB1:") || trimmed.startsWith("LL1:")) {
     const b64 = trimmed.slice(4).trim();
     const binary = window.atob(b64);
     const bytes = new Uint8Array(binary.length);
@@ -913,13 +921,23 @@ function isLegacySampleState(s: CutBulkAppState | null | undefined): boolean {
   return false;
 }
 
+function isManagedPinnedNote(content: string): boolean {
+  const trimmed = content.trim();
+  return trimmed.startsWith("[LeanLift]") || trimmed.startsWith("[CutBulk AI]");
+}
+
+function formatManagedPinnedNote(rawNote: string): string {
+  const trimmed = rawNote.trim();
+  return isManagedPinnedNote(trimmed) ? trimmed : `[LeanLift] ${trimmed}`;
+}
+
 function hevyRoutineToRows(routine: HevyRoutine): EditableExerciseRow[] {
   return routine.exercises.map((ex) => {
     const working = ex.sets.filter((s) => s.type !== "warmup");
     const firstRange = working[0]?.rep_range;
     const reps = working[0]?.reps ?? 10;
     const cbNote = ex.pinned_notes?.find((n) =>
-      n.content.trim().startsWith("[CutBulk AI]")
+      isManagedPinnedNote(n.content)
     )?.content;
     return {
       templateId: ex.exercise_template_id,
@@ -969,6 +987,9 @@ export default function CutBulkApp() {
   const [hevySyncing, setHevySyncing] = useState(false);
   const [savingRoutine, setSavingRoutine] = useState(false);
   const [toast, setToast] = useState<ToastNotice | null>(null);
+  const [isSamplePreview, setIsSamplePreview] = useState(false);
+  const [shareCardWorkoutId, setShareCardWorkoutId] = useState<string | null>(null);
+  const [showBarcodeScanner, setShowBarcodeScanner] = useState(false);
 
   // Onboarding, Quick Guide, Calc Breakdown, Setup Bar & Settings modal state
   const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>(1);
@@ -1127,6 +1148,12 @@ export default function CutBulkApp() {
   const hevyConnectedRef = useRef(false);
   const hevySyncingRef = useRef(false);
   const lastSyncMsRef = useRef(0);
+  const isSamplePreviewRef = useRef(false);
+  const prePreviewStateRef = useRef<CutBulkAppState | null>(null);
+
+  useEffect(() => {
+    isSamplePreviewRef.current = isSamplePreview;
+  }, [isSamplePreview]);
 
   useEffect(() => {
     goalPresetRef.current = goalPreset;
@@ -1341,13 +1368,14 @@ export default function CutBulkApp() {
 
   // Continuously save onboarding draft to localStorage while user is onboarding
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || isSamplePreview) return;
     if (!appState.phaseConfig.onboardingCompleted || showOnboardingModal) {
       persistOnboardingDraftNow();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     hydrated,
+    isSamplePreview,
     appState.phaseConfig.onboardingCompleted,
     appState.profile.weightUnit,
     showOnboardingModal,
@@ -1441,7 +1469,7 @@ export default function CutBulkApp() {
           };
           state?: CutBulkAppState | null;
         };
-        if (cancelled || !json.authenticated || !json.session) return;
+        if (cancelled || isSamplePreviewRef.current || !json.authenticated || !json.session) return;
 
         setHevyConnected(true);
         hevyConnectedRef.current = true;
@@ -1694,10 +1722,14 @@ export default function CutBulkApp() {
         ...updater(prev),
         updatedAt: new Date().toISOString(),
       };
+      if (isSamplePreviewRef.current) {
+        return next;
+      }
       void localStore.saveState(next);
       if (hevyConnectedRef.current) {
         if (cloudSyncTimerRef.current) clearTimeout(cloudSyncTimerRef.current);
         cloudSyncTimerRef.current = setTimeout(() => {
+          if (isSamplePreviewRef.current) return;
           void fetch("/api/state", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -1717,11 +1749,34 @@ export default function CutBulkApp() {
     });
   }
 
+  function handleStartSamplePreview() {
+    prePreviewStateRef.current = appState;
+    isSamplePreviewRef.current = true;
+    setIsSamplePreview(true);
+    setSelectedDateOffset(0);
+    setAppState(buildSample14DayPreviewState(activeDateKey));
+    setActiveTab("today");
+  }
+
+  function handleExitSamplePreview() {
+    const restored =
+      prePreviewStateRef.current ??
+      createCleanAppState({ todayDateKey: todayKey });
+    isSamplePreviewRef.current = false;
+    setIsSamplePreview(false);
+    setSelectedDateOffset(0);
+    setAppState(restored);
+    syncGoalFormFromState(restored);
+    if (!restored.phaseConfig.onboardingCompleted) {
+      restoreOnboardingDraftIfPresent(restored.profile.weightUnit);
+    }
+  }
+
   async function handleHevySync(
     seedState?: CutBulkAppState,
     opts?: { silent?: boolean }
   ) {
-    if (hevySyncingRef.current) return;
+    if (hevySyncingRef.current || isSamplePreviewRef.current) return;
     setHevySyncing(true);
     hevySyncingRef.current = true;
     try {
@@ -1869,8 +1924,9 @@ export default function CutBulkApp() {
         state: appState,
         referenceDateKey: activeDateKey,
         templatesById,
+        exerciseHistoryById,
       }),
-    [appState, activeDateKey, templatesById]
+    [appState, activeDateKey, templatesById, exerciseHistoryById]
   );
 
   const todayMeals = useMemo(
@@ -1878,6 +1934,99 @@ export default function CutBulkApp() {
     [appState.mealLogs, activeDateKey]
   );
   const consumed = useMemo(() => aggregateDailyNutrients(todayMeals), [todayMeals]);
+
+  const remainingMacroGapKcal =
+    Math.round(ledger.recommendedIntakeKcal) -
+    Math.round(ledger.consumedKcal || consumed.calories);
+  const remainingProteinGapG = ledger.macroTargets.proteinG - consumed.proteinG;
+  const remainingCarbsGapG = Math.max(
+    0,
+    ledger.macroTargets.carbsG - consumed.carbsG
+  );
+
+  const macroGapSuggestions = useMemo(() => {
+    if (
+      consumed.calories <= 0 ||
+      remainingMacroGapKcal < 80 ||
+      remainingMacroGapKcal > 1600 ||
+      remainingProteinGapG < 10
+    ) {
+      return [];
+    }
+    return solveMacroGapFromPantry({
+      remainingCalories: remainingMacroGapKcal,
+      remainingProteinG: Math.max(0, remainingProteinGapG),
+      remainingCarbsG: remainingCarbsGapG,
+      recipes: appState.recipes,
+      brands: appState.brands,
+      limit: 3,
+    });
+  }, [
+    remainingMacroGapKcal,
+    remainingProteinGapG,
+    remainingCarbsGapG,
+    appState.recipes,
+    appState.brands,
+  ]);
+
+  const shareCardPayload: WorkoutShareCardPayload | null = useMemo(() => {
+    if (!shareCardWorkoutId) return null;
+    const wk = appState.hevyWorkouts.find((w) => w.id === shareCardWorkoutId);
+    if (!wk) return null;
+    const energy = analyzeHevyWorkoutEnergy({
+      workout: wk,
+      bodyWeightKg: ledger.currentWeightKg,
+      templatesById,
+    });
+    const overrideKcal = appState.hevyWorkoutBurnOverrides?.[wk.id];
+    const liftKcal =
+      typeof overrideKcal === "number"
+        ? Math.round(overrideKcal)
+        : Math.round(energy.estimatedNetLiftBurnKcal);
+    const dispTonnage =
+      unit === "lbs"
+        ? `${Math.round(kgToLbs(energy.tonnageKg)).toLocaleString()} LBS`
+        : `${Math.round(energy.tonnageKg).toLocaleString()} KG`;
+    const wkNum = Math.max(1, Math.round(progressView.weeksElapsed || 1));
+    const phaseName =
+      phase === "cut"
+        ? "CUT PHASE"
+        : phase === "lean_bulk"
+          ? "LEAN BULK"
+          : "RECOMP PHASE";
+    const sr = progressView.strengthRetention;
+    const shieldText =
+      sr.status === "watch"
+        ? "MUSCLE RETENTION: WATCH"
+        : sr.status === "progressing"
+          ? "STRENGTH TREND: GAINING"
+          : "MUSCLE RETENTION: PROTECTED";
+
+    return {
+      workoutId: wk.id,
+      workoutTitle: wk.title,
+      phaseLabel: `${phaseName} · WK ${wkNum}`,
+      tonnageText: dispTonnage,
+      setsCount: energy.workingSets,
+      liftDayCarbBumpText: `+${liftKcal} KCAL (+${energy.recommendedRecoveryCarbsG}G CARBS)`,
+      netTargetText: `${Math.round(ledger.recommendedIntakeKcal).toLocaleString()} KCAL · ${Math.round(ledger.macroTargets.proteinG)}G PROTEIN`,
+      strengthRetentionPct: sr.overallRetentionPct,
+      shieldStatusText: shieldText,
+      mediaCount: wk.media?.length ?? 0,
+    };
+  }, [
+    shareCardWorkoutId,
+    appState.hevyWorkouts,
+    appState.hevyWorkoutBurnOverrides,
+    ledger.currentWeightKg,
+    ledger.recommendedIntakeKcal,
+    ledger.macroTargets.proteinG,
+    templatesById,
+    unit,
+    phase,
+    progressView.weeksElapsed,
+    progressView.strengthRetention,
+  ]);
 
   const todayHevyWorkouts = useMemo(
     () => appState.hevyWorkouts.filter((w) => w.start_time.slice(0, 10) === activeDateKey),
@@ -2687,7 +2836,7 @@ export default function CutBulkApp() {
       ].sort((a, b) => a.dateKey.localeCompare(b.dateKey)),
     }));
 
-    if (hevyConnected) {
+    if (hevyConnected && !isSamplePreviewRef.current) {
       await fetch("/api/hevy/measurements", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2884,6 +3033,24 @@ export default function CutBulkApp() {
     setDraftItems((prev) => [...prev, item]);
     setFoodQuery("");
     setShowLogSheet(true);
+  }
+
+  function handleAppendMacroGapSuggestion(items: MealLogItem[]) {
+    if (items.length === 0) return;
+    if (draftItems.length === 0) {
+      setMealTimeInput(currentTimeHHMM());
+    }
+    const ts = Date.now();
+    const freshItems = items.map((it, idx) =>
+      normalizeMealItemUtensil(
+        {
+          ...it,
+          id: `item_${ts}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        },
+        appState.utensils
+      )
+    );
+    setDraftItems((prev) => [...prev, ...freshItems]);
   }
 
   function handlePickInventoryApiItem(inv: GenericFoodInventoryItem) {
@@ -3616,8 +3783,12 @@ export default function CutBulkApp() {
     setCustomFat(String(round1(d.nutrientsPer100g.fatG * mult)));
   }
 
-  async function handleBarcodeLookup() {
-    const code = barcodeInput.replace(/[^0-9]/g, "");
+  async function handleBarcodeLookup(explicitCode?: string) {
+    const source = typeof explicitCode === "string" ? explicitCode : barcodeInput;
+    const code = source.replace(/[^0-9]/g, "");
+    if (typeof explicitCode === "string") {
+      setBarcodeInput(code);
+    }
     if (code.length < 6) {
       showNotice("Enter a valid UPC/EAN barcode");
       return;
@@ -4095,16 +4266,14 @@ export default function CutBulkApp() {
                 (pe) => pe.exercise_template_id === row.templateId
               );
               const userNotes = (prevEx?.pinned_notes ?? []).filter(
-                (n) => !n.content.trim().startsWith("[CutBulk AI]")
+                (n) => !isManagedPinnedNote(n.content)
               );
               const cbNotes = row.note
                 ? [
                     {
                       id: `cb_note_${idx}`,
                       created_at: new Date().toISOString(),
-                      content: row.note.startsWith("[CutBulk AI]")
-                        ? row.note
-                        : `[CutBulk AI] ${row.note}`,
+                      content: formatManagedPinnedNote(row.note),
                     },
                   ]
                 : [];
@@ -4196,9 +4365,7 @@ export default function CutBulkApp() {
               {
                 id: `cb_note_${idx}`,
                 created_at: new Date().toISOString(),
-                content: e.note.startsWith("[CutBulk AI]")
-                  ? e.note
-                  : `[CutBulk AI] ${e.note}`,
+                content: formatManagedPinnedNote(e.note),
               },
             ]
           : [],
@@ -4264,9 +4431,7 @@ export default function CutBulkApp() {
             pinned_notes: e.note
               ? [
                   {
-                    content: e.note.startsWith("[CutBulk AI]")
-                      ? e.note
-                      : `[CutBulk AI] ${e.note}`,
+                    content: formatManagedPinnedNote(e.note),
                   },
                 ]
               : [],
@@ -4301,7 +4466,7 @@ export default function CutBulkApp() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode,
-          folderTitle: `CutBulk · ${phase === "cut" ? "Cut" : phase === "lean_bulk" ? "Bulk" : "Plan"}`,
+          folderTitle: `LeanLift · ${phase === "cut" ? "Cut" : phase === "lean_bulk" ? "Bulk" : "Plan"}`,
           reason,
           ...(explicitReplaceId ? { replaceRoutineId: explicitReplaceId } : {}),
           plans,
@@ -4668,7 +4833,8 @@ export default function CutBulkApp() {
     };
   }, [activeCalorieBalance]);
 
-  const needsOnboarding = hydrated && !appState.phaseConfig.onboardingCompleted;
+  const needsOnboarding =
+    hydrated && !isSamplePreview && !appState.phaseConfig.onboardingCompleted;
 
   function renderHeightField() {
     if (unit === "lbs") {
@@ -5369,6 +5535,18 @@ export default function CutBulkApp() {
             >
               Next: Training →
             </button>
+
+            {!isModal && (
+              <button
+                type="button"
+                className="cb-action-btn"
+                style={{ width: "100%", padding: "10px 14px" }}
+                data-testid="btn-sample-preview"
+                onClick={handleStartSamplePreview}
+              >
+                Preview 14-Day Sample Cut
+              </button>
+            )}
           </>
         )}
 
@@ -5614,8 +5792,8 @@ export default function CutBulkApp() {
       <div className="cb-app">
         <header className="cb-header">
           <div className="cb-brand">
-            <span className="cb-mark">CB</span>
-            <span>CutBulk</span>
+            <span className="cb-mark">LL</span>
+            <span>LeanLift</span>
           </div>
         </header>
       </div>
@@ -5629,8 +5807,8 @@ export default function CutBulkApp() {
         {renderToastBanner(false)}
         <header className="cb-header">
           <div className="cb-brand">
-            <span className="cb-mark">CB</span>
-            <span>CutBulk</span>
+            <span className="cb-mark">LL</span>
+            <span>LeanLift</span>
           </div>
           <button
             type="button"
@@ -5736,7 +5914,9 @@ export default function CutBulkApp() {
     showGuideModal ||
     showOnboardingModal ||
     showCalcSheet ||
-    showActivityComposer;
+    showActivityComposer ||
+    Boolean(shareCardWorkoutId) ||
+    showBarcodeScanner;
   const showStickyLogFab = activeTab === "today" && !anySheetOpen;
   const draftTotalKcal = Math.round(aggregateMealNutrients(draftItems).calories);
   const sendsToHevyDestination = hasValidHevySource
@@ -5799,12 +5979,12 @@ export default function CutBulkApp() {
         }}
       />
 
-      {/* Minimal Top Header: [CB] CutBulk + Goal Pill | ? Quick Guide + ⚙️ Settings */}
+      {/* Minimal Top Header: [LL] LeanLift + Goal Pill | ? Quick Guide + ⚙️ Settings */}
       <header className="cb-header">
         <div className="cb-brand-group">
           <div className="cb-brand">
-            <span className="cb-mark">CB</span>
-            <span>CutBulk</span>
+            <span className="cb-mark">LL</span>
+            <span>LeanLift</span>
           </div>
           <button
             type="button"
@@ -5855,6 +6035,33 @@ export default function CutBulkApp() {
           </button>
         </div>
       </header>
+
+      {isSamplePreview && (
+        <div
+          className="cb-setup-bar"
+          data-testid="sample-preview-banner"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 8,
+            background: "var(--bg-subtle)",
+          }}
+        >
+          <span style={{ fontSize: "0.79rem", fontWeight: 700 }}>
+            14-Day Sample Preview
+          </span>
+          <button
+            type="button"
+            className="cb-action-btn"
+            style={{ padding: "5px 10px", fontSize: "0.76rem" }}
+            onClick={handleExitSamplePreview}
+          >
+            Start My Plan →
+          </button>
+        </div>
+      )}
 
       {/* ===================================================================== */}
       {/* TAB 1: TODAY (Non-Redundant Coach, 1-Line Setup, Hero, Meals, Cardio) */}
@@ -6698,6 +6905,15 @@ export default function CutBulkApp() {
                         </div>
                       ) : (
                         <div className="cb-row-actions">
+                          <button
+                            type="button"
+                            className="cb-action-btn"
+                            style={{ padding: "4px 8px", fontSize: "0.72rem" }}
+                            data-testid="btn-workout-share-card"
+                            onClick={() => setShareCardWorkoutId(w.id)}
+                          >
+                            Share Card
+                          </button>
                           <span className="cb-badge-rect">Synced</span>
                           <button
                             type="button"
@@ -7462,6 +7678,12 @@ export default function CutBulkApp() {
               </div>
             )}
           </section>
+
+          <StrengthRetentionCard
+            view={progressView.strengthRetention}
+            unit={unit}
+            hevyConnected={hevyConnected}
+          />
 
           {/* Daily Calorie Deficit / Excess Diverging Bar Chart */}
           <section className="cb-card" data-testid="calorie-balance-card">
@@ -8448,6 +8670,53 @@ export default function CutBulkApp() {
                     onChange={(e) => setFoodQuery(e.target.value)}
                   />
 
+                  {foodQuery.trim() === "" && macroGapSuggestions.length > 0 && (
+                    <div
+                      className="cb-subpanel"
+                      data-testid="close-macros-strip"
+                      style={{ marginBottom: 2 }}
+                    >
+                      <div style={{ fontSize: "0.77rem", fontWeight: 700 }}>
+                        Close Remaining Macros (
+                        {Math.max(
+                          0,
+                          Math.round(
+                            ledger.macroTargets.proteinG - consumed.proteinG
+                          )
+                        )}
+                        g P · {remainingKcal} kcal left)
+                      </div>
+                      <div
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 5,
+                        }}
+                      >
+                        {macroGapSuggestions.map((sug) => (
+                          <button
+                            key={sug.id}
+                            type="button"
+                            className="cb-action-btn"
+                            style={{
+                              justifyContent: "flex-start",
+                              textAlign: "left",
+                              whiteSpace: "normal",
+                              lineHeight: 1.3,
+                            }}
+                            onClick={() =>
+                              handleAppendMacroGapSuggestion(sug.items)
+                            }
+                          >
+                            + {sug.label} ·{" "}
+                            {Math.round(sug.totalNutrients.calories)} kcal ·{" "}
+                            {Math.round(sug.totalNutrients.proteinG)}g P
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {searchingApiFoods && apiFoodResults.length === 0 && (
                     <div className="cb-muted">Searching USDA & OpenFoodFacts...</div>
                   )}
@@ -8737,15 +9006,27 @@ export default function CutBulkApp() {
               {logSheetTab === "quick" && (
                 <div className="cb-subpanel" style={{ marginBottom: 0 }}>
                   <div className="cb-row-between" style={{ flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      className="cb-action-btn"
-                      disabled={parsingLabelPhoto}
-                      onClick={() => labelPhotoInputRef.current?.click()}
-                    >
-                      <IconCamera size={13} />
-                      <span>{parsingLabelPhoto ? "Scanning..." : "Label Photo"}</span>
-                    </button>
+                    <div style={{ display: "inline-flex", flexWrap: "wrap", gap: 6 }}>
+                      <button
+                        type="button"
+                        className="cb-action-btn"
+                        data-testid="btn-quick-barcode-scan"
+                        disabled={lookingUpBarcode}
+                        onClick={() => setShowBarcodeScanner(true)}
+                      >
+                        <IconBarcode size={14} />
+                        <span>{lookingUpBarcode ? "Looking up..." : "Scan"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="cb-action-btn"
+                        disabled={parsingLabelPhoto}
+                        onClick={() => labelPhotoInputRef.current?.click()}
+                      >
+                        <IconCamera size={13} />
+                        <span>{parsingLabelPhoto ? "Scanning..." : "Label Photo"}</span>
+                      </button>
+                    </div>
 
                     <label
                       style={{
@@ -9024,7 +9305,7 @@ export default function CutBulkApp() {
         >
           <div className="cb-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="cb-row-between">
-              <h3 style={{ margin: 0, fontSize: "0.98rem" }}>How CutBulk Works</h3>
+              <h3 style={{ margin: 0, fontSize: "0.98rem" }}>How LeanLift Works</h3>
               <button
                 type="button"
                 className="cb-icon-btn"
@@ -9774,7 +10055,7 @@ export default function CutBulkApp() {
                         )}
                     </div>
 
-                    {/* Compact Barcode Lookup + Label Photo Upload Row */}
+                    {/* Compact Barcode Lookup + Camera Scan + Label Photo Upload Row */}
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
                       <input
                         type="text"
@@ -9793,6 +10074,16 @@ export default function CutBulkApp() {
                       >
                         <IconBarcode size={14} />
                         <span>{lookingUpBarcode ? "..." : "Lookup"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="cb-action-btn"
+                        data-testid="btn-pantry-barcode-scan"
+                        disabled={lookingUpBarcode}
+                        onClick={() => setShowBarcodeScanner(true)}
+                      >
+                        <IconCamera size={13} />
+                        <span>Scan</span>
                       </button>
                       <button
                         type="button"
@@ -10148,6 +10439,9 @@ export default function CutBulkApp() {
                               ...createCleanAppState({ todayDateKey: todayKey }),
                               utensils: [],
                             };
+                            isSamplePreviewRef.current = false;
+                            setIsSamplePreview(false);
+                            prePreviewStateRef.current = null;
                             clearOnboardingDraftStorage();
                             setAppState(fresh);
                             setSelectedDateOffset(0);
@@ -10176,6 +10470,41 @@ export default function CutBulkApp() {
           </div>
         </div>
       )}
+
+      <WorkoutShareCardModal
+        open={Boolean(shareCardWorkoutId && shareCardPayload)}
+        payload={shareCardPayload}
+        hevyConnected={hevyConnected}
+        isSamplePreview={isSamplePreview}
+        onClose={() => setShareCardWorkoutId(null)}
+        onNotice={(msg) => showNotice(msg)}
+        onUploaded={(wkId) => {
+          commitState((prev) => ({
+            ...prev,
+            hevyWorkouts: prev.hevyWorkouts.map((wk) =>
+              wk.id === wkId
+                ? {
+                    ...wk,
+                    media: [
+                      ...(wk.media ?? []),
+                      { type: "image" as const, url: "hevy://uploaded-share-card" },
+                    ],
+                  }
+                : wk
+            ),
+          }));
+        }}
+      />
+
+      <WebBarcodeCameraModal
+        open={showBarcodeScanner}
+        initialBarcode={barcodeInput}
+        onClose={() => setShowBarcodeScanner(false)}
+        onDetected={(code) => {
+          setBarcodeInput(code);
+          void handleBarcodeLookup(code);
+        }}
+      />
 
       {/* Floating 3-Tab Bottom Dock (Today | Plan | Progress) */}
       <nav className="cb-bottom-dock" aria-label="Main navigation">

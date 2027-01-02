@@ -16,28 +16,29 @@
 | **Phase 9** | Focused 1-CUJ 3-Tab Minimal UX, Guided 3-Step Onboarding, Generic Food API & Prepared Meals | `CB-043`, `CB-049`..`CB-052` | **DONE** | `100%` |
 | **Phase 10** | Correctness & Data-Safety Merge, Reconciling Hero Math, Single `+ Log` Sheet, Mobile Camera & Playwright E2E | `CB-053`..`CB-070` | **DONE** | `100%` |
 | **Phase 11** | Onboarding Custom Bowls, Food-Prep & Label Uploads, Tapered-Bowl Vision & Daily Calorie Deficit/Excess Chart | `CB-046`, `CB-047`, `CB-071`, `CB-072` | **DONE** | `100%` |
+| **Phase 12** | **`LeanLift: Cut & Bulk Coach`** Rebrand, 3-Lift Strength Retention, 14-Day Sample Preview, Macro Closer & Share/OpenGraph Cards | `CB-045`, `CB-073`..`CB-075` | **DONE** | `100%` |
 
 ---
 
-## 2. Package & App Health Matrix (`68/68` Vitest Tests + `5/5` Playwright E2E Specs · `9/9` Typechecks Passing)
+## 2. Package & App Health Matrix (`68/68` Vitest Tests + `6/6` Playwright E2E Specs · `9/9` Typechecks Passing)
 
 | Workspace Project | Typecheck | Unit / E2E Tests | Build / Bundle | Isolation / Sanitization |
 |---|---|---|---|---|
 | `@cutbulk/shared` | **PASS** | **PASS** (`6` tests) | Workspace TS | **PASS** (`cb_*`) |
-| `@cutbulk/nutrition-engine` | **PASS** | **PASS** (`5` tests · custom bowl scaling) | Workspace TS | **PASS** (`42` USDA foods) |
+| `@cutbulk/nutrition-engine` | **PASS** | **PASS** (`5` tests · custom bowls + macro solver) | Workspace TS | **PASS** (`42` USDA foods) |
 | `@cutbulk/habit-engine` | **PASS** | **PASS** (`2` tests) | Workspace TS | **PASS** |
 | `@cutbulk/storage` | **PASS** | **PASS** (`3` tests · `mergeCutBulkStates` + `utensils`) | Workspace TS | **PASS** (`cutbulk_hevy_*`) |
-| `@cutbulk/phase-engine` | **PASS** | **PASS** (`27` tests · `computeDailyCalorieBalanceSeries`) | Workspace TS | **PASS** |
+| `@cutbulk/phase-engine` | **PASS** | **PASS** (`27` tests · Deficit/Excess + Strength Guard + 14d Preview) | Workspace TS | **PASS** |
 | `@cutbulk/hevy-client` | **PASS** | **PASS** (`12` tests) | Workspace TS | **PASS** (`76` Hevy templates) |
 | `@cutbulk/ai-vision` | **PASS** | **PASS** (`6` tests · food-prep & bowl vision) | Workspace TS | **PASS** (`USDA FDC + OpenFoodFacts`) |
-| `@cutbulk/web` (`apps/web` PWA) | **PASS** | **PASS** (`7` Vitest + `5/5` Playwright E2E) | **PASS** (`24/24` Next.js 15 routes) | **PASS** |
-| `@cutbulk/mobile` (`apps/mobile` Expo) | **PASS** | `20/20` Expo Doctor + Maestro CUJ flow | **PASS** (`SDK 58.1.5`, `targetSdkVersion 36`, `versionCode 10`) | **PASS** |
+| `@cutbulk/web` (`apps/web` PWA) | **PASS** | **PASS** (`7` Vitest + `6/6` Playwright E2E) | **PASS** (`25/25` Next.js 15 routes + `opengraph-image`) | **PASS** |
+| `@cutbulk/mobile` (`apps/mobile` Expo) | **PASS** | `20/20` Expo Doctor + Maestro CUJ flow | **PASS** (`SDK 58.1.5`, `targetSdkVersion 36`, `versionCode 11`) | **PASS** |
 
 ---
 
 ## 3. Production & Hevy OAuth Review Readiness
 
-- [x] Standalone brand & complementary companion positioning locked (**CutBulk AI**).
+- [x] Standalone brand & complementary companion positioning locked (**LeanLift: Cut & Bulk Coach**).
 - [x] Public GitHub repository live (`https://github.com/enigma30/cutbulk-hevy`) with GitHub Actions CI.
 - [x] Working live Cloud Run PWA (`https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app`) with instant 30-Day Sample Athlete Demo + 1-Tap Hevy OAuth (`hevyOAuthConfigured: true`).
 - [x] Live `/terms` (`https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app/terms`) and `/privacy` (`https://cutbulk-hevy-yfviaxmzyq-uc.a.run.app/privacy`) URLs with Hevy Terms Clause 5 AI provider disclosure & 1-click purge.
@@ -97,3 +98,7 @@
 - Audited `CalorieTracker` read-only (`0` diff) and ported sanitized tapered-bowl non-linear volume geometry (`h^2`–`h^2.5`) + reference bowl/recipe photo grounding into `@cutbulk/ai-vision`, fixed `mergeCutBulkStates` to merge `utensils` across devices with `deletedRecordIds` tombstones, and extended `calculateReferenceServing` + `calculateGenericInventoryItemServing` for custom bowl `ml`/fill-ratio scaling.
 - Shipped Onboarding Step 3 **`My Bowls & Containers`** presets (`300ml`, `450ml`, `750ml`, `700ml` + custom `ml`), `⚙️ Settings -> Foods -> Bowls & Containers` (`📷 Bowl Photo` `/api/estimate-bowl` + `5s Undo` delete), **`Import Food Prep (Photo or Recipe Text)`** (`/api/parse-prep` + `$0` `parseFoodPrepTextOffline`) with custom bowl yield linking, **`📷 Label Photo` OCR** directly inside `+ Log -> Quick kcal` & Pantry Foods across Web PWA and Native Mobile (`versionCode: 10`), and Draft Review `½ · ¾ · Full · 1.5×` bowl fill pills.
 - Implemented `computeDailyCalorieBalanceSeries` (`7d` | `14d`) and rendered the **`Daily Calorie Balance` (Deficit / Excess)** diverging bar chart on `Progress` across Web PWA and Native Mobile comparing Food Logged Intake against Total Calories Burned (`Base BMR/NEAT + Synced Hevy Workout Burn + Extra Cardio`), verified by `68/68` Vitest tests (`11/11` suites), `5/5` Playwright browser E2E specs, `24/24` Next.js routes, `20/20` Expo Doctor checks, live Cloud Run revision `cutbulk-hevy-00016-hp9`, and EAS Android App Bundle `68234b27-b1a1-41a4-b361-bb8af55f511f` (`cutbulk-hevy-1.0.0-vc10.aab`).
+
+### `2027-01-02` — Session 13: **`LeanLift: Cut & Bulk Coach`** Rebrand, 3-Lift Strength Retention, 14-Day Sample Preview, Macro Closer, Share/OpenGraph Cards & Marketing Kit (`CB-045`, `CB-073`..`CB-075`)
+- Rebranded visible product identity to **`LeanLift: Cut & Bulk Coach`** (`LL` monogram + `LeanLift` title across Web PWA, Native Mobile `versionCode: 11`, PWA manifest, `/privacy`, `/terms`, `800×800` Workout Summary PNG renderer, `1200×630` dynamic `opengraph-image.tsx` social preview card, `store.config.json`, Google Play `en-US` listing, and `docs/MARKETING_KIT.md`) while keeping `com.cutbulkai.hevy` package IDs, `cb_*` collections, and `cutbulk_hevy_*` keys 100% intact.
+- Shipped **`computeProgressStrengthRetention`** (`3-Lift Strength & Muscle Retention` card on `Progress` derived directly from `state.hevyWorkouts` + `exerciseHistoryById`), memory-only **`Preview 14-Day Sample Cut`** (`buildSample14DayPreviewState`) on Onboarding Step 1, **`"Close Remaining Macros"`** (`solveMacroGapFromPantry`) 1-tap suggestions inside `+ Log -> Search`, user-triggered **`800×800` Post-Workout Share Card** modal (`Download PNG` + `Attach to Hevy Workout`), and Web `<WebBarcodeCameraModal />` (`BarcodeDetector` camera scanner), verified by `68/68` Vitest tests and `6/6` Playwright browser E2E specs.

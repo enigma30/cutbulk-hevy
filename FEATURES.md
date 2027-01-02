@@ -1,4 +1,4 @@
-# FEATURES.md — CutBulk AI Feature Specification & Acceptance Criteria
+# FEATURES.md — LeanLift: Cut & Bulk Coach Feature Specification & Acceptance Criteria
 
 > **Status Legend:** `[PLANNED]` · `[IN_PROGRESS]` · `[VERIFIED]`
 > Every feature lists its physiological/API rules and deterministic acceptance criteria.
@@ -15,14 +15,14 @@
 | `F-04` | **P0** | Planned Lift Pre-Credit & Webhook Lift-Day Fuel Calibration | `[VERIFIED]` | `@cutbulk/phase-engine`, `/api/hevy/webhook` | `read-workout`, `GET /v1/workouts/{id}`, Webhook |
 | `F-05` | **P0** | Weekly Routine Plan (`Mon–Sun`) & Non-Destructive Hevy Routine Sync | `[VERIFIED]` | `@cutbulk/phase-engine`, `/api/hevy/routines/apply` | `read/modify-routine`, `GET/POST/PUT /v1/routines`, `POST /v1/routine_folders` |
 | `F-06` | **P0** | Catalog-Grounded Custom & Split Routine Builder (`0` Hallucinated IDs) | `[VERIFIED]` | `@cutbulk/ai-vision`, `/api/hevy/routines/generate` | `read-exercise`, `GET /v1/exercise_templates` |
-| `F-07` | **P0** | Muscle-Retention Set Trimming & `cb_routine_snapshots` 1-Tap Undo | `[VERIFIED]` | `@cutbulk/phase-engine`, `/api/hevy/routines/restore` | `GET /v1/exercise_history/{id}`, `PUT /v1/routines/{id}` |
-| `F-08` | **P0** | Live Generic Food Inventory API (`USDA FDC` + `OpenFoodFacts` + Local USDA) | `[VERIFIED]` | `@cutbulk/ai-vision`, `/api/food-search` | Local 42 USDA items + parallel remote search + LRU cache |
+| `F-07` | **P0** | Compound Strength & Muscle Retention Card + `cb_routine_snapshots` Undo | `[VERIFIED]` | `@cutbulk/phase-engine`, `/api/hevy/routines/restore` | `computeProgressStrengthRetention` (`hevyWorkouts` + `exercise_history`) |
+| `F-08` | **P0** | Live Generic Food Inventory API & `"Close Remaining Macros"` Solver | `[VERIFIED]` | `@cutbulk/ai-vision`, `@cutbulk/nutrition-engine`, `/api/food-search` | Local 42 USDA items + USDA FDC + OpenFoodFacts + `solveMacroGapFromPantry` |
 | `F-09` | **P0** | Prepared Meals (*"Meals We Prepare"*), Photo/Recipe Upload & Custom Bowls | `[VERIFIED]` | `@cutbulk/nutrition-engine`, `@cutbulk/ai-vision`, `/api/parse-prep`, `/api/estimate-bowl` | Batch ingredient extraction + custom `ml`/cup bowls + date-expiring pins |
 | `F-10` | **P0** | Multimodal Plate Photo, Barcode Camera, Label OCR & `$0` Smart Parser | `[VERIFIED]` | `@cutbulk/ai-vision`, `/api/analyze-meal`, `/api/lookup-barcode`, `/api/parse-label` | Tapered-bowl geometry + reference bowl/recipe grounding + Zero LLM math |
 | `F-11` | **P0** | Per-Record Cross-Device Cloud Merge, 5s Undo & Transfer Code Backup | `[VERIFIED]` | `@cutbulk/storage`, `/api/state` | `cb_users` + `mergeCutBulkStates` (`utensils`, `recipes`, `mealLogs`) + `deletedRecordIds` |
 | `F-12` | **P0** | Daily Calorie Deficit/Excess Chart, Honest Calibration & Dynamic Adjustments | `[VERIFIED]` | `@cutbulk/phase-engine` | `computeDailyCalorieBalanceSeries` (`7d`/`14d`) + `computeJourneyProgressView` |
 | `F-13` | **P0** | 3-Platform Delivery (PWA + Expo iOS/Android `API 36`) & 5-Layer Cost Shield | `[VERIFIED]` | `apps/web`, `apps/mobile`, `viralQuotaShield.ts` | Auth-gated AI, `60/day` write cap, `--max-instances=2` |
-| `F-14` | **P1** | Opt-In `800x800` Workout Telemetry Card & Hevy Terms Compliance | `[VERIFIED]` | `/api/hevy/share-card`, `/privacy`, `/terms`, `/api/hevy/disconnect` | Raw `image/png` `<3` media guard + 1-click `cb_*` purge |
+| `F-14` | **P0** | Post-Workout `800x800` Summary Share Card, `1200x630` OpenGraph & Sample Preview | `[VERIFIED]` | `/api/hevy/share-card`, `opengraph-image.tsx`, `buildSample14DayPreviewState` | Raw `image/png` `<3` media guard + non-persisted 14-day preview + 1-click purge |
 
 ---
 
